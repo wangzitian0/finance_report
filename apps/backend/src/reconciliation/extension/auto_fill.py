@@ -19,7 +19,6 @@ from src.audit import (
     TraceEmitter,
     TraceRecord,
     TraceScope,
-    canonical_json_digest,
 )
 from src.config import settings
 from src.extraction import (
@@ -62,6 +61,12 @@ from src.ledger import (
 )
 from src.portfolio import find_matching_posted_investment_trade_entry_id, has_matching_posted_investment_trade
 from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
+from src.reconciliation.base.stand_in import (
+    accepted_suggestion_rationale,
+    command_digest,
+    default_fill_terms,
+    disposition_execution_id,
+)
 from src.reconciliation.extension.counterpart import replace_stand_in_bookings
 from src.reconciliation.extension.disposition_orchestrator import (
     NamedTransfer,
@@ -170,7 +175,7 @@ async def _list_statement_unmatched_txns(db: AsyncSession, statement: StatementS
 def _suggestion_rationale(suggestion: ClassificationSuggestion) -> str:
     if suggestion.corrected:
         return f"Category corrected by the user: {suggestion.category}"
-    return f"Accepted AI suggestion {suggestion.category} (score {suggestion.confidence})"
+    return accepted_suggestion_rationale(suggestion.category, suggestion.confidence)
 
 
 async def _balance_sheet_disposition_for(
@@ -228,17 +233,6 @@ def _statement_transaction(txn: AtomicTransactionView) -> StatementTransaction:
         direction=txn.direction,
         description=txn.description,
     )
-
-
-def _command_digest(command: ReviewedDispositionCommand) -> str:
-    payload = {
-        "schema_version": "1",
-        "intent": command.intent.value,
-        "counter_account_id": str(command.counter_account_id),
-        "category": command.category.strip() if command.category else None,
-        "rationale": command.rationale.strip(),
-    }
-    return canonical_json_digest(payload)
 
 
 async def post_and_settle_named_transfers(
@@ -476,20 +470,8 @@ async def auto_fill_default_statement_dispositions(
             intent, counter_account, category, rationale = accepted
             accepted_id = suggestion.classification_id if suggestion else None
         else:
-            if txn.direction == TransactionDirection.OUT:
-                intent, account_type, category, rationale = (
-                    EconomicIntent.EXPENSE,
-                    AccountType.EXPENSE,
-                    "General Expense",
-                    "Auto-filled default expense",
-                )
-            else:
-                intent, account_type, category, rationale = (
-                    EconomicIntent.INCOME,
-                    AccountType.INCOME,
-                    "General Income",
-                    "Auto-filled default income",
-                )
+            intent, category, rationale = default_fill_terms(txn.direction)
+            account_type = AccountType.EXPENSE if txn.direction == TransactionDirection.OUT else AccountType.INCOME
             cache_key = (account_type, txn.currency, None)
             if cache_key not in accounts_cache:
                 accounts_cache[cache_key] = await _get_or_create_default_counter_account(
@@ -521,7 +503,7 @@ async def auto_fill_default_statement_dispositions(
         command = ReviewedDispositionCommand(
             intent=intent, counter_account_id=locked_counter.id, category=category, rationale=rationale
         )
-        digest = _command_digest(command)
+        digest = command_digest(command)
         proposal = IntentProposal(
             schema_version="1",
             policy_version="reviewed-disposition-v1",
@@ -546,7 +528,7 @@ async def auto_fill_default_statement_dispositions(
                 raise ReviewedDispositionError("Reviewed intent is incompatible with the counter-account type")
             raise ReviewedDispositionError(f"Reviewed disposition is not postable: {decision.reason_code}")
 
-        execution_id = f"reviewed-disposition:{txn.id}:{digest}"
+        execution_id = disposition_execution_id(txn.id, command)
         trace_bundle = build_disposition_trace_records(
             user_id=user_id,
             execution_id=execution_id,
@@ -654,6 +636,7 @@ async def auto_fill_default_statement_dispositions(
                 user_id=user_id,
                 entries=entries,
                 counter_accounts=[item.counter_account for item in new_items],
+                traces=dependencies.trace_emitter.repository,
             )
 
         if matched_trade_anchors:

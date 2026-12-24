@@ -1030,7 +1030,11 @@ async def orchestrate_statement_disposition(
         trace_emitter=trace_emitter,
     )
     await replace_stand_in_bookings(
-        db, user_id=user_id, entries=entries, counter_accounts=[request.counter_account for request in requests]
+        db,
+        user_id=user_id,
+        entries=entries,
+        counter_accounts=[request.counter_account for request in requests],
+        traces=trace_emitter.repository,
     )
     postings = [(entry, request.txn) for entry, request in zip(entries, requests, strict=True)]
     if postings:

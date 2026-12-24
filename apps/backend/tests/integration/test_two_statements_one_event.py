@@ -25,6 +25,7 @@ from tests.integration.test_user_case_journeys import (
     _review_row,
     _totals,
     _upload,
+    wait_for_parse_tasks,
 )
 
 pytestmark = pytest.mark.integration
@@ -295,6 +296,7 @@ async def test_rejecting_one_statement_gives_the_other_row_back(client: AsyncCli
 
     rejected = await client.post(f"/statements/{bank}/rejections", json={"notes": "wrong file"})
     assert rejected.status_code == 200, rejected.text
+    await wait_for_parse_tasks()  # the rejection queues a new read of the bank statement
     unmatched = (await _get(client, "/reconciliation/unmatched"))["items"]
     assert [row["description"] for row in unmatched] == [RECEIVED]
 
@@ -302,3 +304,249 @@ async def test_rejecting_one_statement_gives_the_other_row_back(client: AsyncCli
     # The card's own rows: 200.00 spent, 170.00 received from a source that nothing names any more.
     _bank, card_balance, income, expense = await _money_in_books(client)
     assert (card_balance, income, expense) == (Decimal("30.00"), Decimal("170.00"), Decimal("200.00"))
+
+
+# A person's decision wins over the system: nothing below may void or re-route a booking that a person chose.
+
+
+async def _statements(
+    client: AsyncClient, books: dict[str, str], receipts: list[tuple[str, str]], card_closing: str
+) -> tuple[str, str]:
+    """The bank paid the card 170.00 on 05-20. The card bought 200.00 and shows ``receipts`` of 170.00."""
+    bank = await _statement(client, books["bank"], "bank", "1000.00", "830.00", [("2026-05-20", PAID, "170.00", "")])
+    rows = [("2026-05-04", "SUPERMARKET", "200.00", "")]
+    rows.extend((received_on, description, "", "170.00") for received_on, description in receipts)
+    card = await _statement(client, books["card"], "card", "0.00", card_closing, rows)
+    return bank, card
+
+
+async def _review(client: AsyncClient, statement: str, description: str, intent: str, counter: str) -> dict:
+    """The person says what one row is. The response tells whether that was booked."""
+    [row] = [row for row in await _rows(client, statement) if row["description"] == description]
+    body = {"intent": intent, "counter_account_id": counter, "rationale": "Statement review"}
+    if intent == "income":
+        body["category"] = "Money received"
+    response = await client.post(f"/reconciliation/unmatched/{row['id']}/reviewed-dispositions", json=body)
+    return {"status": response.status_code, "body": response.json()}
+
+
+async def _correct(client: AsyncClient, statement: str, description: str, category: str, account: str | None = None):
+    [row] = [row for row in await _rows(client, statement) if row["description"] == description]
+    body = {"transaction_id": row["id"], "corrected_category": category, "corrected_account_id": account}
+    return await client.post("/statements/corrections", json=body)
+
+
+async def _journal(client: AsyncClient) -> set[tuple[str, str]]:
+    return {(entry["id"], entry["status"]) for entry in (await _get(client, "/journal-entries"))["items"]}
+
+
+async def _general_income(client: AsyncClient) -> str:
+    return await _account(client, "General Income (SGD)", "INCOME")
+
+
+@pytest.mark.uc("UC-29")
+async def test_a_receipt_a_person_booked_as_income_is_never_voided(client: AsyncClient) -> None:
+    books = await _books(client)
+    bank, card = await _statements(client, books, [("2026-05-20", RECEIVED)], "-30.00")
+    chosen = await _review(client, card, RECEIVED, "income", await _general_income(client))
+    assert chosen["status"] == 200, chosen["body"]
+    await _approve_filled(client, card)
+    before = await _journal(client)
+
+    refused = await _review(client, bank, PAID, "card_repayment", books["card"])
+
+    assert refused["status"] == 400, refused["body"]
+    assert "already booked by a person's decision" in refused["body"]["detail"]
+    assert await _journal(client) == before
+    # The card holds its own rows: 200.00 bought, 170.00 received, which the person calls income.
+    _bank, card_balance, income, expense = await _money_in_books(client)
+    assert (card_balance, income, expense) == (Decimal("30.00"), Decimal("170.00"), Decimal("200.00"))
+
+    # The person takes their decision back. The bank's side can then be booked, and it is the card's receipt.
+    voided = await client.post(f"/journal-entries/{chosen['body']['id']}/voidings", json={"reason": "It was mine"})
+    assert voided.status_code == 200, voided.text
+    await _approve_bank(client, bank, books["card"], [PAID])
+    await _match(client)
+    assert await _money_in_books(client) == _by_hand("830.00", "30.00", "0.00", "200.00")
+
+
+@pytest.mark.uc("UC-29")
+async def test_a_receipt_read_as_income_after_the_bank_paid_is_not_booked_again(client: AsyncClient) -> None:
+    books = await _books(client)
+    bank, card = await _statements(client, books, [("2026-05-20", RECEIVED)], "-30.00")
+    await _approve_bank(client, bank, books["card"], [PAID])
+    before = await _journal(client)
+
+    refused = await _review(client, card, RECEIVED, "income", await _general_income(client))
+
+    assert refused["status"] == 400, refused["body"]
+    assert "already in the books" in refused["body"]["detail"]
+    assert await _journal(client) == before
+    await _approve_filled(client, card)
+    assert await _money_in_books(client) == _by_hand("830.00", "30.00", "0.00", "200.00")
+
+
+@pytest.mark.uc("UC-29")
+async def test_a_correction_of_the_receipt_is_never_undone(client: AsyncClient) -> None:
+    books = await _books(client)
+    bank, card = await _statements(client, books, [("2026-05-20", RECEIVED)], "-30.00")
+    await _approve_filled(client, card)
+    corrected = await _correct(client, card, RECEIVED, "OTHER_INCOME")
+    assert corrected.status_code == 201, corrected.text
+    before = await _journal(client)
+
+    refused = await _review(client, bank, PAID, "card_repayment", books["card"])
+
+    assert refused["status"] == 400, refused["body"]
+    assert await _journal(client) == before
+
+
+@pytest.mark.uc("UC-29")
+async def test_a_bank_correction_cannot_book_over_the_receipt_a_person_corrected(client: AsyncClient) -> None:
+    """The same conflict on the path that posts in a batch: the correction changes nothing.
+
+    A principal payment is the correction that books the bank row straight against the card's account.
+    """
+    books = await _books(client)
+    bank, card = await _statements(client, books, [("2026-05-20", RECEIVED)], "-30.00")
+    await _approve_filled(client, bank)
+    await _approve_filled(client, card)
+    corrected = await _correct(client, card, RECEIVED, "OTHER_INCOME")
+    assert corrected.status_code == 201, corrected.text
+    before = await _journal(client)
+
+    refused = await _correct(client, bank, PAID, "LOAN_PRINCIPAL", books["card"])
+
+    assert refused.status_code == 400, refused.text
+    assert await _journal(client) == before
+
+
+@pytest.mark.uc("UC-29")
+async def test_a_one_click_accepted_suggestion_is_the_persons_decision(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def proposals(rows, _policy):
+        return [CategoryProposal(category="OTHER_INCOME", confidence=70) for _row in rows]
+
+    books = await _books(client)
+    monkeypatch.setattr(settings, "enable_ai_classification", True)
+    monkeypatch.setattr(settings, "auto_accept_ai_suggestions", False)  # the suggestion waits for the person
+    monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
+    card = await _statement(client, books["card"], "card", "0.00", "170.00", [("2026-05-20", RECEIVED, "", "170.00")])
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    bank = await _statement(client, books["bank"], "bank", "1000.00", "830.00", [("2026-05-20", PAID, "170.00", "")])
+    [suggestion] = (await _get(client, "/statements/classification-suggestions"))["items"]
+    accepted = await client.post(
+        "/statements/classification-feedback",
+        json={"suggestion_id": suggestion["suggestion_id"], "action": "accept"},
+    )
+    assert accepted.status_code == 201, accepted.text
+    approved = await _approve(client, card)
+    assert approved.status_code == 200, approved.text
+    before = await _journal(client)
+
+    refused = await _review(client, bank, PAID, "card_repayment", books["card"])
+
+    assert refused["status"] == 400, refused["body"]
+    assert await _journal(client) == before
+
+
+@pytest.mark.uc("UC-29")
+@pytest.mark.parametrize("card_first", [False, True], ids=["bank first", "card first"])
+async def test_a_persons_income_beside_the_receipt_of_the_payment_stays(client: AsyncClient, card_first: bool) -> None:
+    """Two receipts on the card. The person says one is income: the payment is the other one."""
+    books = await _books(client)
+    bank, card = await _statements(
+        client, books, [("2026-05-20", "CASH AT THE COUNTER"), ("2026-05-23", RECEIVED)], "140.00"
+    )
+    general = await _general_income(client)
+    persons: set[tuple[str, str]] = set()
+
+    async def read_cash_as_income() -> None:
+        # The person's row has the payment's date: by date alone it would be taken for the receipt.
+        chosen = await _review(client, card, "CASH AT THE COUNTER", "income", general)
+        assert chosen["status"] == 200, chosen["body"]
+        persons.add((chosen["body"]["id"], chosen["body"]["status"]))
+
+    if card_first:
+        await read_cash_as_income()
+        await _approve_filled(client, card)
+        await _approve_bank(client, bank, books["card"], [PAID])
+    else:
+        await _approve_bank(client, bank, books["card"], [PAID])
+        await read_cash_as_income()
+        await _approve_filled(client, card)
+
+    assert await _money_in_books(client) == _by_hand("830.00", "-140.00", "170.00", "200.00")
+    assert persons <= await _journal(client)
+
+
+@pytest.mark.uc("UC-29")
+@pytest.mark.parametrize("card_first", [False, True], ids=["bank first", "card first"])
+async def test_a_receipt_the_model_cannot_place_gives_way_to_the_persons_payment(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, card_first: bool
+) -> None:
+    """With auto-accept on, a general account takes what the model cannot place. That is the system's booking."""
+
+    async def proposals(rows, _policy):
+        confidence = {RECEIVED: 30}
+        return [
+            CategoryProposal(
+                category="GROCERIES" if row.description == "SUPERMARKET" else "OTHER_INCOME",
+                confidence=confidence.get(row.description, 95),
+            )
+            for row in rows
+        ]
+
+    books = await _books(client)
+    monkeypatch.setattr(settings, "enable_ai_classification", True)
+    monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
+    card = await _statement(
+        client,
+        books["card"],
+        "card",
+        "0.00",
+        "-30.00",
+        [("2026-05-04", "SUPERMARKET", "200.00", ""), ("2026-05-20", RECEIVED, "", "170.00")],
+    )
+    monkeypatch.setattr(settings, "enable_ai_classification", False)
+    bank = await _statement(client, books["bank"], "bank", "1000.00", "830.00", [("2026-05-20", PAID, "170.00", "")])
+
+    async def approve_card() -> None:
+        if (await _get(client, f"/statements/{card}/review"))["status"] != "approved":
+            await _approve_filled(client, card)
+
+    if card_first:
+        await approve_card()
+        await _approve_bank(client, bank, books["card"], [PAID])
+    else:
+        await _approve_bank(client, bank, books["card"], [PAID])
+        await approve_card()
+
+    assert await _money_in_books(client) == _by_hand("830.00", "30.00", "0.00", "200.00")
+
+
+@pytest.mark.uc("UC-29")
+async def test_an_automatic_approval_waits_when_a_persons_booking_is_in_the_way(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person called the loan's receipt income. The model reads the bank's row as a payment of that loan."""
+
+    async def proposals(rows, _policy):
+        return [CategoryProposal(category="LOAN_PRINCIPAL", confidence=95) for _row in rows]
+
+    books = await _books(client)
+    loan = await _account(client, "Loans Payable (SGD)", "LIABILITY")
+    receipt = await _statement(client, loan, "card", "170.00", "0.00", [("2026-05-20", RECEIVED, "", "170.00")])
+    chosen = await _review(client, receipt, RECEIVED, "income", await _general_income(client))
+    assert chosen["status"] == 200, chosen["body"]
+    before = await _journal(client)
+
+    monkeypatch.setattr(settings, "enable_ai_classification", True)
+    monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
+    bank = await _statement(client, books["bank"], "bank", "1000.00", "830.00", [("2026-05-20", PAID, "170.00", "")])
+
+    review = await _get(client, f"/statements/{bank}/review")
+    assert review["status"] != "approved"
+    assert "already booked by a person's decision" in review["validation_error"]
+    assert await _journal(client) == before

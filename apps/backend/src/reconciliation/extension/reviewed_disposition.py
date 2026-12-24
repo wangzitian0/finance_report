@@ -48,7 +48,7 @@ from src.reconciliation.base import (
     ReviewedDispositionLeg,
     ReviewedSplitCommand,
 )
-from src.reconciliation.extension.counterpart import replace_stand_in_bookings
+from src.reconciliation.extension.counterpart import refuse_money_already_booked, replace_stand_in_bookings
 from src.reconciliation.extension.matching import acquire_matching_run_lock
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 
@@ -236,8 +236,9 @@ async def submit_reviewed_disposition(
     The counter side is one account, or the legs of a split. A row whose entry was voided can be decided again,
     with the same answer or another one.
 
-    A counter side on the user's own account can be money that the account's own row booked before as a stand-in;
-    that booking then gives way to this entry.
+    A row whose money the entry of another account's row already moved is refused. A counter side on the user's own
+    account can be money that the account's own row booked before: a stand-in of the system gives way to this entry,
+    and a booking that a person chose refuses it (``counterpart``).
 
     Follows the global lock order: StatementSummary -> matching run -> AtomicTransaction ->
     ReconciliationMatch -> Account (FOR KEY SHARE on Account so concurrent
@@ -352,6 +353,8 @@ async def submit_reviewed_disposition(
             "A legacy unanchored source journal entry must be corrected or voided before review"
         )
 
+    await refuse_money_already_booked(db, user_id=user_id, txn=txn)
+
     emitted_records = await emit_disposition_trace_records(
         emitter=dependencies.trace_emitter,
         user_id=user_id,
@@ -383,6 +386,10 @@ async def submit_reviewed_disposition(
     except ValueError as exc:
         raise ReviewedDispositionError(str(exc)) from exc
     await replace_stand_in_bookings(
-        db, user_id=user_id, entries=[entry], counter_accounts=[counter_account, *split_accounts]
+        db,
+        user_id=user_id,
+        entries=[entry],
+        counter_accounts=[counter_account, *split_accounts],
+        traces=dependencies.trace_emitter.repository,
     )
     return entry
