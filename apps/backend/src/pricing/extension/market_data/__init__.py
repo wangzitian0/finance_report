@@ -92,7 +92,6 @@ from src.pricing.extension.market_data.read_ports import (
 )
 from src.pricing.extension.market_data.service import (
     brokerage_import_end_date,
-    ensure_market_data_fresh,
     fetch_planned_freshness,
     fetch_planned_fx_sync,
     fetch_planned_stock_sync,
@@ -186,7 +185,6 @@ __all__ = [
     "_sync_scope_status",
     "_upsert_sync_state",
     "_yahoo_stock_symbol",
-    "ensure_market_data_fresh",
     "fetch_planned_freshness",
     "fetch_planned_fx_sync",
     "fetch_planned_stock_sync",

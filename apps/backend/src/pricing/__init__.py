@@ -21,7 +21,7 @@ the full FX lookup surface absorbed from the retired ``services/fx.py``
 ``PrefetchedFxRates``), the manual-valuation balance-sheet line builder
 (``build_manual_valuation_lines``, absorbed from
 ``services/reporting/manual_valuation.py``), the crawler sync
-(``sync_fx_rates``/``sync_stock_prices``/``ensure_market_data_fresh``/
+(``sync_fx_rates``/``sync_stock_prices``/
 ``get_market_data_status``/``resolve_missing_fx_rate`` — pure "given these
 scopes, sync/report on them"; discovering *which* scopes from the user's
 ledger is the caller's job, see ``extension/market_data/service.py``), the
@@ -76,7 +76,6 @@ from src.pricing.extension import (
     SqlObservationRepository,
     convert_amount,
     convert_money,
-    ensure_market_data_fresh,
     fetch_planned_freshness,
     fetch_planned_fx_sync,
     fetch_planned_stock_sync,
@@ -163,7 +162,6 @@ __all__ = [
     "build_manual_valuation_lines_series",
     "convert_amount",
     "convert_money",
-    "ensure_market_data_fresh",
     "fetch_planned_freshness",
     "fetch_planned_fx_sync",
     "fetch_planned_stock_sync",

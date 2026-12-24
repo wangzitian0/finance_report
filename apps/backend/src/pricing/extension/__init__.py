@@ -13,7 +13,7 @@ the manual-valuation balance-sheet line builder
 (``build_manual_valuation_lines``, absorbed from
 ``services/reporting/manual_valuation.py``), the crawler sync
 (``extension/market_data/`` — ``sync_fx_rates``/``sync_stock_prices``/
-``ensure_market_data_fresh``/``get_market_data_status``/
+``get_market_data_status``/
 ``resolve_missing_fx_rate``; the many crawler-internal names in that
 subpackage's own ``__all__`` stay package-internal and are deliberately NOT
 flattened here, the same way ``reconciliation.extension.phases`` never
@@ -47,7 +47,6 @@ from src.pricing.extension.market_data import (
     PlannedFreshnessSync,
     PlannedMarketSync,
     PlannedScopeSync,
-    ensure_market_data_fresh,
     fetch_planned_freshness,
     fetch_planned_fx_sync,
     fetch_planned_stock_sync,
@@ -105,7 +104,6 @@ __all__ = [
     "SqlObservationRepository",
     "convert_amount",
     "convert_money",
-    "ensure_market_data_fresh",
     "fetch_planned_freshness",
     "fetch_planned_fx_sync",
     "fetch_planned_stock_sync",

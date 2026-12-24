@@ -1,6 +1,6 @@
 """Public sync orchestration.
 
-``sync_fx_rates``/``sync_stock_prices``/``ensure_market_data_fresh``/
+``sync_fx_rates``/``sync_stock_prices``/
 ``get_market_data_status`` all take their scopes as explicit parameters —
 they never discover *which* pairs/symbols to look at themselves. Deciding
 that requires reading the user's ledger/portfolio/extraction data, so each
@@ -477,26 +477,6 @@ async def persist_fetched_freshness(
             stock_inserted=stock_result.inserted,
         )
     return MarketDataFreshnessResult(checked_at=plan.checked_at, fx=fx_result, stock=stock_result)
-
-
-async def ensure_market_data_fresh(
-    db: AsyncSession,
-    *,
-    fx_pairs: Sequence[str],
-    stock_symbols: Sequence[str],
-    end_date: date | None = None,
-    now: datetime | None = None,
-) -> MarketDataFreshnessResult:
-    """Refresh the given scopes once when the last successful sync is older than 24h."""
-    plan = await plan_market_data_freshness(
-        db,
-        fx_pairs=fx_pairs,
-        stock_symbols=stock_symbols,
-        end_date=end_date,
-        now=now,
-    )
-    fetched = await fetch_planned_freshness(plan)
-    return await persist_fetched_freshness(db, plan, fetched)
 
 
 async def get_market_data_status(
