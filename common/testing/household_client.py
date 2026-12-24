@@ -271,6 +271,13 @@ def _problem(response: httpx.Response) -> str:
     return f"{response.status_code}: {str(detail)[:300]}"
 
 
+def _carries_account_number(name: str, number: str) -> bool:
+    """`carriesAccountNumber` of the review page."""
+    wanted = number.upper()
+    words = re.split(r"[^0-9A-Z]+", re.sub(r"(\d)[- ](?=\d)", r"\1", name.upper()))
+    return any(w.endswith(wanted) and re.fullmatch(r"[X\d]*", w[: -len(wanted)]) for w in words)
+
+
 class _Household:
     def __init__(self, client: httpx.Client, ledger: Ledger, books: Books, by_hand: bool) -> None:
         self.client, self.ledger, self.books, self.by_hand = client, ledger, books, by_hand
@@ -321,7 +328,7 @@ class _Household:
         matches = [a for a in matches if a["type"] == expected_type] or matches
         named = [a for a in matches if account.institution.lower() in a["name"].lower()]
         if number:  # only an account that shows the number that the statement states
-            named = [a for a in named if number.upper() in re.split(r"[^0-9A-Z]+", a["name"].upper())]
+            named = [a for a in named if _carries_account_number(a["name"], number)]
             return named[0]["id"] if named else None
         if named:
             return named[0]["id"]

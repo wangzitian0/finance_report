@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import json
+import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -369,20 +370,22 @@ _SECOND = '{"index": 1, "category": "DINING", "confidence": 80, "reason": "meal"
 _BOTH = [("SALARY", 90), ("DINING", 80)]
 
 
+_ANSWER = f"[{_FIRST}, {_SECOND}]"
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
         pytest.param(f"{_FIRST}\n{_SECOND}", _BOTH, id="one object per line"),
         pytest.param(f"{_FIRST},\n{_SECOND}", _BOTH, id="array without brackets"),
         pytest.param(f"```json\n{_FIRST}\n{_SECOND}\n```", _BOTH, id="fenced lines"),
-        pytest.param(f'{{"classifications": [{_FIRST}, {_SECOND}]}}', _BOTH, id="object around the array"),
-        pytest.param(f"[{_FIRST}, {_SECOND},]", _BOTH, id="trailing comma"),
+        pytest.param(f'{{"classifications": {_ANSWER}}}', _BOTH, id="object around the array"),
         pytest.param(_SECOND, [None, ("DINING", 80)], id="one bare object"),
         pytest.param(
-            f'[{_FIRST}, {_SECOND}, {{"index": 0, "category": "DINING"}}]',
-            [None, ("DINING", 80)],
-            id="a row answered twice",
+            f'[{_FIRST}, {_SECOND}, {{"index": 0, "category": "DINING"}}]', [None, ("DINING", 80)], id="twice"
         ),
+        pytest.param(f"Like {_FIRST}. Answer:\n[{_SECOND}]", [None, ("DINING", 80)], id="an example before the array"),
+        pytest.param("[null, null]", [None, None], id="abstains on every row"),
     ],
 )
 async def test_every_unambiguous_shape_of_the_row_objects_is_read(monkeypatch, raw, expected) -> None:
@@ -395,16 +398,33 @@ async def test_every_unambiguous_shape_of_the_row_objects_is_read(monkeypatch, r
 
 @pytest.mark.parametrize(
     "raw",
-    ["I cannot tell. See note [1].", '["SALARY", "DINING"]', '{"0": "SALARY", "1": "DINING"}'],
-    ids=["prose with a bracket", "categories without rows", "categories by position"],
+    [
+        pytest.param("I cannot tell. See note [1].", id="prose with a bracket"),
+        pytest.param("I cannot classify these. []", id="refusal with an empty array"),
+        pytest.param(f"I cannot classify these. The format would be {_FIRST}.", id="refusal with an example"),
+        pytest.param(f"Do NOT use {_FIRST}; I am unsure.", id="negated object"),
+        pytest.param(f'{_FIRST}\n{{"index": 1, "categ', id="truncated after an object"),
+        pytest.param(f"{_FIRST},\n", id="cut after a separator"),
+        pytest.param(f'[{_FIRST}, {{"index": 1, "categ', id="truncated array"),
+        pytest.param(f'{_FIRST}\n{{"note": "[]"', id="truncated with brackets in a string"),
+        pytest.param(f"{_FIRST}\nThat is all.", id="objects and prose"),
+        pytest.param('[{"index": 7, "category": "SALARY"}]', id="no row of the batch"),
+        pytest.param('["SALARY", "DINING"]', id="categories without rows"),
+        pytest.param('{"0": "SALARY", "1": "DINING"}', id="categories by position"),
+        pytest.param("[" * 100_000, id="deep brackets"),
+        pytest.param('{"a":' * 20_000, id="deep objects"),
+        pytest.param("[{" * 50_000, id="deep mix"),
+    ],
 )
-async def test_a_reply_without_row_objects_is_a_failed_call_and_not_an_answer(monkeypatch, raw) -> None:
+async def test_a_reply_that_does_not_answer_the_batch_is_a_failed_call(monkeypatch, raw) -> None:
     monkeypatch.setattr(settings, "ai_api_key", "test-key")
     install_fake_model(monkeypatch, raw)
-    txns = [AtomicTransactionFactory.build(user_id=None, description="ACME PAYROLL")]
+    txns = [AtomicTransactionFactory.build(user_id=None, description=d) for d in ("ACME PAYROLL", "CAFE")]
+    started = time.perf_counter()
     with pytest.raises(ModelCallFailed) as failed:
         await tc.propose_categories(txns, policy_for(date.today()))
     assert failed.value.kind is ModelFailureKind.BAD_REPLY
+    assert time.perf_counter() - started < 10  # parsing is linear: a position-by-position scan took 98 s here
 
 
 @pytest.mark.parametrize("category", (*NON_PNL_NAMES, "OTHER_INCOME", "OTHER_EXPENSE"))

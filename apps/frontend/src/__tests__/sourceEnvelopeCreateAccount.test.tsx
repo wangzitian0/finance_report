@@ -48,12 +48,18 @@ it("inline create, filter, and field updates", () => {
   fireEvent.click(btn);
   E(c2).not.toHaveBeenCalled();
   r2.unmount();
-  const r3 = env({
-    onCreateAccount: vi.fn(),
-    custodyAccounts: [{ id: "a1", name: "DBS Savings", currency: "SGD" }],
-  });
+  const custodyAccounts = [{ id: "a1", name: "DBS Savings", currency: "SGD" }],
+    r3 = env({
+      onCreateAccount: vi.fn(),
+      envelopeDraft: { ...draft, accountId: "a1" },
+      custodyAccounts,
+    });
   E(S.queryByRole("button", { name: "Create account" })).toBeNull();
   r3.unmount();
+  const none = env({ onCreateAccount: vi.fn(), custodyAccounts });
+  E(S.getByText(/Select the account of this statement above, or create it/)).toBeTruthy();
+  E(S.getByRole("button", { name: "Create account" })).toBeTruthy();
+  none.unmount();
   const c4 = vi.fn(),
     r4 = env({
       onCreateAccount: c4,

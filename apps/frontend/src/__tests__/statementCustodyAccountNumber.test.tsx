@@ -49,7 +49,9 @@ describe("custody account of a statement that states its number", () => {
 
   it.each([
     ["another number", "DBS ••1111"],
+    ["a longer number that only starts so", "DBS 2222-0001"],
     ["no number in its name", "DBS Savings"],
+    ["the number at another bank", "OCBC ••2222"],
   ])("preselects no account that has %s, and offers to create one", async (_case, name) => {
     const posted = renderPage(account("acc-other", name));
     expect((await selected(`${name} (SGD)`)).value).toBe("");
@@ -57,10 +59,13 @@ describe("custody account of a statement that states its number", () => {
     await F.wFor(() => expect(posted).toEqual([{ name: "DBS ••2222", type: "ASSET", currency: "SGD" }]));
   });
 
-  it("preselects the account that carries the number", async () => {
-    renderPage(account("acc-other", "DBS ••1111"), account("acc-own", "DBS *2222"));
-    const select = await selected("DBS *2222 (SGD)");
-    await F.wFor(() => expect(select.value).toBe("acc-own"));
-    expect(screen.queryByRole("button", { name: createAcc })).toBeNull();
-  });
+  it.each(["DBS *2222", "DBS xx2222", "DBS XXXX2222", "DBS 001-900-2222", "DBS 0019002222"])(
+    "preselects %s, which carries the number",
+    async (name) => {
+      renderPage(account("acc-other", "DBS ••1111"), account("acc-own", name));
+      const select = await selected(`${name} (SGD)`);
+      await F.wFor(() => expect(select.value).toBe("acc-own"));
+      expect(screen.queryByRole("button", { name: createAcc })).toBeNull();
+    },
+  );
 });

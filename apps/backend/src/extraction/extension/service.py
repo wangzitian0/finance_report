@@ -698,6 +698,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     and not csv_balance_missing
                     and not source_fact_gaps
                     and source_review_reason is None
+                    and not (caliber_verdict is not None and caliber_verdict.outvoted_count_pages)
                     and confidence >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
                     and account_id is not None
                 )
@@ -1737,9 +1738,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 del single_batch
                 results = await asyncio.gather(*tasks)
                 meta_part, rows_part = results[0], results[1]
-                cp_part = (
-                    {"page_checkpoints": scoped_page_checkpoints(results[2], 1, pages)} if run_checkpoints else None
-                )
+                cp_part = scoped_page_checkpoints(results[2], 1, pages) if run_checkpoints else None
 
                 clean_meta = {k: v for k, v in meta_part.items() if k not in ("transactions", "positions")}
                 row_pages = tuple(
@@ -1931,6 +1930,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         raw_line_parts: list[dict[str, Any]] = []
         all_row_pages: list[int] = []
         merged_checkpoints: list[dict[str, Any]] = []
+        unread_ranges: list[list[int]] = []
         for idx, (part_data, cp_data) in enumerate(part_outputs):
             p_start, p_end = page_ranges[idx]
             raw_line_parts.append(part_data)
@@ -1938,7 +1938,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             for row in part_data.get("transactions") or []:
                 all_row_pages.append(self._row_page_number(row, default_page=p_start, min_page=p_start, max_page=p_end))
             if isinstance(cp_data, dict):
-                merged_checkpoints.extend(scoped_page_checkpoints(cp_data, p_start, p_end))
+                scoped = scoped_page_checkpoints(cp_data, p_start, p_end)
+                merged_checkpoints.extend(scoped["page_checkpoints"])
+                unread_ranges.extend(scoped["unread_page_ranges"])
 
         header_obs = CaliberObservation(
             caliber=ExtractionCaliber.HEADER_SUMMARY,
@@ -1948,7 +1950,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         cp_obs = (
             CaliberObservation(
                 caliber=ExtractionCaliber.PAGE_CHECKPOINTS,
-                payload={"page_checkpoints": merged_checkpoints},
+                payload={"page_checkpoints": merged_checkpoints, "unread_page_ranges": unread_ranges},
                 page_numbers=tuple(range(1, total_pages + 1)),
             )
             if run_checkpoints

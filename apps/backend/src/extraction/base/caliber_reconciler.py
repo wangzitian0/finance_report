@@ -66,6 +66,8 @@ class CaliberReconciliationVerdict:
     chain_break_index: int | None
     discrepancy_pages: tuple[int, ...]
     review_reasons: tuple[str, ...]
+    #: Pages whose checkpoint row count two row reads outvoted: enough to bind the account, never to auto-approve.
+    outvoted_count_pages: tuple[int, ...] = ()
 
     @property
     def should_retry_full_extraction(self) -> bool:
@@ -148,7 +150,7 @@ def parse_page_checkpoints(payload: dict[str, Any]) -> list[PageCheckpointFact]:
     for item in raw:
         if not isinstance(item, dict):
             continue
-        page_num = _parse_optional_int(item.get("page") or item.get("page_number"))
+        page_num = _checkpoint_page(item)
         if page_num is None:
             continue
         carried = item.get("carried_forward_balance")
@@ -536,13 +538,19 @@ def _check_multi_account_observations(
     return header_closing_match, meta_agreed, chain_break_index, reasons, localized_pages, heuristic_pages
 
 
-def scoped_page_checkpoints(payload: dict[str, Any], first_page: int, last_page: int) -> list[dict[str, Any]]:
-    """The checkpoints of the pages that the call received: a call also reports pages that it never saw."""
-    return [
-        cp
-        for cp in _dict_rows(payload, "page_checkpoints")
-        if first_page <= (_parse_optional_int(cp.get("page")) or 0) <= last_page
-    ]
+def _checkpoint_page(item: dict[str, Any]) -> int | None:
+    return _parse_optional_int(item.get("page") or item.get("page_number"))
+
+
+def scoped_page_checkpoints(payload: dict[str, Any], first_page: int, last_page: int) -> dict[str, Any]:
+    """The checkpoints of one call, for the pages that it received: a call also reports pages that it never saw.
+
+    A reply whose entries name none of those pages is recorded as an unread page range, which is not agreement.
+    """
+    entries = _dict_rows(payload, "page_checkpoints")
+    kept = [item for item in entries if first_page <= (_checkpoint_page(item) or 0) <= last_page]
+    unread = [[first_page, last_page]] if entries and not kept else []
+    return {"page_checkpoints": kept, "unread_page_ranges": unread}
 
 
 def reconcile_caliber_observations(
@@ -704,11 +712,21 @@ def reconcile_caliber_observations(
         )
 
     checkpoint_breaks: list[DiscrepancyTarget] = []
+    outvoted: list[int] = []
+    unread_ranges: list[list[int]] = []
     if checkpoint_obs is not None:
-        checkpoints = [
-            replace(cp, row_count=None) if cp.page_number in confirmed_count_pages else cp
-            for cp in parse_page_checkpoints(checkpoint_obs.payload)
-        ]
+        checkpoints = []
+        for cp in parse_page_checkpoints(checkpoint_obs.payload):
+            if cp.page_number in confirmed_count_pages:
+                if cp.row_count is not None and cp.row_count != row_pages.count(cp.page_number):
+                    outvoted.append(cp.page_number)
+                cp = replace(cp, row_count=None)
+            checkpoints.append(cp)
+        unread_ranges = checkpoint_obs.payload.get("unread_page_ranges") or []
+        review_reasons.extend(
+            f"Page checkpoints for pages {first}-{last} name none of those pages" for first, last in unread_ranges
+        )
+        review_reasons.extend(f"Page {page}: two row reads outvoted the checkpoint row count" for page in outvoted)
         cp_breaks, cp_pages = _check_checkpoints(
             checkpoints=checkpoints,
             rows=transactions,
@@ -726,6 +744,7 @@ def reconcile_caliber_observations(
         and (meta_agreed is not False)
         and chain_break_index is None
         and not checkpoint_breaks
+        and not unread_ranges
         and not (is_brokerage and positions and len(transactions) == 0 and header_closing_match is False)
     )
 
@@ -738,11 +757,13 @@ def reconcile_caliber_observations(
     ):
         candidate_pages = list(range(1, min(total_pages, max_targeted_pages) + 1))
 
-    # A row count does not say where money is wrong: its page joins the reread and never narrows it.
+    # A row count does not say where money is wrong: its page joins the reread and never narrows it. Over the page
+    # limit, located money errors stay first, then miscounted pages, then the guesses.
     count_pages = [b.page_numbers[0] for b in checkpoint_breaks if b.expected_delta is None]
-    deduped_pages = tuple(
-        sorted({p for p in [*candidate_pages, *count_pages] if 1 <= p <= max(1, total_pages)})[:max_targeted_pages]
+    ranked = dict.fromkeys(
+        p for p in [*localized_pages, *count_pages, *candidate_pages] if 1 <= p <= max(1, total_pages)
     )
+    deduped_pages = tuple(sorted(list(ranked)[:max_targeted_pages]))
     deduped_reasons = tuple(dict.fromkeys(reason for reason in review_reasons if reason))
     return CaliberReconciliationVerdict(
         agreed=agreed,
@@ -753,6 +774,7 @@ def reconcile_caliber_observations(
         chain_break_index=chain_break_index,
         discrepancy_pages=deduped_pages,
         review_reasons=deduped_reasons,
+        outvoted_count_pages=tuple(outvoted),
     )
 
 

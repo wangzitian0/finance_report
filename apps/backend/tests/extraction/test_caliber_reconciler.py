@@ -236,6 +236,33 @@ def test_a_miscounted_page_does_not_narrow_the_reread_of_a_balance_mismatch() ->
 
 
 @pytest.mark.no_db
+def test_the_page_limit_never_drops_a_miscounted_page_for_a_guess() -> None:
+    header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"currency": "SGD", "opening_balance": "100.00", "closing_balance": "900.00"},
+        page_numbers=tuple(range(1, 9)),
+    )
+    rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "transactions": [
+                {"page": page, "date": "2026-01-01", "description": f"R{page}", "amount": amount, "direction": "IN"}
+                for page, amount in ((1, "100.00"), (7, "30.00"))
+            ]
+        },
+        page_numbers=tuple(range(1, 9)),
+        row_page_numbers=(1, 7),
+    )
+    checkpoints = CaliberObservation(
+        caliber=ExtractionCaliber.PAGE_CHECKPOINTS,
+        payload={"page_checkpoints": [{"page": 7, "row_count": 2}]},
+        page_numbers=tuple(range(1, 9)),
+    )
+    verdict = reconcile_caliber_observations([header, rows, checkpoints], total_pages=8)
+    assert 7 in verdict.discrepancy_pages and len(verdict.discrepancy_pages) == 5
+
+
+@pytest.mark.no_db
 def test_prompt_template_fingerprint_pinned_to_v8() -> None:
     assert PARSING_PROMPT_TEMPLATE_VERSION == "8"
     assert len(parsing_template_fingerprint()) == 64
@@ -414,15 +441,24 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
 
 
 @pytest.mark.parametrize(
-    "page_one_count,reread_rows,page_four_reports_all_pages,gets_account",
+    "page_one_count,reread_rows,page_four_names,key,gets_account,candidate",
     [
-        pytest.param(2, 2, True, True, id="pages-the-call-did-not-receive-are-ignored"),
-        pytest.param(3, 2, False, True, id="two-row-reads-outvote-a-page-count"),
-        pytest.param(3, 1, False, False, id="a-reread-that-differs-keeps-the-break"),
+        pytest.param(2, 2, (1, 2, 3, 4), "page", True, True, id="pages-the-call-did-not-receive-are-ignored"),
+        pytest.param(3, 2, (4,), "page", True, False, id="an-outvoted-count-binds-but-never-auto-approves"),
+        pytest.param(3, 1, (4,), "page", False, False, id="a-reread-that-differs-keeps-the-break"),
+        pytest.param(3, 1, (4,), "page_number", False, False, id="entries-keyed-page_number-are-read"),
+        pytest.param(2, 2, (1,), "page", False, False, id="a-call-that-names-none-of-its-pages-is-not-agreement"),
     ],
 )
 async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconciled_statement(
-    db, test_user, page_one_count: int, reread_rows: int, page_four_reports_all_pages: bool, gets_account: bool
+    db,
+    test_user,
+    page_one_count: int,
+    reread_rows: int,
+    page_four_names: tuple[int, ...],
+    key: str,
+    gets_account: bool,
+    candidate: bool,
 ) -> None:
     """The model's row counts are the weakest evidence: they must not hold back an account that the rows prove."""
     pdf_bytes = _make_multipage_pdf(4)
@@ -473,15 +509,14 @@ async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconc
             (3, "2026-01-18", "Fee D", "50.00", "OUT"),
         )
     ]
-    counts = [{"page": 1, "row_count": page_one_count}, {"page": 2, "row_count": 1}, {"page": 3, "row_count": 1}]
+    counts = [{key: page, "row_count": count} for page, count in ((1, page_one_count), (2, 1), (3, 1))]
 
     async def fake_model(*, messages, model, **kwargs):
         text = messages[0]["content"][0]["text"]
         if "PAGE CHECKPOINTS CALIBER ONLY" in text:
             if "(pages 1, 2, 3 " in text:
                 return {"page_checkpoints": counts}
-            zero_pages = (1, 2, 3, 4) if page_four_reports_all_pages else (4,)
-            return {"page_checkpoints": [{"page": page, "row_count": 0} for page in zero_pages]}
+            return {"page_checkpoints": [{key: page, "row_count": 0} for page in page_four_names]}
         if "TARGETED PAGE VERIFICATION" in text:
             return {"transactions": rows[:reread_rows]}
         if "PARTIAL DOCUMENT (1/2):" in text:
@@ -518,11 +553,13 @@ async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconc
     )
     assert outcome.transactions_count == 4
 
-    statement_id = stmt.id
+    statement_id, run_id = stmt.id, run.id
     db.expire_all()
     refreshed = await db.get(StatementSummary, statement_id)
+    finished = await db.get(StatementRun, run_id)
     assert refreshed is not None and refreshed.balance_validated is True
     assert (refreshed.account_id is not None) is gets_account
+    assert finished is not None and finished.result_summary["auto_approve_candidate"] is candidate
 
 
 @pytest.mark.no_db
