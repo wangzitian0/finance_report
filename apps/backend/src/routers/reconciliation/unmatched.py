@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 
 import src.routers.reconciliation as _pkg
-from src.composition import compose_reviewed_disposition_dependencies
+from src.composition import compose_reviewed_disposition_dependencies, settle_transfers
 from src.deps import Ctx, Pagination, ReadCtx
 from src.observability import log_financial_mutation
 from src.reconciliation import (
@@ -21,7 +21,6 @@ from src.reconciliation import (
     list_pending_processing_transfers_page,
     list_unmatched_transactions_page,
     load_journal_entry_summary_by_id,
-    settle_transfers_of_book,
     submit_reviewed_disposition,
 )
 from src.schemas.reconciliation import (
@@ -96,7 +95,7 @@ async def submit_unmatched_reviewed_disposition(
         dependencies=compose_reviewed_disposition_dependencies(db),
         base_currency=base_currency,
     )
-    await settle_transfers_of_book(db, user_id, base_currency=base_currency)
+    await settle_transfers(db, user_id, base_currency=base_currency)
     response = JournalEntrySummary.model_validate(
         await load_journal_entry_summary_by_id(db, entry.id), from_attributes=True
     )

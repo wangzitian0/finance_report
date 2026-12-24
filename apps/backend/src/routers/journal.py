@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
+from src.composition import settle_transfers
 from src.deps import Ctx, ReadCtx
 from src.ledger import (
     JournalEntryStatus,
@@ -14,7 +15,7 @@ from src.ledger import (
     submit_manual_journal_entry,
 )
 from src.observability import get_logger, log_financial_mutation
-from src.reconciliation import settle_transfers_of_book, void_entry_releasing_dispositions
+from src.reconciliation import void_entry_releasing_dispositions
 from src.schemas import (
     JournalEntryCreate,
     JournalEntryListResponse,
@@ -137,7 +138,7 @@ async def void_entry(
         reason=void_request.reason,
         base_currency=base_currency,
     )
-    await settle_transfers_of_book(ctx.db, ctx.user_id, base_currency=base_currency)
+    await settle_transfers(ctx.db, ctx.user_id, base_currency=base_currency)
     await ctx.db.flush()
     await ctx.db.refresh(reversal_entry, ["lines"])
     log_financial_mutation(

@@ -130,6 +130,7 @@ def _pair(rows: list[MovedMoney]) -> list[tuple[MovedMoney, MovedMoney]]:
             abs(days),
             days < 0,
             sent.on,
+            -(sent.is_named + received.is_named),
             *(str(value) for row in (sent, received) for value in (row.account_id, row.entry_id)),
         )
 

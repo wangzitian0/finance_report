@@ -587,7 +587,6 @@ async def execute_matching(
     )
 
     from src.reconciliation.extension.phases import run_transfer_detection_phase
-    from src.reconciliation.extension.transfer_settlement import settle_transfers_of_book
 
     # Journal evidence is authoritative; keyword-based transfer detection is
     # only a fallback for transactions left without a disposition.
@@ -656,7 +655,6 @@ async def execute_matching(
             user_id=str(user_id),
             pairs_found=len(transfer_pairs),
         )
-    await settle_transfers_of_book(db, user_id, base_currency=currency)
 
     # : emit one business metric per resolved match, labelled by its
     # final disposition (auto_accepted / pending_review / rejected). Low

@@ -12,7 +12,6 @@ from src.identity import get_effective_base_currency
 from src.ledger import settle_open_transfers
 from src.reconciliation.base.category_table import TransactionCategory
 from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses, live_transfer_pair_clauses
-from src.reconciliation.orm.correction import CorrectionLog
 from src.reconciliation.orm.reconciliation import (
     ReconciliationMatch,
     ReconciliationMatchJournalEntry,
@@ -79,9 +78,6 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
         base_currency=base_currency or await get_effective_base_currency(db, user_id=user_id),
         periods_by_account=periods,
         unnamed_categories=_UNNAMED,
-        decided_rows=select(CorrectionLog.transaction_id).where(
-            CorrectionLog.user_id == user_id, CorrectionLog.corrected_category.in_(_UNNAMED)
-        ),
         rows_that_came_in=came_in,
         paired_and_named_legs=paired_and_named,
     )

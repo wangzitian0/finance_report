@@ -80,6 +80,7 @@ from src.ledger.extension.read_ports import (
 from src.ledger.extension.processing import (
     DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
     FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
+    NAMED_BY_TAG,
     TRANSFER_OPENING_EVENT_TYPE,
     TRANSFER_SETTLEMENT_EVENT_TYPE,
     TransferEntryRequest,
@@ -229,6 +230,7 @@ __all__ = [
     "owned_account_ids_subquery",
     "DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE",
     "FX_TRANSFER_SETTLEMENT_EVENT_TYPE",
+    "NAMED_BY_TAG",
     "TRANSFER_OPENING_EVENT_TYPE",
     "TRANSFER_SETTLEMENT_EVENT_TYPE",
     "post_entry",

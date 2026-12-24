@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 
 import src.routers.reconciliation as _pkg
+from src.composition import settle_transfers
 from src.deps import Ctx, ReadCtx
 from src.observability import ensure_request_id, log_financial_mutation, safe_error_message
 from src.reconciliation import (
@@ -67,6 +68,7 @@ async def run_reconciliation(
             currency=currency,
             release_session_for_llm=True,
         )
+        await settle_transfers(db, user_id, base_currency=currency)
     except Exception as exc:
         _pkg.logger.exception(
             "reconciliation.run.failed",

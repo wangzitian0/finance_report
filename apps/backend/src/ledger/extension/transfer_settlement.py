@@ -9,13 +9,13 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, and_, false, or_, select
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -34,6 +34,7 @@ from src.ledger.extension import account_service
 from src.ledger.extension.anchored_posting import SystemJournalCommandSpec, submit_system_journal_entries
 from src.ledger.extension.processing import (
     DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
+    NAMED_BY_TAG,
     TRANSFER_OPENING_EVENT_TYPE,
     TRANSFER_SETTLEMENT_EVENT_TYPE,
     find_processing_account,
@@ -96,7 +97,6 @@ async def _rows(
     statement_account_ids: Collection[UUID],
     unnamed_categories: Collection[str],
     parted_entry_ids: Collection[UUID],
-    decided_rows: Select[tuple[UUID]],
     rows_that_came_in: Callable[[set[UUID]], Awaitable[set[UUID]]],
     paired_and_named_legs: Callable[[set[UUID]], Awaitable[tuple[set[UUID], set[UUID]]]],
 ) -> dict[UUID, _Row]:
@@ -107,7 +107,10 @@ async def _rows(
         if processing_id is not None
         else false()
     )
-    is_unnamed = or_(line.tags["economic_category"].astext.in_(unnamed_categories), Account.name.in_(general))
+    is_unnamed = and_(
+        or_(line.tags["economic_category"].astext.in_(unnamed_categories), Account.name.in_(general)),
+        line.tags[NAMED_BY_TAG].astext.is_(None),
+    )
     names_own_account = and_(
         own.account_id.in_(statement_account_ids),
         line.account_id.in_(statement_account_ids),
@@ -142,11 +145,7 @@ async def _rows(
                 active_journal_entry_filter(JournalEntry),
                 or_(
                     is_leg,
-                    and_(
-                        is_in_base,
-                        or_(is_unnamed, names_own_account),
-                        JournalEntry.source_id.not_in(decided_rows),
-                    ),
+                    and_(is_in_base, or_(is_unnamed, names_own_account)),
                 ),
             )
         )
@@ -194,10 +193,17 @@ class _Booked:
     account_ids: set[UUID]
 
 
-async def _booked_settlements(
-    db: AsyncSession, user_id: UUID
-) -> tuple[dict[TransferSettlement, _Booked], set[UUID], set[UUID]]:
-    """The live settlements, and what a person refused by voiding one: rows that they parted, and rows that wait."""
+@dataclass(frozen=True, slots=True)
+class _Refused:
+    """What a person refused by voiding settlements: the rows they parted, the rows that wait, and the accounts."""
+
+    parted: set[UUID] = field(default_factory=set)
+    waiting: set[UUID] = field(default_factory=set)
+    account_ids: set[UUID] = field(default_factory=set)
+
+
+async def _booked_settlements(db: AsyncSession, user_id: UUID) -> tuple[dict[TransferSettlement, _Booked], _Refused]:
+    """The live settlements, and what a person refused by voiding one."""
     found = await db.execute(
         select(
             JournalEntry.id,
@@ -215,17 +221,15 @@ async def _booked_settlements(
         )
     )
     live: dict[TransferSettlement, _Booked] = {}
-    parted: set[UUID] = set()
-    waiting: set[UUID] = set()
+    refused = _Refused()
     for entry_id, on, void_reason, tags, account_id in found:
         settlement = _from_tags(tags, on)
         if void_reason is None:
             live.setdefault(settlement, _Booked(entry_id, set())).account_ids.add(account_id)
-        elif settlement.other_entry_id is not None:
-            parted.add(settlement.entry_id)
-        else:
-            waiting.add(settlement.entry_id)
-    return live, parted, waiting
+            continue
+        refused.account_ids.add(account_id)
+        (refused.waiting if settlement.other_entry_id is None else refused.parted).add(settlement.entry_id)
+    return live, refused
 
 
 def _tags(settlement: TransferSettlement) -> dict[str, str]:
@@ -287,13 +291,13 @@ async def settle_open_transfers(
     base_currency: str,
     periods_by_account: Mapping[UUID, Periods],
     unnamed_categories: Collection[str],
-    decided_rows: Select[tuple[UUID]],
     rows_that_came_in: Callable[[set[UUID]], Awaitable[set[UUID]]],
     paired_and_named_legs: Callable[[set[UUID]], Awaitable[tuple[set[UUID], set[UUID]]]],
 ) -> set[UUID]:
-    """Post and void settlements until they are what the whole book gives. Return the accounts they touched.
+    """Post and void settlements until they are what the whole book gives.
 
-    ``decided_rows`` selects the statement rows that a person called other income or other expense.
+    It returns the accounts whose balance this changed, or that a person changed by voiding a settlement.
+
     ``rows_that_came_in`` answers which of the given statement rows brought money into their account, and
     ``paired_and_named_legs`` which of the given legs have a pair, and which name where their money went. The caller
     lets one derivation run at a time for a user, because two at once would each post what the other one posts.
@@ -302,7 +306,7 @@ async def settle_open_transfers(
     processing = await find_processing_account(db, user_id)
     # The transit account keeps the currency in which it was opened, also when the user reports in another one.
     base = Currency.of(processing.currency if processing is not None else base_currency).code
-    booked, parted, waiting = await _booked_settlements(db, user_id)
+    booked, refused = await _booked_settlements(db, user_id)
     rows = await _rows(
         db,
         user_id,
@@ -310,19 +314,18 @@ async def settle_open_transfers(
         base_currency=base,
         statement_account_ids=periods_by_account.keys(),
         unnamed_categories=unnamed_categories,
-        parted_entry_ids=parted,
-        decided_rows=decided_rows,
+        parted_entry_ids=refused.parted,
         rows_that_came_in=rows_that_came_in,
         paired_and_named_legs=paired_and_named_legs,
     )
     wanted = [
         settlement
         for settlement in settle_transfers((row.money for row in rows.values()), periods_by_account)
-        if settlement.other_entry_id is not None or settlement.entry_id not in waiting
+        if settlement.other_entry_id is not None or settlement.entry_id not in refused.waiting
     ]
     stale = booked.keys() - set(wanted)
     missing = [settlement for settlement in wanted if settlement not in booked]
-    touched = set().union(*(booked[settlement].account_ids for settlement in stale))
+    touched = refused.account_ids.union(*(booked[settlement].account_ids for settlement in stale))
     touched.update(rows[settlement.entry_id].account_id for settlement in missing)
     for settlement in stale:
         await void_journal_entry(

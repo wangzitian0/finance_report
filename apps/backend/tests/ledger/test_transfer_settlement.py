@@ -203,6 +203,18 @@ def test_rows_that_tie_are_decided_by_their_day_and_not_by_their_ids():
         assert after.entry_id in _answers([before, sent, after], {bank: MAY, savings: MAY})
 
 
+def test_of_two_equal_legs_the_one_that_a_person_named_takes_the_receipt():
+    bank, savings = uuid4(), uuid4()
+    day = date(2026, 5, 14)
+    for _ in range(20):
+        named, guessed = _row(bank, day, "-100.00", named=True), _row(bank, day, "-100.00")
+        received = _row(savings, day, "100.00")
+
+        assert _answers([guessed, named, received], {bank: MAY, savings: MAY}) == {
+            guessed.entry_id: (TransferOutcome.LEFT_THE_BOOKS, day, None)
+        }
+
+
 def test_the_order_of_the_rows_changes_nothing():
     bank, savings, card = uuid4(), uuid4(), uuid4()
     rows = [

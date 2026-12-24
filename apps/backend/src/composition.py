@@ -27,6 +27,7 @@ from src.extraction import (
     auto_create_posted_entries_for_statement,
     build_statement_ingestion_use_case,
     extraction_trace_policy_registry,
+    settle_transfers_after_change,
     snapshot_currencies,
     submit_classify_run as _ext_submit_classify_run,
     submit_parse_pipeline as _ext_submit_parse_pipeline,
@@ -219,6 +220,13 @@ async def refresh_market_data_for_brokerage_import(
         )
 
 
+async def settle_transfers(db: AsyncSession, user_id: UUID, *, base_currency: str | None = None) -> None:
+    """The last step of each operation that posts or voids a row, or changes which rows have a pair."""
+    await settle_transfers_after_change(
+        db, user_id, dependencies=compose_statement_posting_dependencies(), base_currency=base_currency
+    )
+
+
 def compose_correction_callbacks() -> dict[str, Any]:
     # A correction posts a booked row again, so it does not ask again whether the row is a hand-recorded payment.
     deps = replace(
@@ -228,7 +236,7 @@ def compose_correction_callbacks() -> dict[str, Any]:
 
     async def repost(db: AsyncSession, stmt: Any, uid: UUID, txns: list[Any]) -> StatementPostingOutcome:
         outcome = await auto_create_posted_entries_for_statement(db, stmt, uid, dependencies=deps, transactions=txns)
-        await settle_transfers_of_book(db, uid)
+        await settle_transfers(db, uid)
         return outcome
 
     return {

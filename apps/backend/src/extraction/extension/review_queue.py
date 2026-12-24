@@ -38,6 +38,7 @@ from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
+    NAMED_BY_TAG,
     PROCESSING_ACCOUNT_CODE,
     AccountLike,
     AccountNature,
@@ -391,6 +392,7 @@ async def _plan_entry_command(
     disposition: DispositionDecision | None = None,
     counter_account: AccountLike | None = None,
     split_accounts: Sequence[AccountLike] = (),
+    named_by_person: bool = False,
 ) -> PlannedEntryCommand:
     if txn.user_id != user_id:
         raise ValidationFailedError("Transaction does not belong to user")
@@ -501,6 +503,9 @@ async def _plan_entry_command(
     bank_line = _line(bank_account.id, Direction.DEBIT if incoming else Direction.CREDIT, txn.amount)
     counter_direction = Direction.CREDIT if incoming else Direction.DEBIT
     counter_lines = [_line(leg.counter_account_id, counter_direction, leg.amount, leg.category) for leg in legs]
+    if named_by_person:
+        for line in counter_lines:
+            line["tags"] = {**line.get("tags", {}), NAMED_BY_TAG: "person"}
     # Debits first.
     lines_data = [bank_line, *counter_lines] if incoming else [*counter_lines, bank_line]
     return PlannedEntryCommand(
@@ -555,6 +560,7 @@ async def _create_entry_from_txn(
     trace_emitter: TraceEmitter | None = None,
     record_evidence: bool = True,
     split_accounts: Sequence[AccountLike] = (),
+    named_by_person: bool = False,
 ) -> JournalEntryLike:
     plan = await _plan_entry_command(
         db,
@@ -570,6 +576,7 @@ async def _create_entry_from_txn(
         disposition=disposition,
         counter_account=counter_account,
         split_accounts=split_accounts,
+        named_by_person=named_by_person,
     )
     try:
         if source_decision is None or trace_emitter is None:
@@ -616,6 +623,7 @@ async def create_entry_from_txn(
     trace_emitter: TraceEmitter | None = None,
     record_evidence: bool = True,
     split_accounts: Sequence[AccountLike] = (),
+    named_by_person: bool = False,
 ) -> JournalEntryLike:
     async def _run() -> JournalEntryLike:
         return await _create_entry_from_txn(
@@ -635,6 +643,7 @@ async def create_entry_from_txn(
             trace_emitter=trace_emitter,
             record_evidence=record_evidence,
             split_accounts=split_accounts,
+            named_by_person=named_by_person,
         )
 
     if auto_post:
@@ -650,6 +659,7 @@ class StatementEntryRequest:
     counter_account: AccountLike | None
     source_decision: TraceRecord
     source_type: JournalEntrySourceType
+    named_by_person: bool = False
 
 
 async def create_entries_from_txns(
@@ -683,6 +693,7 @@ async def create_entries_from_txns(
                 fx_rate_error=fx_rate_error,
                 disposition=request.disposition,
                 counter_account=request.counter_account,
+                named_by_person=request.named_by_person,
             )
             for request in requests
         ]

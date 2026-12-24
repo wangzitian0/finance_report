@@ -1015,6 +1015,7 @@ async def orchestrate_statement_disposition(
         source_decision = source_decisions.get(txn.id)
         if source_decision is None:
             raise RuntimeError("authoritative disposition is missing its source decision")
+        named_by_person = proposal is not None and proposal.origin is IntentProposalOrigin.MANUAL_ADJUDICATION
         requests.append(
             StatementEntryRequest(
                 txn=txn,
@@ -1022,10 +1023,9 @@ async def orchestrate_statement_disposition(
                 counter_account=counter_account,
                 source_decision=source_decision,
                 source_type=(
-                    JournalEntrySourceType.USER_CONFIRMED
-                    if proposal is not None and proposal.origin is IntentProposalOrigin.MANUAL_ADJUDICATION
-                    else JournalEntrySourceType.AUTO_PARSED
+                    JournalEntrySourceType.USER_CONFIRMED if named_by_person else JournalEntrySourceType.AUTO_PARSED
                 ),
+                named_by_person=named_by_person,
             )
         )
     entries = await create_entries_from_txns(

@@ -261,6 +261,7 @@ from src.extraction.extension.statement_posting import (
     posting_count_or_conflict,
     resolve_statement_base_currency,
     resolve_statement_posting_account,
+    settle_transfers_after_change,
     validate_statement_period_unique,
 )
 from src.extraction.extension.statement_runs import (
@@ -591,6 +592,7 @@ __all__ = [
     "list_atomic_txn_source_document_ids",
     "list_atomic_txn_source_document_ids_batch",
     "resolve_statement_posting_account",
+    "settle_transfers_after_change",
     "resolve_statement_transactions",
     "effective_statement_transaction_filter",
     "reap_stale_parsing_runs",
