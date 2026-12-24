@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import pytest
 
@@ -15,20 +14,16 @@ from src.audit import (
     Ratio,
     TraceAuthorityProfile,
     TraceCausality,
-    TraceConfidenceProjection,
     TraceDecisionOutcome,
     TraceDecisionPolicyRegistry,
     TraceEmitter,
-    TraceLineage,
     TraceRecord,
-    TraceRecordCodec,
     TraceRecordValidationError,
     TraceResult,
     TraceScope,
     TraceTargetClass,
     VersionedTraceRef,
 )
-from src.audit.base.trace import current_heads
 from tests.audit.trace.conftest import authority, decision_policy, observation
 
 pytestmark = pytest.mark.no_db
@@ -97,7 +92,7 @@ def test_authority_profile_rejects_unregistered_combinations(kwargs: dict, messa
         TraceAuthorityProfile(**values)
 
 
-def test_scope_refs_registry_codec_and_projection_fail_closed() -> None:
+def test_scope_refs_registry_and_decision_fail_closed() -> None:
     policy, parent = decision_policy(), observation()
     kw = {
         "scope": parent.scope,
@@ -106,18 +101,11 @@ def test_scope_refs_registry_codec_and_projection_fail_closed() -> None:
         "occurred_at": parent.occurred_at,
     }
     decision = TraceRecord.decision(policy=policy, parents=[parent], **kw)
-    correction = observation(
-        scope=parent.scope, target_version="v2", assertion_version="v2", supersedes_id=parent.record_id
+    assert (
+        decision.evidence_manifest_digest
+        == hashlib.sha256(json.dumps([parent.content_digest], separators=(",", ":")).encode("utf-8")).hexdigest()
     )
-    assert decision.evidence_manifest_digest == hashlib.sha256(
-        json.dumps([parent.content_digest], separators=(",", ":")).encode("utf-8")
-    ).hexdigest() and current_heads([parent, decision, correction]) == [correction]
 
-    payload = parent.wire_payload()
-    missing = {k: v for k, v in payload.items() if k != "reason_code"}
-    dup = observation(scope=parent.scope, target_id=parent.target.id, execution_id="second-measurement")
-    with pytest.raises(TypeError, match="expects TraceRecord"):
-        TraceRecordCodec.encode({})
     for fn, match in (
         (lambda: TraceScope(kind="tenant", id="opaque"), "scope kind"),
         (lambda: TraceScope.tenant("not-a-uuid"), "must be a UUID"),
@@ -135,23 +123,6 @@ def test_scope_refs_registry_codec_and_projection_fail_closed() -> None:
             lambda: TraceRecord.decision(policy=PermissivePolicy(causality="direct"), parents=[parent], **kw),
             "registered causality",
         ),
-        (lambda: TraceRecordCodec.decode("{"), "valid JSON"),
-        (lambda: TraceRecordCodec.decode("[]"), "must be an object"),
-        (lambda: TraceRecordCodec.decode(json.dumps(missing)), "missing fields"),
-        (lambda: TraceRecordCodec.decode(json.dumps({**payload, "schema_version": "2"})), "unsupported"),
-        (
-            lambda: TraceRecordCodec.decode(json.dumps({**payload, "content_digest": "0" * 64})),
-            "content_digest mismatch",
-        ),
-        (lambda: TraceRecordCodec.decode(json.dumps({**payload, "record_id": str(uuid4())})), "record_id mismatch"),
-        (
-            lambda: TraceRecordCodec.decode(json.dumps({**payload, "record_type": "invalid"})),
-            "invalid TraceRecord payload",
-        ),
-        (lambda: TraceConfidenceProjection("", "v1", (parent.lineage,)), "required"),
-        (lambda: TraceConfidenceProjection("cohort", "v1", ()), "non-empty and unique"),
-        (lambda: TraceConfidenceProjection("cohort", "v1", (parent.lineage, parent.lineage)), "non-empty and unique"),
-        (lambda: TraceConfidenceProjection("cohort", "v1", (parent.lineage,)).evaluate([parent, dup]), "ambiguous"),
     ):
         with pytest.raises(TraceRecordValidationError, match=match):
             fn()
@@ -176,75 +147,8 @@ def test_record_constructor_rejects_invalid_structural_values(overrides: dict, m
         _construct_from(observation(), **overrides)
 
 
-@pytest.mark.parametrize(
-    ("field", "value", "message"),
-    [
-        ("schema_version", 1, "scalar types"),
-        ("causality", 1, "causality"),
-        ("supersedes_id", 1, "supersedes_id"),
-        ("parent_ids", [1], "parent_ids"),
-        ("scope", [], "scope must be an object"),
-    ],
-)
-def test_wire_payload_rejects_noncanonical_scalar_shapes(field: str, value, message: str) -> None:
-    with pytest.raises(TraceRecordValidationError, match=message):
-        TraceRecord.restore({**observation().wire_payload(), field: value})
-
-
-async def test_emitter_and_confidence_cohort_projection() -> None:
+async def test_emitter_appends_every_record() -> None:
     records = (observation(), observation())
     repository = AsyncMock()
     repository.append.side_effect = lambda record: record
     assert await TraceEmitter(repository).emit_many(records) == records
-
-    passed = observation(target_id="machine-a")
-    failed = observation(scope=passed.scope, target_id="machine-b", result=TraceResult.FAIL, score="0")
-    manual = observation(
-        scope=passed.scope,
-        target_id="manual-extra",
-        profile=authority(tier="CODE-ONLY", proof_kind="exact", provenance="deterministic"),
-    )
-    correction = observation(
-        scope=passed.scope,
-        target_id="machine-b",
-        target_version="v2",
-        assertion_version="v2",
-        supersedes_id=failed.record_id,
-    )
-    assert TraceConfidenceProjection(
-        cohort_id="machine-extraction", cohort_version="v1", members=(passed.lineage, failed.lineage)
-    ).evaluate([passed, failed, manual, correction]).value == Decimal("1")
-
-    f1 = observation(target_id="shared-target", assertion_id="parser-shape")
-    f2 = observation(
-        scope=f1.scope, target_id="shared-target", assertion_id="balance-invariant", result=TraceResult.FAIL, score="0"
-    )
-    assert TraceConfidenceProjection(
-        cohort_id="two-independent-assertions",
-        cohort_version="v1",
-        members=(TraceLineage.from_refs(f1.target, f1.assertion), TraceLineage.from_refs(f2.target, f2.assertion)),
-    ).evaluate([f1, f2]).value == Decimal("0.5")
-
-    parent = observation()
-    decision = TraceRecord.decision(
-        scope=parent.scope,
-        target=parent.target,
-        policy=decision_policy(assertion_id="terminal-confidence"),
-        execution_id=parent.execution_id,
-        occurred_at=parent.occurred_at,
-        parents=[parent],
-    )
-    term_proj = TraceConfidenceProjection(
-        cohort_id="terminal-decisions", cohort_version="v1", members=(decision.lineage,)
-    )
-    assert term_proj.evaluate([parent, decision]).value == Decimal("1")
-    with pytest.raises(TraceRecordValidationError, match="missing"):
-        term_proj.evaluate(
-            [
-                parent,
-                decision,
-                observation(
-                    scope=parent.scope, target_version="v2", assertion_version="v2", supersedes_id=parent.record_id
-                ),
-            ]
-        )

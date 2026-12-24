@@ -12,8 +12,6 @@ pytestmark = pytest.mark.integration
 from sqlalchemy import select
 from src.audit import (
     SqlTraceRecordRepository,
-    TerminalAuditSpec,
-    TerminalAuditVerifier,
     TraceDecisionPolicyRegistry,
     TraceDecisionRef,
     TraceEmitter,
@@ -374,29 +372,32 @@ async def test_trusted_year_deterministic_executor_proves_package_lifecycle(db, 
         ),
     )
     scope = TraceScope.tenant(test_user.id)
-    terminal_spec = TerminalAuditSpec(
-        scope=scope,
-        package=personal_report_package_decision_ref(doc),
-        manifest=tuple(
-            TraceDecisionRef(
-                decision_id=i.decision_id,
-                target=VersionedTraceRef(i.target_kind, i.target_id, i.target_version),
-                assertion=VersionedTraceRef(i.assertion_kind, i.assertion_id, i.assertion_version),
-            )
-            for i in doc.input_manifest
-        ),
-        repository_id="wangzitian0/finance_report",
-        commit_sha="a" * 40,
-        scenario_id=scenario.scenario_id,
-        proof=VersionedTraceRef("executed_proof", "trusted-year-v0-terminal", "v1"),
-        execution_id="trusted-year-graph-verification",
-    )
-    pkg_rec = await TerminalAuditVerifier(trace_repo).verify_graph(terminal_spec)
-    graph_records = [
-        await trace_repo.get(scope, rid)
-        for rid in {pkg_rec.record_id, *pkg_rec.parent_ids, *(i.decision_id for i in terminal_spec.manifest)}
+    package_ref = personal_report_package_decision_ref(doc)
+    manifest_refs = [
+        TraceDecisionRef(
+            decision_id=i.decision_id,
+            target=VersionedTraceRef(i.target_kind, i.target_id, i.target_version),
+            assertion=VersionedTraceRef(i.assertion_kind, i.assertion_id, i.assertion_version),
+        )
+        for i in doc.input_manifest
     ]
-    assert pkg_rec.record_id == terminal_spec.package.decision_id and all(r is not None for r in graph_records)
+    manifest_ids = {ref.decision_id for ref in manifest_refs}
+    assert manifest_refs and len(manifest_ids) == len(manifest_refs)
+    for ref in (package_ref, *manifest_refs):
+        record = await trace_repo.get(scope, ref.decision_id)
+        assert record is not None
+        assert (record.record_id, record.scope, record.record_type, record.result, record.target, record.assertion) == (
+            ref.decision_id,
+            scope,
+            TraceRecordType.DECISION,
+            TraceResult.AUTHORITATIVE,
+            ref.target,
+            ref.assertion,
+        )
+    pkg_rec = await trace_repo.get(scope, package_ref.decision_id)
+    parents = [await trace_repo.get(scope, parent_id) for parent_id in pkg_rec.parent_ids]
+    assert all(parent is not None and parent.scope == scope for parent in parents)
+    assert {p.record_id for p in parents if p.record_type is TraceRecordType.DECISION} == manifest_ids
 
     frozen = doc.model_dump(mode="json")
     assert [

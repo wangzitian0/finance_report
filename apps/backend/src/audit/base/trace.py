@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -535,65 +535,6 @@ class TraceRecord:
             "reason_code": self.reason_code,
         }
 
-    def wire_payload(self) -> dict[str, Any]:
-        return {
-            **self.semantic_payload(),
-            "content_digest": self.content_digest,
-            "record_id": str(self.record_id),
-        }
-
-    @classmethod
-    def restore(cls, payload: dict[str, Any]) -> TraceRecord:
-        _validate_wire_scalars(payload)
-        record_type = TraceRecordType(payload["record_type"])
-        if record_type is TraceRecordType.DECISION:
-            raise TraceRecordValidationError("DECISION restore requires repository policy replay")
-        scope_payload = payload["scope"]
-        record = cls._construct(
-            record_type=record_type,
-            scope=TraceScope(
-                kind=TraceScopeKind(scope_payload["kind"]),
-                id=scope_payload["id"],
-            ),
-            target=VersionedTraceRef(**payload["target"]),
-            target_class=TraceTargetClass(payload["target_class"]),
-            assertion=VersionedTraceRef(**payload["assertion"]),
-            authority=TraceAuthorityProfile(**payload["authority"]),
-            result=TraceResult(payload["result"]),
-            execution_id=payload["execution_id"],
-            causality=(TraceCausality(payload["causality"]) if payload["causality"] is not None else None),
-            evidence_manifest_digest=payload["evidence_manifest_digest"],
-            occurred_at=datetime.fromisoformat(payload["occurred_at"]),
-            parent_ids=tuple(UUID(value) for value in payload["parent_ids"]),
-            supersedes_id=(UUID(payload["supersedes_id"]) if payload["supersedes_id"] is not None else None),
-            score=(Ratio(Decimal(payload["score"])) if payload["score"] is not None else None),
-            reason_code=payload["reason_code"],
-        )
-        if payload["schema_version"] != TRACE_SCHEMA_VERSION:
-            raise TraceRecordValidationError(f"unsupported TraceRecord schema_version {payload['schema_version']!r}")
-        if payload["content_digest"] != record.content_digest:
-            raise TraceRecordValidationError("TraceRecord content_digest mismatch")
-        if UUID(payload["record_id"]) != record.record_id:
-            raise TraceRecordValidationError("TraceRecord record_id mismatch")
-        return record
-
-
-def current_heads(records: Iterable[TraceRecord]) -> list[TraceRecord]:
-    """Return supersession heads whose complete causal ancestry is also current."""
-
-    values = list(records)
-    superseded = {record.supersedes_id for record in values if record.supersedes_id is not None}
-    candidates = [record for record in values if record.record_id not in superseded]
-    valid_ids = {record.record_id for record in candidates if record.record_type is TraceRecordType.OBSERVATION}
-    pending = [record for record in candidates if record.record_type is TraceRecordType.DECISION]
-    while pending:
-        admitted = [record for record in pending if set(record.parent_ids).issubset(valid_ids)]
-        if not admitted:
-            break
-        valid_ids.update(record.record_id for record in admitted)
-        pending = [record for record in pending if record not in admitted]
-    return [record for record in candidates if record.record_id in valid_ids]
-
 
 def _parent_manifest_digest(parents: Sequence[TraceRecord]) -> str:
     return hashlib.sha256(
@@ -606,33 +547,6 @@ def _parent_manifest_digest(parents: Sequence[TraceRecord]) -> str:
 
 def _ref_payload(value: VersionedTraceRef) -> dict[str, str]:
     return {"kind": value.kind, "id": value.id, "version": value.version}
-
-
-def _validate_wire_scalars(payload: dict[str, Any]) -> None:
-    string_fields = {
-        "schema_version",
-        "record_type",
-        "target_class",
-        "result",
-        "execution_id",
-        "evidence_manifest_digest",
-        "occurred_at",
-        "reason_code",
-        "content_digest",
-        "record_id",
-    }
-    if any(not isinstance(payload.get(name), str) for name in string_fields):
-        raise TraceRecordValidationError("TraceRecord wire scalar types are invalid")
-    for name in ("causality", "score", "supersedes_id"):
-        if payload.get(name) is not None and not isinstance(payload[name], str):
-            raise TraceRecordValidationError(f"TraceRecord {name} must be a string or null")
-    if not isinstance(payload.get("parent_ids"), list) or any(
-        not isinstance(value, str) for value in payload["parent_ids"]
-    ):
-        raise TraceRecordValidationError("TraceRecord parent_ids must be a string list")
-    for name in ("scope", "target", "assertion", "authority"):
-        if not isinstance(payload.get(name), dict):
-            raise TraceRecordValidationError(f"TraceRecord {name} must be an object")
 
 
 def _validate_text(value: str, *, name: str, maximum: int = 200) -> None:

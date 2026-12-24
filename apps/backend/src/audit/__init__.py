@@ -17,7 +17,6 @@ except ModuleNotFoundError as exc:
     if not (exc.name and exc.name.startswith("sqlalchemy")):
         raise
     _orm = None  # type: ignore[assignment]
-from src.audit.base.terminal_audit import TerminalAuditSpec
 from src.audit.base.trace import (
     DeclarativeTracePolicy,
     TraceAuthorityProfile,
@@ -38,15 +37,10 @@ from src.audit.base.trace import (
     combine_independent_observation_scores,
 )
 from src.audit.base.trace_repository import TraceDecisionHead
-from src.audit.data import TraceConfidenceProjection
 from src.audit.digest import canonical_json_digest, text_digest
 from src.audit.extension import (
-    TERMINAL_AUDIT_POLICY_VERSION,
     SqlTraceRecordRepository,
-    TerminalAuditVerifier,
     TraceEmitter,
-    TraceJUnitAdapter,
-    TraceRecordCodec,
     TraceRecordPersistenceError,
     current_authoritative_trace_decision_projection,
     current_authoritative_trace_decisions,
@@ -94,7 +88,6 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
-    "TERMINAL_AUDIT_POLICY_VERSION",
     "CurrencyBalance",
     "CurrencyBalances",
     "Currency",
@@ -120,19 +113,15 @@ __all__ = [
     "PromotionVerdict",
     "evaluate_promotion",
     "tier_rank",
-    "TerminalAuditSpec",
-    "TerminalAuditVerifier",
     "DeclarativeTracePolicy",
     "TraceAuthorityProfile",
     "TraceCausality",
-    "TraceConfidenceProjection",
     "TraceDecisionOutcome",
     "TraceDecisionRef",
     "TraceDecisionPolicy",
     "TraceDecisionPolicyRegistry",
     "TraceDecisionHead",
     "TraceRecord",
-    "TraceRecordCodec",
     "TraceRecordPersistenceError",
     "current_authoritative_trace_decision_projection",
     "current_authoritative_trace_decisions",
@@ -145,7 +134,6 @@ __all__ = [
     "TraceScopeKind",
     "TraceTargetClass",
     "TraceEmitter",
-    "TraceJUnitAdapter",
     "TraceLineage",
     "SqlTraceRecordRepository",
     "VersionedTraceRef",
