@@ -189,7 +189,8 @@ CATEGORY_TABLE: tuple[CategoryDefinition, ...] = (
     ),
     CategoryDefinition(
         TransactionCategory.TRANSFER,
-        "Money moved between the user's own accounts, such as bank, brokerage and wallet accounts or cash in hand.",
+        "Money moved between the user's own accounts, such as bank, brokerage and wallet accounts or cash in hand. "
+        "Only when the row shows that the other side is the user's own.",
         None,
     ),
     CategoryDefinition(

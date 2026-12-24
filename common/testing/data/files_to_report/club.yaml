@@ -1,0 +1,21 @@
+# The treasurer's monthly package of a youth sports club: its bank's statements and its own reconciliation
+# sheets, published by the club. The totals are those of the sheets (pages 2, 15 and 22) and of the card
+# statement. The transfer of 5,000 left the savings account after its statement ended.
+title: "A club: two banks, four accounts and a card"
+url: https://crossbar.s3.amazonaws.com/organizations/2691/uploads/39d0b9b8-aa60-44c4-a02d-e53984a3b864.pdf
+sha256: 7dee45087625c7fbc12780529d83f92e602f340f3a1e0105bd9ce72505fa77cb
+currency: USD
+start: 2024-09-01
+end: 2024-10-16
+files:
+  checking: {pages: [3, 4]}
+  card: {pages: [6, 7, 8], card: true}
+  savings: {pages: [16, 17, 18]}
+  second-checking: {pages: [19, 20]}
+  third-checking: {pages: [23, 24]}
+report:
+  assets: "59030.84"
+  liabilities: "29.20"
+  net_worth: "59001.64"
+  income: "3638.97"
+  expenses: "17323.72"

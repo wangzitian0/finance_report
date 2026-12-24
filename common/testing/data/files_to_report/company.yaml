@@ -1,0 +1,22 @@
+# A company's monthly operating report, public record of a US court: eight accounts at one bank. The total
+# is the sum of the ending balances that the bank states. The filing lacks two pages of a ninth account, so
+# the company's own income statement cannot be reached from these files and is not compared.
+title: "A company: eight accounts at one bank"
+url: https://upshotservices.s3.amazonaws.com/files/68c9de08-0414-4b0c-894f-cae4b2070017/f3433ebc-3644-4f80-ba22-b97753d3b66d.pdf
+sha256: 89f456a480f251d1e79ad4c90c155e8a12503fcc9f852deff3dbb72ac42bae24
+currency: USD
+start: 2014-05-01
+end: 2014-05-31
+files:
+  account-1: {pages: [7]}
+  account-2: {pages: [9]}
+  account-3: {pages: [10, 11, 12, 13]}
+  account-4: {pages: [14]}
+  account-5: {pages: [15, 16]}
+  account-6: {pages: [17, 18]}
+  account-7: {pages: [19]}
+  account-8: {pages: [20]}
+report:
+  assets: "699895.65"
+  liabilities: "0.00"
+  net_worth: "699895.65"

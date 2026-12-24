@@ -360,7 +360,7 @@ async def test_proposer_parsing_clamping_recovery_and_non_pnl_prompts(monkeypatc
             "Do NOT wrap it in markdown or code fences",
             "ONLY the raw JSON array",
             "between the user's own accounts",
-            "OTHER_INCOME or OTHER_EXPENSE only",
+            "for money whose purpose the row does not say",
         )
     )
 

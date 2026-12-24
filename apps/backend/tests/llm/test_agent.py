@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from infra2_sdk.llm import DecodingSpec
 from pydantic_ai import BinaryContent, ImageUrl
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import ModelHTTPError, ModelRateLimitError
 
 import src.llm.extension.agent as agent_module
 from src.llm import ModelCallFailed, ModelFailureKind
@@ -337,3 +337,41 @@ async def test_per_call_agents_enter_and_exit_async_context(monkeypatch) -> None
     monkeypatch.setattr(agent_module, "_sdk_stream_text", _fake_stream)
     assert [p async for p in iterate_text(SITE, "small", "hi", decoding=DECODING)] == ["piece"]
     assert lifecycle == ["enter", "exit:ok", "enter", "exit:ok"]
+
+
+BUSY = ModelRateLimitError("m", "too many requests", provider_error_code="1302")
+
+
+@pytest.fixture
+def waits(monkeypatch) -> list[float]:
+    asked: list[float] = []
+
+    async def record(seconds: float) -> None:
+        if seconds:  # the fake model gives the loop a turn with a wait of 0
+            asked.append(seconds)
+
+    monkeypatch.setattr(agent_module.asyncio, "sleep", record)
+    return asked
+
+
+async def test_a_call_waits_its_turn_when_the_provider_is_busy(fake_llm, waits) -> None:
+    """Eight files uploaded at once: the provider refuses some calls for a moment, and no file may be lost."""
+    replies = iter((BUSY, BUSY, "the reply"))
+
+    def reply(_prompt: str) -> str:
+        answer = next(replies)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    fake_llm(reply)
+    assert await complete_text(SITE, "small", "q", decoding=DECODING, max_attempts=1) == "the reply"
+    assert len(waits) == 2 and 5 <= waits[0] <= 10 and 10 <= waits[1] <= 20
+
+
+async def test_a_provider_that_stays_busy_fails_the_call_after_the_last_wait(fake_llm, waits) -> None:
+    fake_llm(BUSY)
+    with pytest.raises(ModelCallFailed) as failed:
+        await complete_text(SITE, "small", "q", decoding=DECODING)
+    assert failed.value.kind is ModelFailureKind.RATE_LIMIT
+    assert len(waits) == len(agent_module.RATE_LIMIT_WAITS_SECONDS)
