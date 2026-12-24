@@ -14,6 +14,7 @@ import csv
 import dataclasses
 import io
 import json
+import threading
 import zipfile
 from collections.abc import Iterator
 from datetime import date, timedelta
@@ -116,6 +117,22 @@ def test_the_statements_are_pdf_files_and_at_least_one_is_a_csv_export() -> None
     assert {s.filename.rsplit(".", 1)[1] for s in LEDGER.statements} == {"pdf", "csv"}
     numbers = [a.number for a in LEDGER.accounts.values() if a.number]
     assert len({n[-4:] for n in numbers}) == len(numbers)
+
+
+def test_mains_csv_inputs_and_expectations_are_kept_as_they_were() -> None:
+    """The path that compares with main: statements that carry no account number."""
+    ledger = truth.load_ledger(book.CSV_LEDGER)
+    lines = truth.truth_lines(ledger)
+    totals = truth.totals(ledger, lines)
+
+    assert len(ledger.statements) == 18
+    assert {s.format for s in ledger.statements} == {"csv"}
+    assert [a.number for a in ledger.accounts.values()] == [""] * 6
+    assert not any(a.brokerage for a in ledger.accounts.values())
+    assert ledger.actions == ()
+    assert totals[truth.INCOME_STATEMENT, "total income"] == _money("17412.40")
+    assert totals["balance sheet 2026-03-31", "net worth"] == _money("35192.80")
+    assert book.CSV_SEED == 7
 
 
 def test_income_that_looks_like_a_transfer_stands_beside_the_transfer() -> None:
@@ -864,6 +881,70 @@ def test_the_report_states_the_functions_the_run_executed_and_the_change() -> No
     assert "| extraction | 1 of 10 | 10.0% | +0.0 points |" in page
 
 
+def _csv_runs() -> dict[str, Any]:
+    ledger = truth.load_ledger(book.CSV_LEDGER)
+    run = {
+        **book.score(ledger, _perfect_books(ledger)),
+        "model_calls": {"classify": 1},
+        "model_rows": {"rows the ledger answers": 1, "answered by the stub": 1},
+    }
+    return {
+        "ledger": {"accounts": 6, "statements": 18, "period": "three months"},
+        "inputs": "the files",
+        "runs": {
+            label: copy.deepcopy(run)
+            for path in book.PATHS
+            for label in book._labels(path)
+        },
+    }
+
+
+def _main_report(csv_runs: dict[str, Any]) -> dict[str, Any]:
+    """A report made before the CSV path existed: these inputs were the household."""
+    runs = copy.deepcopy(csv_runs["runs"])
+    for run in runs.values():
+        run["difference_amount"] = "120.00"
+        del run["events"]["other_category"]
+    return {**_report(_run()), "runs": runs, "measured_with": "main's harness"}
+
+
+def test_the_csv_path_states_its_change_against_main_although_the_harness_changed() -> (
+    None
+):
+    report = {**_report(_run()), "csv": _csv_runs(), "measured_with": "this harness"}
+    main = _main_report(report["csv"])
+
+    page = book.render(report, None, "no comparable baseline", earlier=main)
+
+    section = page.split("### The same household from CSV exports")[1]
+    section = section.split("### After what the user does next")[0]
+    assert "delta to main, default path" in section
+    assert "| amount-weighted difference | 0.00 | 0.00 | -120.00 | -120.00 |" in section
+    assert "| rows booked under another category | 0 | 0 | n/a | n/a |" in section
+    assert "the harness is not the one that made main's report" in section
+
+
+@pytest.mark.parametrize("changed", ["truth", "order", "files"])
+def test_the_csv_path_states_no_change_against_other_inputs(changed: str) -> None:
+    report = {**_report(_run()), "csv": _csv_runs(), "measured_with": "one"}
+    main = _main_report(report["csv"])
+    first = main["runs"][book.DEFAULT_PATH]
+    if changed == "truth":
+        figure = next(f for f in first["figures"] if f["truth"] != "0.00")
+        figure["truth"] = "1.00"
+    elif changed == "order":
+        first["upload_order"] = first["upload_order"][::-1]
+    else:
+        main["csv"] = {"runs": main["runs"], "inputs": "other files"}
+
+    page = book.render(report, None, "", earlier=main)
+
+    section = page.split("### The same household from CSV exports")[1]
+    section = section.split("### After what the user does next")[0]
+    assert "delta to main," not in section
+    assert "measured other statements, another upload order or another truth" in section
+
+
 @pytest.mark.parametrize("same_instrument", [True, False])
 def test_a_delta_is_shown_only_against_a_report_of_the_same_instrument(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_instrument: bool
@@ -901,6 +982,7 @@ def test_a_change_to_the_ledger_the_harness_or_the_stub_ends_the_comparison(
         "household_pdf.py",
         "household_coverage.py",
         "household_public.py",
+        "ledger_csv.yaml",
         "base_generator.py",
         "household_chase.yaml",
         "household_citibank.yaml",
@@ -1055,16 +1137,21 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
         household_public.parse(SAMPLE), date(2016, 9, 1), date(2016, 11, 30)
     )
     pages = {
-        ledger.base_currency: [_rows_request(d) for d in _pdf_documents(ledger)]
-        for ledger in (LEDGER, second.ledger)
+        tuple(s.id for s in ledger.statements): [
+            _rows_request(d) for d in _pdf_documents(ledger)
+        ]
+        for ledger in (LEDGER, truth.load_ledger(book.CSV_LEDGER), second.ledger)
     }
-    paths: list[bool] = []
-    acted: list[bool] = []
+    # Which paths each book took, and whether the user acted on it.
+    taken: dict[tuple[str, ...], list[tuple[bool, bool]]] = {}
+    # The three books are measured at the same time: none goes on until all have a backend.
+    together = threading.Barrier(3, timeout=20)
 
     @contextlib.contextmanager
     def backend(
         ledger: truth.Ledger, model_url: str, measure: Any = None
     ) -> Iterator[str]:
+        together.wait()
         yield model_url
 
     def keep_books(
@@ -1076,8 +1163,9 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
         by_hand: bool,
         actions: bool = False,
     ) -> Books:
-        paths.append(by_hand)
-        acted.append(actions)
+        taken.setdefault(tuple(s.id for s in ledger.statements), []).append(
+            (by_hand, actions)
+        )
         statements = list(ledger.statements)
         asked = {
             "answers": _prompt(statements, ledger),
@@ -1089,7 +1177,7 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
             body = {"messages": [{"role": "user", "content": asked}]}
             assert client.post("/chat/completions", json=body).status_code == 200
             if stub_behaviour == "answers":
-                for request in pages[ledger.base_currency]:
+                for request in pages[tuple(s.id for s in ledger.statements)]:
                     assert (
                         client.post("/chat/completions", json=request).status_code
                         == 200
@@ -1115,12 +1203,16 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
         return
     report = book.measure(LEDGER, 7)
 
-    assert list(report["runs"]) == list(report["public"]["runs"]) == LABELS
-    assert paths == [False, False, True, True] * 2
+    assert list(report["runs"]) == list(report["csv"]["runs"]) == LABELS
+    assert list(report["public"]["runs"]) == LABELS
+    household = taken.pop(tuple(s.id for s in LEDGER.statements))
     # The user's steps are taken once on each path, in the declared order, on the household only.
-    assert acted == [True, False, True, False] + [False] * 4
-    acted = acted[:4]
-    assert [("after" in run) for run in report["runs"].values()] == acted
+    assert household == [(False, True), (False, False), (True, True), (True, False)]
+    others = [(False, False), (False, False), (True, False), (True, False)]
+    assert list(taken.values()) == [others, others]
+    assert [("after" in run) for run in report["runs"].values()] == [
+        acted for _, acted in household
+    ]
     for run in report["runs"].values():
         rows = run["model_rows"]
         assert rows["answered by the stub"] == rows["rows the ledger answers"] > 40

@@ -14,6 +14,13 @@ every choice the page starts with, and with accounts made by hand), each in the 
 a shuffled upload order. On the declared order the user then takes the ledger's ``actions``
 and the books are compared again.
 
+The CSV path keeps main's own inputs (``data/household_book/ledger_csv.yaml``) and states its
+change against main even when the harness has changed, as long as the files and the truth are
+the same.
+
+The three books (the household, its CSV path and the second book) are measured at the same
+time, each with a backend, database and model stub of its own.
+
 A second book is measured the same way: months of the public transactions of Hack Club, fetched
 at run time at a pinned commit and checksum (``household_public.py``).
 
@@ -37,6 +44,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import date
 from decimal import Decimal
@@ -62,6 +70,11 @@ DEFAULT_PATH, BY_HAND = "default path", "accounts by hand"
 PATHS = {DEFAULT_PATH: False, BY_HAND: True}
 # The seed of the other upload order. With it, every account of several statements gets them out of order.
 SEED = 9
+# main's own inputs, byte for byte: CSV exports that carry no account number. The path that shows
+# a change to how accounts are told apart or how overlapping statements are treated. Its ledger and
+# its upload-order seed stay as they were, so that its figures compare with main's.
+CSV_LEDGER = truth.LEDGER_PATH.with_name("ledger_csv.yaml")
+CSV_SEED = 7
 # How far the date of a booked line may be from the statement row it books.
 DATE_TOLERANCE_DAYS = 5
 OPENING_MEMO = "Opening balance (statement import)"
@@ -85,6 +98,7 @@ HARNESS = (
     Path(household_pdf.__file__),
     Path(household_coverage.__file__),
     Path(household_public.__file__),
+    CSV_LEDGER,
     household_pdf.BASE_GENERATOR,
     *sorted(household_pdf.TEMPLATES.glob("household_*.yaml")),
 )
@@ -419,6 +433,14 @@ def _delta(now: Any, before: Any) -> str:
     return f"+{change}" if change > 0 else str(change)
 
 
+def _change(read: Any, now: dict[str, Any], before: dict[str, Any]) -> str:
+    try:
+        earlier = read(before)
+    except KeyError:
+        return "n/a"  # a measure the earlier report did not state
+    return _delta(read(now), earlier)
+
+
 AFTER_HEADLINES: tuple[tuple[str, Any], ...] = (
     *HEADLINES,
     ("steps the product did not take", lambda r: sum(not s["done"] for s in r["user_steps_taken"])),
@@ -446,7 +468,7 @@ def _numbers(
     for name, read in AFTER_HEADLINES if after else HEADLINES:
         row = [name, *[read(run(report, label)) for label in labels]]
         if previous:
-            row += [_delta(read(run(report, label)), read(run(previous, label))) for label in labels]
+            row += [_change(read, run(report, label), run(previous, label)) for label in labels]
         rows.append(row)
     headers = ["measure", *labels]
     if previous:
@@ -536,7 +558,65 @@ def render_public(report: dict[str, Any], previous: dict[str, Any] | None) -> li
     return out
 
 
-def render(report: dict[str, Any], previous: dict[str, Any] | None, note: str) -> str:
+def _expectations(run: dict[str, Any]) -> tuple[Any, ...]:
+    """What a run was asked: the statements, their upload order and the figures that are true."""
+    stated = {(f["report"], f["line"]): f["truth"] for f in run["figures"] if Decimal(f["truth"])}
+    return run.get("upload_order"), run.get("statements_declared"), stated
+
+
+def earlier_csv_runs(report: dict[str, Any], earlier: dict[str, Any]) -> dict[str, Any] | None:
+    """The runs of an earlier report that read the same files and were asked the same, or None.
+
+    A report from before this path existed holds these inputs as its household. The harness is not
+    compared: what a run was asked is, and the files too where the earlier report names them.
+    """
+    found = earlier.get("csv", earlier)
+    if found.get("inputs", report["csv"]["inputs"]) != report["csv"]["inputs"]:
+        return None
+    for label, run in report["csv"]["runs"].items():
+        other = found["runs"].get(label)
+        if other is None or _expectations(other) != _expectations(run):
+            return None
+    return found
+
+
+def render_csv(report: dict[str, Any], earlier: dict[str, Any] | None) -> list[str]:
+    """The path that compares with main: the household as main's CSV exports stated it."""
+    shape = report["csv"]["ledger"]
+    before = earlier_csv_runs(report, earlier) if earlier else None
+    out = [
+        "### The same household from CSV exports",
+        "",
+        f"main's own inputs, kept as they were: {shape['statements']} CSV statements of {shape['accounts']} "
+        "accounts, none with an account number, and main's ledger and upload order. Nothing in a file says which "
+        "account of a bank it is of, so this path shows how the product tells accounts apart and treats "
+        "statements that overlap. It has no broker and no steps after the uploads.",
+        "",
+    ]
+    if earlier and before is None:
+        out += [
+            "no delta: the earlier report measured other statements, another upload order or another truth.",
+            "",
+        ]
+    elif before is not None and earlier.get("measured_with") != report.get("measured_with"):
+        out += [
+            "The delta is shown although the harness is not the one that made main's report: the statements "
+            "and the truth are the same, and a delta can still come from the harness.",
+            "",
+        ]
+    out.append(_numbers(report["csv"], before, list(PATHS)))
+    out.append(_numbers(report["csv"], before, [_labels(path)[1] for path in PATHS]))
+    return out
+
+
+def render(
+    report: dict[str, Any],
+    previous: dict[str, Any] | None,
+    note: str,
+    *,
+    earlier: dict[str, Any] | None = None,
+) -> str:
+    """The page. ``previous`` is a report of the same instrument; ``earlier`` is main's report whatever made it."""
     runs = report["runs"]
     first = runs[DEFAULT_PATH]
     out = [
@@ -553,6 +633,8 @@ def render(report: dict[str, Any], previous: dict[str, Any] | None, note: str) -
     if note:
         out += [note + ".", ""]
     out.append(_numbers(report, previous, list(PATHS)))
+    if "csv" in report:
+        out += render_csv(report, earlier or previous)
     out += ["### After what the user does next", ""]
     out += [
         "The same file again, a statement deleted and uploaded again, one entry voided and one category "
@@ -605,6 +687,9 @@ def render(report: dict[str, Any], previous: dict[str, Any] | None, note: str) -
             )
         else:
             out.append("Nothing.\n")
+    if "csv" in report:
+        for label, run in report["csv"]["runs"].items():
+            out += _run_details(f"CSV exports, {label}", run)
     if "public" in report:
         out += render_public(report, previous)
     return "\n".join(out) + "\n"
@@ -626,8 +711,17 @@ def measure(ledger: truth.Ledger, seed: int) -> dict[str, Any]:
     public = household_public.load()
     with tempfile.TemporaryDirectory() as scratch:
         coverage_run = household_coverage.Measure(BACKEND / "src", Path(scratch))
-        report = _measure_books(ledger, seed, coverage_run, actions=True)
-        second = _measure_books(public.ledger, seed, coverage_run, actions=False)
+        exports = truth.load_ledger(CSV_LEDGER)
+        books = ((ledger, seed, True), (exports, CSV_SEED, False), (public.ledger, seed, False))
+        # At the same time, each with a backend, database and model stub of its own: nothing is shared
+        # that could move a figure, and the step takes about as long as its longest book.
+        with ThreadPoolExecutor(len(books)) as pool:
+            running = [pool.submit(_measure_books, b, s, coverage_run, actions=a) for b, s, a in books]
+            report, third, second = [future.result() for future in running]
+        files = hashlib.sha256()
+        for statement in exports.statements:
+            files.update(truth.render_statement(exports, statement))
+        report["csv"] = {"ledger": third["ledger"], "runs": third["runs"], "inputs": files.hexdigest()}
         report["public"] = {
             "ledger": second["ledger"],
             "runs": second["runs"],
@@ -716,9 +810,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"household book: no measurement: {exc}", file=sys.stderr)
         return 1
     report["measured_with"] = measurement_digest(args.ledger)
+    earlier = previous
     if previous and previous.get("measured_with") != report["measured_with"]:
         previous, note = None, "no comparable baseline: the earlier report used another ledger, harness or stub"
-    board_io.emit(report, render(report, previous, note), args)
+    board_io.emit(report, render(report, previous, note, earlier=earlier), args)
     return 0
 
 

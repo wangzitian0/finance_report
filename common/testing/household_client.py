@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections import Counter
@@ -93,6 +94,9 @@ async def _execute(url: str, statement: str, rows: Sequence[tuple[Any, ...]] | N
         await connection.close()
 
 
+_STARTING = threading.Lock()
+
+
 async def _seed_rates(url: str, ledger: Ledger) -> None:
     """The ledger's constant rates, for every day a report may ask about."""
     first, last = ledger.start - timedelta(days=62), max(date.today(), ledger.end) + timedelta(days=1)
@@ -138,37 +142,40 @@ def running_backend(ledger: Ledger, model_url: str, measure: Measure | None = No
 
     With ``measure`` the backend runs under coverage, and what it executed is saved when it stops.
     """
-    name = f"household_book_{os.getpid()}"
+    name = f"household_book_{os.getpid()}_{uuid.uuid4().hex[:8]}"
     app_url, run_url, admin_url = _database_urls(os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL), name)
-    asyncio.run(_execute(admin_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-    asyncio.run(_execute(admin_url, f'CREATE DATABASE "{name}"'))
     env = _server_environment(app_url, model_url)
     server: subprocess.Popen[bytes] | None = None
     with tempfile.TemporaryDirectory() as scratch:
         log = Path(scratch) / "backend.log"
         try:
-            migrated = subprocess.run(
-                [sys.executable, "-m", "alembic", "upgrade", "head"],
-                cwd=BACKEND,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            if migrated.returncode:
-                raise RunFailed(f"the database migration failed:\n{migrated.stderr[-3000:]}")
-            asyncio.run(_seed_rates(run_url, ledger))
-            port = _free_port()
-            with log.open("wb") as sink:
-                python = measure.command(sys.executable) if measure else [sys.executable]
-                server = subprocess.Popen(
-                    [*python, "-m", "uvicorn", "src.main:app", "--host", "127.0.0.1", "--port", str(port)],
+            # One backend at a time until it answers: two could otherwise pick the same free port,
+            # and one book would then talk to the other's backend.
+            with _STARTING:
+                asyncio.run(_execute(admin_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+                asyncio.run(_execute(admin_url, f'CREATE DATABASE "{name}"'))
+                migrated = subprocess.run(
+                    [sys.executable, "-m", "alembic", "upgrade", "head"],
                     cwd=BACKEND,
                     env=env,
-                    stdout=sink,
-                    stderr=subprocess.STDOUT,
+                    capture_output=True,
+                    text=True,
                 )
-            url = f"http://127.0.0.1:{port}"
-            _wait_until_healthy(url, server, log)
+                if migrated.returncode:
+                    raise RunFailed(f"the database migration failed:\n{migrated.stderr[-3000:]}")
+                asyncio.run(_seed_rates(run_url, ledger))
+                port = _free_port()
+                with log.open("wb") as sink:
+                    python = measure.command(sys.executable) if measure else [sys.executable]
+                    server = subprocess.Popen(
+                        [*python, "-m", "uvicorn", "src.main:app", "--host", "127.0.0.1", "--port", str(port)],
+                        cwd=BACKEND,
+                        env=env,
+                        stdout=sink,
+                        stderr=subprocess.STDOUT,
+                    )
+                url = f"http://127.0.0.1:{port}"
+                _wait_until_healthy(url, server, log)
             yield url
         except BaseException:
             if log.exists():
