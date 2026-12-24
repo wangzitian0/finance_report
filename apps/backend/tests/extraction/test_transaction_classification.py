@@ -147,6 +147,7 @@ def test_policy_is_effective_dated_and_immutable_and_static_boundaries():
         "src/reconciliation/extension/auto_fill.py",
         "src/reconciliation/extension/correction_service.py",
         "src/reconciliation/extension/disposition_orchestrator.py",
+        "src/reconciliation/extension/transfer_settlement.py",
     ]
     _verify_no_classify_writer_uninvoked(_BACKEND_SRC, MODULE_PATH)
     inc_src = (_BACKEND_SRC / "reporting" / "extension" / "income_statement.py").read_text(encoding="utf-8")
