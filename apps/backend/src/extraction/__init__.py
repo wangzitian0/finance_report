@@ -261,6 +261,7 @@ from src.extraction.extension.statement_posting import (
     posting_count_or_conflict,
     resolve_statement_base_currency,
     resolve_statement_posting_account,
+    settle_transfers_after_change,
     validate_statement_period_unique,
 )
 from src.extraction.extension.statement_runs import (
@@ -334,6 +335,7 @@ from src.extraction.extension.uploaded_document_reads import (
 from src.extraction.data import (
     DEFAULT_STALE_AFTER_DAYS,
     StatementCoverageRow,
+    approved_periods_by_account,
     get_account_statement_coverage,
 )
 
@@ -523,6 +525,7 @@ __all__ = [
     "find_other_account_statement_matches",
     "find_statement_review_conflicts",
     "finish_run",
+    "approved_periods_by_account",
     "get_account_statement_coverage",
     "get_active_run",
     "get_known_storage_paths",
@@ -589,6 +592,7 @@ __all__ = [
     "list_atomic_txn_source_document_ids",
     "list_atomic_txn_source_document_ids_batch",
     "resolve_statement_posting_account",
+    "settle_transfers_after_change",
     "resolve_statement_transactions",
     "effective_statement_transaction_filter",
     "reap_stale_parsing_runs",

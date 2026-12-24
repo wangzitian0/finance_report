@@ -64,6 +64,8 @@ settings = src.config.settings
 POLICY_RULE_NAME = "llm-category-policy"
 UNCLASSIFIED = "UNCLASSIFIED"
 SUSPENSE_TAG = "suspense"
+#: Auto-Fill took this answer because nobody decided the row. It is accepted, but it is no person's choice.
+FILLED_BY_DEFAULT_TAG = "filled_by_default"
 CLASSIFICATION_BATCH_SIZE = 50
 CLASSIFICATION_PARALLEL_BATCHES = 4
 CLASSIFICATION_PHASE_DEADLINE_SECONDS = 180.0
@@ -1480,7 +1482,7 @@ async def apply_user_transaction_correction(
         **{
             key: value
             for key, value in previous_tags.items()
-            if key not in (SUSPENSE_TAG, "rejected_by_user", "auto_accepted")
+            if key not in (SUSPENSE_TAG, FILLED_BY_DEFAULT_TAG, "rejected_by_user", "auto_accepted")
         },
         "category": category.value,
         "corrected_by_user": True,
@@ -1513,14 +1515,23 @@ async def apply_user_transaction_correction(
     return original_category, account_id
 
 
+#: A person, automatic acceptance, or Auto-Fill for a row that nobody decided.
+AcceptedBy = Literal["user", "system", "default"]
+_ACCEPTED_TAGS: dict[AcceptedBy, tuple[str, ...]] = {
+    "user": ("accepted_by_user",),
+    "system": ("auto_accepted",),
+    "default": ("accepted_by_user", FILLED_BY_DEFAULT_TAG),
+}
+
+
 async def settle_drafts_after_posting_many(
     db: AsyncSession,
-    settlements: Sequence[tuple[UUID, UUID | None, Literal["user", "system"]]],
+    settlements: Sequence[tuple[UUID, UUID | None, AcceptedBy]],
 ) -> None:
     """Settle pending draft classifications in batch using O(1) bulk SQL updates."""
     if not settlements:
         return
-    accepted_by_txn: dict[UUID, tuple[UUID | None, Literal["user", "system"]]] = {
+    accepted_by_txn: dict[UUID, tuple[UUID | None, AcceptedBy]] = {
         txn_id: (accepted_id, accepted_by) for txn_id, accepted_id, accepted_by in settlements
     }
     draft_rows = (
@@ -1536,12 +1547,11 @@ async def settle_drafts_after_posting_many(
         return
 
     superseded_ids: list[UUID] = []
-    accepted_ids_by_mark: dict[str, list[UUID]] = {}
+    accepted_ids: dict[AcceptedBy, list[UUID]] = {}
     for draft_id, atomic_txn_id in draft_rows:
         accepted_id, accepted_by = accepted_by_txn[atomic_txn_id]
         if draft_id == accepted_id:
-            mark = "accepted_by_user" if accepted_by == "user" else "auto_accepted"
-            accepted_ids_by_mark.setdefault(mark, []).append(draft_id)
+            accepted_ids.setdefault(accepted_by, []).append(draft_id)
         else:
             superseded_ids.append(draft_id)
 
@@ -1553,24 +1563,24 @@ async def settle_drafts_after_posting_many(
             .values(status=ClassificationStatus.SUPERSEDED, updated_at=now)
             .execution_options(synchronize_session=False)
         )
-    if accepted_ids_by_mark:
+    if accepted_ids:
         existing_tags = case(
             (func.jsonb_typeof(TransactionClassification.tags) == "object", TransactionClassification.tags),
             else_=cast({}, JSONB),
         )
-        for mark, ids in accepted_ids_by_mark.items():
+        for accepted_by, ids in accepted_ids.items():
             await db.execute(
                 update(TransactionClassification)
                 .where(TransactionClassification.id.in_(ids))
                 .values(
                     status=ClassificationStatus.APPLIED,
-                    tags=existing_tags.op("||")(cast({mark: True}, JSONB)),
+                    tags=existing_tags.op("||")(cast(dict.fromkeys(_ACCEPTED_TAGS[accepted_by], True), JSONB)),
                     updated_at=now,
                 )
                 .execution_options(synchronize_session=False)
             )
 
-    updated_ids = [*superseded_ids, *(draft_id for ids in accepted_ids_by_mark.values() for draft_id in ids)]
+    updated_ids = [*superseded_ids, *(draft_id for ids in accepted_ids.values() for draft_id in ids)]
     mapper = sa_inspect(TransactionClassification)
     identity_map = db.sync_session.identity_map
     for draft_id in updated_ids:
@@ -1580,7 +1590,7 @@ async def settle_drafts_after_posting_many(
 
 
 async def settle_drafts_after_posting(
-    db: AsyncSession, txn_id: UUID, *, accepted_id: UUID | None, accepted_by: Literal["user", "system"] = "user"
+    db: AsyncSession, txn_id: UUID, *, accepted_id: UUID | None, accepted_by: AcceptedBy = "user"
 ) -> None:
     await settle_drafts_after_posting_many(db, [(txn_id, accepted_id, accepted_by)])
 

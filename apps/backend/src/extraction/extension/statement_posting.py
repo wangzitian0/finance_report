@@ -94,6 +94,7 @@ ReconciliationRelease = Callable[[AsyncSession, UUID, Sequence[UUID], str], Awai
 PositionRelease = Callable[[AsyncSession, UUID, Sequence[tuple[str, str | None]]], Awaitable[int]]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
 DispositionOrchestrator = Callable[..., Awaitable[StatementPostingOutcome]]
+TransferSettler = Callable[[AsyncSession, UUID, str], Awaitable[set[UUID]]]
 
 ECONOMIC_REVIEW_NOTICE = "Economic review required:"
 
@@ -113,6 +114,7 @@ class StatementPostingDependencies:
     release_positions: PositionRelease | None = None
     base_currency_resolver: BaseCurrencyResolver | None = None
     disposition_orchestrator: DispositionOrchestrator | None = None
+    settle_transfers: TransferSettler | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -243,6 +245,25 @@ async def resolve_statement_base_currency(
     if (resolver := getattr(dependencies, "base_currency_resolver", None)) is not None:
         return require_base_currency(await resolver(db, user_id))
     raise ValueError("base_currency or StatementPostingDependencies.base_currency_resolver is required")
+
+
+async def settle_transfers_after_change(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    dependencies: StatementPostingDependencies | None,
+    base_currency: str | None = None,
+) -> None:
+    """A statement came into the books or left them, so the other side of any transfer may have changed."""
+    if dependencies is not None and dependencies.settle_transfers is not None:
+        base = await resolve_statement_base_currency(
+            db, user_id, base_currency=base_currency, dependencies=dependencies
+        )
+        for account_id in sorted(await dependencies.settle_transfers(db, user_id, base)):
+            # Its statements were joined before the settlement moved money on it.
+            await reconcile_account_statement_chain(
+                db, user_id, account_id, dependencies=dependencies, base_currency=base
+            )
 
 
 async def auto_create_posted_entries_for_statement(
@@ -1384,6 +1405,7 @@ async def try_auto_approve_high_confidence_statement(
             )
             if outcome.status is not StatementPostingStatus.REVIEW_REQUIRED:
                 await try_auto_post_statement_opening_balance(db, approved, user_id, dependencies=dependencies)
+            await settle_transfers_after_change(db, user_id, dependencies=dependencies)
             await db.flush()
     except ActiveRunExists:
         raise

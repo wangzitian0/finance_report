@@ -21,6 +21,9 @@ from src.ledger import (
     Direction,
     JournalEntryAuthorityState,
     ProcessingAccount,
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
+    TRANSFER_OPENING_EVENT_TYPE,
+    TRANSFER_SETTLEMENT_EVENT_TYPE,
     account_service,
     has_unbacked_asset_cash_lines as _has_unbacked_asset_cash_lines,
     list_accounts_by_ids,
@@ -94,10 +97,12 @@ def cash_flow_proof_reason_text(reason_code: str, unconfirmed_cash_accounts: Seq
 _EXPLICIT_EVENT_ACTIVITIES: dict[str, CashActivity] = {
     "investment_buy": "Investing",
     "investment_sell": "Investing",
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE: "Financing",
 }
 _EXPLICIT_EVENT_COMPANIONS: dict[str, frozenset[str]] = {
     "investment_buy": frozenset({"investment_buy"}),
     "investment_sell": frozenset({"investment_sell", "investment_realized_pnl"}),
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE: frozenset({DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE}),
 }
 # Each key classifies a counterpart line only on the account types listed with it.
 _INTENT_ACTIVITIES: dict[str, tuple[CashActivity, frozenset[AccountType]]] = {
@@ -253,7 +258,11 @@ class _CashEvent:
                 return "Operating"
             return next(iter(disposed)) if len(disposed) == 1 else None
         cash_event_types = {cash_line.event_type for cash_line, _account in self.cash_lines}
-        if account.type == AccountType.LIABILITY and cash_event_types <= {"transfer_in", "transfer_out"}:
+        if account.type == AccountType.LIABILITY and cash_event_types <= {
+            "transfer_in",
+            "transfer_out",
+            TRANSFER_SETTLEMENT_EVENT_TYPE,
+        }:
             return "Financing"
         return None
 
@@ -771,7 +780,7 @@ async def _build_cash_flow(
             (line, account)
             for line, account in event.cash_lines
             if (
-                line.event_type == account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE
+                line.event_type in (account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE, TRANSFER_OPENING_EVENT_TYPE)
                 and event.entry.source_type == JournalEntrySourceType.SYSTEM
                 and event.has_authoritative_decision
             )

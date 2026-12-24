@@ -58,6 +58,7 @@ from src.extraction import (
 )
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus, RuleType
 from src.reconciliation.extension.transaction_classification import (
+    FILLED_BY_DEFAULT_TAG,
     PROCESSING_LEG_CATEGORIES,
     SUSPENSE_TAG,
     TransactionCategory,
@@ -761,6 +762,9 @@ async def orchestrate_statement_disposition(
     all_classifications, accounts_by_id = await _applied_classifications(
         db, [txn.id for txn in txns_to_post], user_id=user_id, include_drafts=True
     )
+    filled_by_default = {
+        txn_id for txn_id, (cl, _) in all_classifications.items() if (cl.tags or {}).get(FILLED_BY_DEFAULT_TAG) is True
+    }
     unmatched_ids = {txn.id for txn in txns_to_post if txn.id not in transfer_txn_ids}
     potential_trades = [
         (txn, cl.confidence_score or 90)
@@ -1015,6 +1019,7 @@ async def orchestrate_statement_disposition(
         source_decision = source_decisions.get(txn.id)
         if source_decision is None:
             raise RuntimeError("authoritative disposition is missing its source decision")
+        is_accepted = proposal is not None and proposal.origin is IntentProposalOrigin.MANUAL_ADJUDICATION
         requests.append(
             StatementEntryRequest(
                 txn=txn,
@@ -1022,10 +1027,9 @@ async def orchestrate_statement_disposition(
                 counter_account=counter_account,
                 source_decision=source_decision,
                 source_type=(
-                    JournalEntrySourceType.USER_CONFIRMED
-                    if proposal is not None and proposal.origin is IntentProposalOrigin.MANUAL_ADJUDICATION
-                    else JournalEntrySourceType.AUTO_PARSED
+                    JournalEntrySourceType.USER_CONFIRMED if is_accepted else JournalEntrySourceType.AUTO_PARSED
                 ),
+                named_by_person=is_accepted and txn.id not in filled_by_default,
             )
         )
     entries = await create_entries_from_txns(

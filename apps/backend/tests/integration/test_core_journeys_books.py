@@ -42,12 +42,12 @@ def _must_show(shown: object, by_hand: object) -> None:
 
 @pytest.fixture
 def model_names_rows(monkeypatch: pytest.MonkeyPatch):
-    """The model places every row correctly and is sure of it. Call with ``{description: category}``."""
+    """The model places every row, and is sure of it unless the call says else. Call with ``{description: category}``."""
     monkeypatch.setattr(settings, "enable_ai_classification", True)
 
-    def answer(categories: dict[str, str]) -> None:
+    def answer(categories: dict[str, str], *, confidence: int = 95) -> None:
         async def proposals(rows, _policy):
-            return [CategoryProposal(category=categories[row.description], confidence=95) for row in rows]
+            return [CategoryProposal(category=categories[row.description], confidence=confidence) for row in rows]
 
         monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
 
@@ -164,11 +164,6 @@ async def test_an_own_transfer_the_model_recognises_is_neither_income_nor_spendi
 
 
 @pytest.mark.uc("UC-27")
-@pytest.mark.xfail(
-    strict=True,
-    raises=WrongBooks,
-    reason="An own transfer the model cannot place shows as 500.00 income and 500.00 spending",
-)
 async def test_an_own_transfer_the_model_cannot_place_is_neither_income_nor_spending(
     client: AsyncClient, model_places_nothing
 ) -> None:
@@ -204,11 +199,6 @@ async def test_a_card_repayment_the_model_recognises_is_neither_income_nor_spend
 
 
 @pytest.mark.uc("UC-29")
-@pytest.mark.xfail(
-    strict=True,
-    raises=WrongBooks,
-    reason="A card repayment the model cannot place shows as 200.00 income and 200.00 spending",
-)
 async def test_a_card_repayment_the_model_cannot_place_is_neither_income_nor_spending(
     client: AsyncClient, model_places_nothing
 ) -> None:

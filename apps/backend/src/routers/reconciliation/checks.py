@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
+from src.composition import settle_transfers
 from src.deps import Ctx, ReadCtx
 from src.reconciliation import (
     CheckStatus,
@@ -96,5 +97,6 @@ async def resolve_consistency_check(check_id: UUID, request: ResolveCheckRequest
     """Resolve a consistency check."""
     db, user_id = ctx.db, ctx.user_id
     check = await resolve_check(db, check_id, parse_check_resolution_action(request.action), user_id, request.note)
+    await settle_transfers(db, user_id)
     await db.flush()
     return ConsistencyCheckResponse.model_validate(check)

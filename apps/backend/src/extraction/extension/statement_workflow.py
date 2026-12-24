@@ -25,6 +25,7 @@ from src.extraction.extension.statement_posting import (
     ledger_covered_txn_ids,
     mark_statement_economic_review_required,
     reconcile_statement_custody_chains,
+    settle_transfers_after_change,
     release_statement_ledger_effects,
     resolve_statement_base_currency,
     try_auto_post_statement_opening_balance,
@@ -185,6 +186,7 @@ async def approve_statement_workflow(
             dependencies=dependencies,
             base_currency=resolved_base_currency,
         )
+    await settle_transfers_after_change(db, user_id, dependencies=dependencies, base_currency=resolved_base_currency)
     await db.commit()
     request_tenant_statistics_refresh(db)
     return outcome
@@ -235,6 +237,7 @@ async def reject_statement_workflow(
         dependencies=dependencies,
         base_currency=resolved_base_currency,
     )
+    await settle_transfers_after_change(db, user_id, dependencies=dependencies, base_currency=resolved_base_currency)
     await db.flush()
     await db.refresh(statement)
     return statement

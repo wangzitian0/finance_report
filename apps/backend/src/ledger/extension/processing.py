@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -50,9 +50,29 @@ from src.observability import get_logger
 logger = get_logger(__name__)
 
 FX_TRANSFER_SETTLEMENT_EVENT_TYPE = "fx_transfer_settlement"
+TRANSFER_SETTLEMENT_EVENT_TYPE = "transfer_settlement"
+#: The same for a row of a card or a loan account: its money paid back a debt, or was borrowed.
+DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE = "debt_transfer_settlement"
+#: A settlement that corrects what an account started with, so it is no movement of the period.
+TRANSFER_OPENING_EVENT_TYPE = "transfer_in_opening_balance"
+#: On the lines of an entry whose other side a person chose. The whole book does not name such a row again.
+NAMED_BY_TAG = "named_by"
+#: The tags of each settlement line that name the transfer legs it closes.
+_SETTLED_LEG_TAGS = {
+    FX_TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_out_entry_id", "settled_in_entry_id"),
+    TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_entry_id", "other_entry_id"),
+    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_entry_id", "other_entry_id"),
+    TRANSFER_OPENING_EVENT_TYPE: ("settled_entry_id",),
+}
 
 
-async def _settled_transfer_entry_ids(db: AsyncSession, user_id: UUID, processing_id: UUID) -> set[UUID]:
+def _is_leg_line() -> ColumnElement[bool]:
+    return or_(JournalLine.event_type.is_(None), JournalLine.event_type.not_in(_SETTLED_LEG_TAGS))
+
+
+async def _settled_transfer_entry_ids(
+    db: AsyncSession, user_id: UUID, processing_id: UUID, event_types: Collection[str] = tuple(_SETTLED_LEG_TAGS)
+) -> set[UUID]:
     lines = (
         (
             await db.execute(
@@ -63,7 +83,7 @@ async def _settled_transfer_entry_ids(db: AsyncSession, user_id: UUID, processin
                     JournalEntry.user_id == user_id,
                     active_journal_entry_filter(JournalEntry),
                     JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
-                    JournalLine.event_type == FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
+                    JournalLine.event_type.in_(event_types),
                 )
             )
         )
@@ -73,7 +93,7 @@ async def _settled_transfer_entry_ids(db: AsyncSession, user_id: UUID, processin
     settled: set[UUID] = set()
     for line in lines:
         tags = line.tags if isinstance(line.tags, dict) else {}
-        for key in ("settled_out_entry_id", "settled_in_entry_id"):
+        for key in _SETTLED_LEG_TAGS[line.event_type or ""]:
             raw = tags.get(key)
             if raw:
                 try:
@@ -146,7 +166,8 @@ async def find_transfer_pairs(
     if processing is None:
         return []
 
-    settled_ids = await _settled_transfer_entry_ids(db, user_id, processing.id)
+    # A settlement from the whole book gives way when the other leg turns up, so it hides no leg here.
+    settled_ids = await _settled_transfer_entry_ids(db, user_id, processing.id, (FX_TRANSFER_SETTLEMENT_EVENT_TYPE,))
     excluded = set(exclude_entry_ids or ()) | settled_ids
     stmt = (
         select(JournalEntry)
@@ -157,7 +178,7 @@ async def find_transfer_pairs(
             active_journal_entry_filter(JournalEntry),
             JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
             JournalLine.account_id == processing.id,
-            JournalLine.event_type.is_distinct_from(FX_TRANSFER_SETTLEMENT_EVENT_TYPE),
+            _is_leg_line(),
         )
     )
     if excluded:
@@ -541,7 +562,7 @@ async def get_unpaired_transfers(
                 JournalEntry.user_id == user_id,
                 active_journal_entry_filter(JournalEntry),
                 JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
-                JournalLine.event_type.is_distinct_from(FX_TRANSFER_SETTLEMENT_EVENT_TYPE),
+                _is_leg_line(),
                 *((JournalEntry.id.notin_(settled_ids),) if settled_ids else ()),
             )
             .order_by(JournalEntry.entry_date.desc())
@@ -606,7 +627,7 @@ async def list_processing_transfer_legs(db: AsyncSession, user_id: UUID, *, curr
             JournalEntry.user_id == user_id,
             active_journal_entry_filter(JournalEntry),
             JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
-            JournalLine.event_type.is_distinct_from(FX_TRANSFER_SETTLEMENT_EVENT_TYPE),
+            _is_leg_line(),
         )
         .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
         .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc())
@@ -638,7 +659,7 @@ async def list_processing_transfer_legs_page(
         JournalEntry.user_id == user_id,
         active_journal_entry_filter(JournalEntry),
         JournalEntry.source_type == JournalEntrySourceType.SYSTEM,
-        JournalLine.event_type.is_distinct_from(FX_TRANSFER_SETTLEMENT_EVENT_TYPE),
+        _is_leg_line(),
     ]
     if excluded:
         where.append(JournalEntry.id.not_in(excluded))

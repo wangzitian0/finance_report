@@ -34,7 +34,7 @@ class InvalidTransferPairError(ValueError):
     """Candidate violates the reconciliation transfer-pair aggregate."""
 
 
-def _current_transfer_leg_clauses():
+def current_transfer_leg_clauses():
     return (
         ReconciliationMatch.disposition_kind == DispositionKind.TRANSFER_LEG,
         ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
@@ -61,7 +61,7 @@ async def persist_transfer_pairs(
                 ReconciliationMatch,
             )
             .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
-            .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(entry_ids), *_current_transfer_leg_clauses())
+            .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(entry_ids), *current_transfer_leg_clauses())
         )
     ).all()
     txns_by_id = await get_atomic_transactions_by_ids(
@@ -148,6 +148,13 @@ def _current_pair_ids() -> Select[tuple[UUID]]:
     )
 
 
+def live_transfer_pair_clauses():
+    return (
+        ReconciliationTransferPair.review_state == TransferPairReviewState.PAIRED,
+        ReconciliationTransferPair.id.in_(_current_pair_ids()),
+    )
+
+
 async def paired_transfer_entry_ids(db: AsyncSession, *, user_id: UUID) -> set[UUID]:
     user_txn_ids = await list_user_atomic_transaction_ids(db, user_id)
     if not user_txn_ids:
@@ -159,9 +166,8 @@ async def paired_transfer_entry_ids(db: AsyncSession, *, user_id: UUID) -> set[U
         .join(ReconciliationTransferPair, ReconciliationTransferPair.id == ReconciliationTransferPairLeg.pair_id)
         .where(
             ReconciliationMatch.atomic_txn_id.in_(user_txn_ids),
-            *_current_transfer_leg_clauses(),
-            ReconciliationTransferPair.review_state == TransferPairReviewState.PAIRED,
-            ReconciliationTransferPair.id.in_(_current_pair_ids()),
+            *current_transfer_leg_clauses(),
+            *live_transfer_pair_clauses(),
         )
     )
     return set(result.scalars().all())

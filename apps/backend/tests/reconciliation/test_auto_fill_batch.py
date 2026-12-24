@@ -166,7 +166,12 @@ async def test_auto_fill_o1_sql_query_count_and_applied_superseded_drafts(db_eng
     assert q_25 <= 55, f"Expected bounded batch query count, got {q_25}"
     for winner, loser in [*pairs_5, *pairs_25]:
         assert winner.status == ClassificationStatus.APPLIED
-        assert winner.tags == {"category": "Travel", "source_tag": "preserve_me", "accepted_by_user": True}
+        assert winner.tags == {
+            "category": "Travel",
+            "source_tag": "preserve_me",
+            "accepted_by_user": True,
+            "filled_by_default": True,
+        }
         assert loser.status == ClassificationStatus.SUPERSEDED
 
 

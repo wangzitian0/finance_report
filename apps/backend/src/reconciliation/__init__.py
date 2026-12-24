@@ -131,6 +131,7 @@ from src.reconciliation.extension.scoring import (
     score_pattern,
     weighted_total,
 )
+from src.reconciliation.extension.transfer_settlement import settle_transfers_of_book
 from src.reconciliation.extension.transfer_pairs import (
     paired_transfer_entry_ids,
 )
@@ -333,6 +334,7 @@ __all__ = [
     "score_pattern",
     "settle_drafts_after_posting",
     "submit_reviewed_disposition",
+    "settle_transfers_of_book",
     "supersede_transaction_transfer_legs",
     "sync_reconciliation_matches_journal_entry_links_batch",
     "void_entry_releasing_dispositions",

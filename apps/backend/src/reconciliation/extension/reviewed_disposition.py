@@ -370,6 +370,7 @@ async def submit_reviewed_disposition(
             disposition=decision,
             counter_account=counter_account,
             split_accounts=split_accounts,
+            named_by_person=True,
             source_decision=emitted_records[-1],
             trace_emitter=dependencies.trace_emitter,
         )
