@@ -54,6 +54,8 @@ BACKEND = ROOT / "apps" / "backend"
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report"
 WAIT_SECONDS = 90.0
+# What a new user's reports are in; a book in another currency sets its own.
+DEFAULT_BASE_CURRENCY = "SGD"
 
 
 class RunFailed(RuntimeError):
@@ -570,6 +572,9 @@ def keep_books(
         registered = client.post("/auth/register", json=dict(user))
         token = _ok(registered, "POST /auth/register")["access_token"]
         client.headers["Authorization"] = f"Bearer {token}"
+        if ledger.base_currency != DEFAULT_BASE_CURRENCY:
+            setting = client.put("/users/me/settings/base-currency", json={"base_currency": ledger.base_currency})
+            _ok(setting, "PUT /users/me/settings/base-currency")
         household = _Household(client, ledger, books, by_hand)
         for statement_id in order:
             books.statements.append(household.put(statements[statement_id]))

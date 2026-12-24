@@ -30,6 +30,7 @@ from common.testing import board_baseline
 from common.testing import household_book as book
 from common.testing import household_ledger as truth
 from common.testing import household_pdf as pdf
+from common.testing import household_public
 from common.testing.household_client import (
     Books,
     RunFailed,
@@ -38,6 +39,7 @@ from common.testing.household_client import (
     _Household,
 )
 from common.testing.household_stub import ModelStub
+from tests.tooling.household_public_sample import SAMPLE
 
 ROOT = Path(__file__).resolve().parents[2]
 LEDGER = truth.load_ledger()
@@ -180,8 +182,8 @@ def test_a_step_that_the_truth_can_not_state_is_refused(
 # --- The PDF statements --------------------------------------------------------------------------
 
 
-def _pdf_documents() -> list[pdf.Document]:
-    return [pdf.document(LEDGER, s) for s in LEDGER.statements if s.format == "pdf"]
+def _pdf_documents(ledger: truth.Ledger = LEDGER) -> list[pdf.Document]:
+    return [pdf.document(ledger, s) for s in ledger.statements if s.format == "pdf"]
 
 
 def test_every_row_is_printed_once_between_the_opening_and_the_closing_balance() -> (
@@ -534,9 +536,8 @@ def _entry(
 def _category_account(category: str) -> tuple[str, str]:
     """The name and type of the account the product books one category to."""
     side = "Income" if category in truth.INCOME_CATEGORIES else "Expense"
-    title = {"OTHER_EXPENSE": "Other", "REFUND": "Refunds"}.get(
-        category, category.title()
-    )
+    other = {"OTHER_EXPENSE": "Other", "OTHER_INCOME": "Other", "REFUND": "Refunds"}
+    title = other.get(category, category.title())
     return f"{side} - {title}", side.upper()
 
 
@@ -696,6 +697,23 @@ def test_a_row_booked_twice_is_counted_although_a_gap_adjustment_keeps_the_balan
     assert booked == expected + 1
     assert result["unexplained"]["statement gap adjustments"] == "120.00"
     assert result["difference_amount"] == "120.00"
+
+
+def test_a_row_booked_under_another_category_is_listed() -> None:
+    books = _perfect_books()
+    assert book.score(LEDGER, books)["events"]["other_category"] == []
+
+    books.accounts["Expense - Dining"] = {"name": "Expense - Dining", "type": "EXPENSE"}
+    entry = next(
+        e
+        for e in books.entries
+        if (e["entry_date"], e["memo"]) == ("2026-01-05", "GREENLEAF MARKET ORCHARD")
+    )
+    entry["lines"][1]["account_id"] = "Expense - Dining"
+
+    assert book.score(LEDGER, books)["events"]["other_category"] == [
+        "UOB Credit Card 2026-01-05 -82.35: GROCERIES booked as DINING"
+    ]
 
 
 def test_household_accounts_that_share_a_product_account_are_matched_together() -> None:
@@ -882,12 +900,15 @@ def test_a_change_to_the_ledger_the_harness_or_the_stub_ends_the_comparison(
         "household_stub.py",
         "household_pdf.py",
         "household_coverage.py",
+        "household_public.py",
         "base_generator.py",
+        "household_chase.yaml",
         "household_citibank.yaml",
         "household_dbs.yaml",
         "household_moomoo.yaml",
         "household_ocbc.yaml",
         "household_uob.yaml",
+        "household_wells.yaml",
     ]
     copies = []
     for source in sources:
@@ -997,11 +1018,11 @@ def test_the_stubbed_model_answers_from_the_ledger_and_reports_what_it_does_not_
     assert stub.reply("Score how similar these are") is None
 
 
-def _prompt(statements: list[truth.Statement]) -> str:
+def _prompt(statements: list[truth.Statement], ledger: truth.Ledger = LEDGER) -> str:
     """The classify prompt that asks about every row of these statements."""
     rows = []
     for statement in statements:
-        for row, text in LEDGER.listed(statement):
+        for row, text in ledger.listed(statement):
             rows.append(
                 {
                     "index": len(rows),
@@ -1009,7 +1030,7 @@ def _prompt(statements: list[truth.Statement]) -> str:
                     "description": text,
                     "date": row.day.isoformat(),
                     "amount": f"{abs(row.amount):.2f}",
-                    "currency": LEDGER.accounts[statement.account].currency,
+                    "currency": ledger.accounts[statement.account].currency,
                 }
             )
     return "Classify each personal-finance transaction\n" + "\n".join(
@@ -1030,16 +1051,15 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
     monkeypatch: pytest.MonkeyPatch, stub_behaviour: str, failure: str | None
 ) -> None:
     """The product reads a failed model call as "no suggestion" and carries on."""
-    statements = list(LEDGER.statements)
-    asked = {
-        "answers": _prompt(statements),
-        "answers nothing": "Classify each personal-finance transaction\nno rows",
-        "answers one statement": _prompt(statements[:1]),
-        "raises": _prompt(statements),
-    }[stub_behaviour]
+    second = household_public.build(
+        household_public.parse(SAMPLE), date(2016, 9, 1), date(2016, 11, 30)
+    )
+    pages = {
+        ledger.base_currency: [_rows_request(d) for d in _pdf_documents(ledger)]
+        for ledger in (LEDGER, second.ledger)
+    }
     paths: list[bool] = []
     acted: list[bool] = []
-    read_every_page = [_rows_request(printed) for printed in _pdf_documents()]
 
     @contextlib.contextmanager
     def backend(
@@ -1058,11 +1078,18 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
     ) -> Books:
         paths.append(by_hand)
         acted.append(actions)
+        statements = list(ledger.statements)
+        asked = {
+            "answers": _prompt(statements, ledger),
+            "answers nothing": "Classify each personal-finance transaction\nno rows",
+            "answers one statement": _prompt(statements[:1], ledger),
+            "raises": _prompt(statements, ledger),
+        }[stub_behaviour]
         with httpx.Client(base_url=url, trust_env=False) as client:
             body = {"messages": [{"role": "user", "content": asked}]}
             assert client.post("/chat/completions", json=body).status_code == 200
             if stub_behaviour == "answers":
-                for request in read_every_page:
+                for request in pages[ledger.base_currency]:
                     assert (
                         client.post("/chat/completions", json=request).status_code
                         == 200
@@ -1070,7 +1097,7 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
             if stub_behaviour == "raises":
                 broken = client.post("/chat/completions", content=b"not json")
                 assert broken.status_code == 500
-        books = _perfect_books()
+        books = _perfect_books(ledger)
         if actions:
             books.after = _perfect_books(truth.after_actions(ledger))
         return books
@@ -1080,6 +1107,7 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
     monkeypatch.setattr(
         book.household_coverage.Measure, "shares", lambda self: _shares(1)
     )
+    monkeypatch.setattr(book.household_public, "load", lambda: second)
 
     if failure:
         with pytest.raises(RunFailed, match=f"default path: .*{failure}"):
@@ -1087,10 +1115,11 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
         return
     report = book.measure(LEDGER, 7)
 
-    assert list(report["runs"]) == LABELS
-    assert paths == [False, False, True, True]
-    # The user's steps are taken once on each path, in the declared order.
-    assert acted == [True, False, True, False]
+    assert list(report["runs"]) == list(report["public"]["runs"]) == LABELS
+    assert paths == [False, False, True, True] * 2
+    # The user's steps are taken once on each path, in the declared order, on the household only.
+    assert acted == [True, False, True, False] + [False] * 4
+    acted = acted[:4]
     assert [("after" in run) for run in report["runs"].values()] == acted
     for run in report["runs"].values():
         rows = run["model_rows"]

@@ -19,9 +19,21 @@ import yaml
 
 LEDGER_PATH = Path(__file__).parent / "data" / "household_book" / "ledger.yaml"
 
-INCOME_CATEGORIES = frozenset({"SALARY", "INTEREST", "REFUND"})
+INCOME_CATEGORIES = frozenset({"SALARY", "INTEREST", "REFUND", "OTHER_INCOME"})
 EXPENSE_CATEGORIES = frozenset(
-    {"HOUSING", "GROCERIES", "DINING", "SHOPPING", "UTILITIES", "ENTERTAINMENT", "TRAVEL", "FEES", "OTHER_EXPENSE"}
+    {
+        "HOUSING",
+        "GROCERIES",
+        "DINING",
+        "SHOPPING",
+        "UTILITIES",
+        "ENTERTAINMENT",
+        "TRANSPORT",
+        "TRAVEL",
+        "INSURANCE",
+        "FEES",
+        "OTHER_EXPENSE",
+    }
 )
 # Money that moves between places the household owns: neither income nor expense.
 MOVE_CATEGORIES = frozenset({"TRANSFER", "CARD_REPAYMENT"})
@@ -249,11 +261,12 @@ def parse_ledger(data: Mapping[str, Any]) -> Ledger:
             for item in data.get("actions", [])
         ),
     )
-    _check(ledger)
+    check(ledger)
     return ledger
 
 
-def _check(ledger: Ledger) -> None:
+def check(ledger: Ledger) -> None:
+    """Refuse books that no household could have."""
     for row in ledger.rows:
         if row.account not in ledger.accounts:
             raise LedgerError(f"{row.event}: unknown account {row.account}")

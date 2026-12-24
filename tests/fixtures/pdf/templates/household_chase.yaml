@@ -1,0 +1,31 @@
+# Household benchmark layout of a Chase account: one signed amount column.
+# Format metadata only; the rows come from a public ledger fetched at run time.
+source: chase
+
+page:
+  size: Letter
+  margins: {top: 72, bottom: 54, left: 54, right: 54}
+
+fonts:
+  header: {family: Times-Bold, size: 14}
+  body: {family: Times-Roman, size: 10}
+  table_header: {family: Times-Bold, size: 10}
+
+heading: Chase Business Checking Statement
+number_label: Account Number
+currency_label: Currency
+opening_label: Beginning Balance
+closing_label: Ending Balance
+date_format: "%m/%d/%Y"
+amounts: signed
+rows_per_page: 22
+
+tables:
+  transaction_details:
+    columns:
+      - {name: Date, field: date, width: 70, align: left}
+      - {name: Description, field: description, width: 230, align: left}
+      - {name: Amount, field: amount, width: 90, align: right}
+      - {name: Balance, field: balance, width: 90, align: right}
+    header_style: {background: "#D5E3F5", text_color: "#000000"}
+    row_style: {border: true}
