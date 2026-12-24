@@ -281,7 +281,7 @@ async def post_named_transfers_for_user(
             transaction=txn,
             category=s.category,
             score=s.confidence,
-            decided_by_user=s.corrected,
+            decided_by_user=s.chosen_by_user,
         )
         for txn in transactions
         if (s := suggestions.get(txn.id)) is not None and s.booking == "processing_leg"
@@ -426,7 +426,7 @@ async def auto_fill_default_statement_dispositions(
                     transaction=txn,
                     category=suggestion.category,
                     score=suggestion.confidence,
-                    decided_by_user=suggestion.corrected,
+                    decided_by_user=suggestion.chosen_by_user,
                 )
             )
             continue
@@ -460,7 +460,7 @@ async def auto_fill_default_statement_dispositions(
                         transaction=txn,
                         category=suggestion.category,
                         score=suggestion.confidence,
-                        decided_by_user=suggestion.corrected,
+                        decided_by_user=suggestion.chosen_by_user,
                     )
                 )
                 continue

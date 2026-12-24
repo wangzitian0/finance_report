@@ -1165,8 +1165,14 @@ class ClassificationSuggestion(BaseModel):
     account_id: UUID | None
     applied: bool
     corrected: bool = False
+    # A person pressed Accept on the model's answer.
+    accepted: bool = False
     classification_id: UUID | None = None
     suspense: bool = False
+
+    @property
+    def chosen_by_user(self) -> bool:
+        return self.corrected or self.accepted
 
     @property
     def non_pnl(self) -> bool:
@@ -1207,6 +1213,7 @@ async def classification_suggestions(db: AsyncSession, txn_ids: Sequence[UUID]) 
             account_id=row.account_id,
             applied=row.status is ClassificationStatus.APPLIED,
             corrected=tags.get("corrected_by_user") is True,
+            accepted=tags.get("accepted_by_user") is True and tags.get(FILLED_BY_DEFAULT_TAG) is not True,
             classification_id=row.id,
             suspense=tags.get(SUSPENSE_TAG) is True,
         )

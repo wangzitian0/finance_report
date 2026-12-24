@@ -8,12 +8,18 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import permutations
+from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import settings
 from src.pricing.orm.market_data import FxRate
+from src.reconciliation import CategoryProposal
+from src.reconciliation.extension import transaction_classification
+from src.reconciliation.orm.classification import TransactionClassification
 from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows, _post
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
 from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
@@ -162,6 +168,52 @@ async def test_two_guessed_sides_meet_in_any_currency(
         await _post(client, f"{bank}.csv", export, bank, opened.json()["id"])
 
     assert await _flows(client) == _money("0.00", spent, f"{-Decimal(spent)}")
+    assert await _in_transit(client) == Decimal("0.00")
+
+
+async def test_a_person_who_accepts_a_guess_makes_it_a_transfer(
+    client: AsyncClient, db: AsyncSession, monkeypatch
+) -> None:
+    """The bank's bill waits for a person, because the model cannot place the cheque."""
+    answers = {
+        "WIRE": ("TRANSFER", 60),
+        "CHEQUE": ("OTHER_EXPENSE", 30),
+        "HAWKER": ("DINING", 95),
+        "INWARD WIRE": ("TRANSFER", 95),
+    }
+
+    async def proposals(rows, _policy):
+        return [
+            CategoryProposal(category=answers[r.description][0], confidence=answers[r.description][1]) for r in rows
+        ]
+
+    monkeypatch.setattr(settings, "enable_ai_classification", True)
+    monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
+    february = ("2026-02-01", "2026-02-28")
+    ocbc = await _account(client, "OCBC Savings", "ASSET")
+    await _post(
+        client, "ocbc.csv", _bank_csv(*february, "10.00", "8.00", [("2026-02-10", "HAWKER", "2.00", "")]), "OCBC", ocbc
+    )
+    dbs = await _account(client, "DBS Savings", "ASSET")
+    rows = [("2026-03-20", "WIRE", "70.00", ""), ("2026-03-21", "CHEQUE", "1.00", "")]
+    statement = await _upload(client, "dbs.csv", _bank_csv(*MARCH, "1000.00", "929.00", rows), "DBS", account_id=dbs)
+    review = await _get(client, f"/statements/{statement}/review")
+    [wire] = [row for row in review["transactions"] if row["description"] == "WIRE"]
+    suggestion = await db.scalar(
+        select(TransactionClassification.id).where(TransactionClassification.atomic_txn_id == UUID(wire["id"]))
+    )
+    accepted = await client.post(
+        "/statements/classification-feedback", json={"suggestion_id": str(suggestion), "action": "accept"}
+    )
+    assert accepted.status_code == 201, accepted.text
+    await _approve_if_waiting(client, statement)
+
+    assert await _flows(client) == _money("0.00", "3.00", "-3.00")
+    assert await _in_transit(client) == Decimal("70.00")
+
+    arrived = _bank_csv(*MARCH, "8.00", "78.00", [("2026-03-23", "INWARD WIRE", "", "70.00")])
+    await _post(client, "ocbc-march.csv", arrived, "OCBC", ocbc)
+    assert await _flows(client) == _money("0.00", "3.00", "-3.00")
     assert await _in_transit(client) == Decimal("0.00")
 
 
