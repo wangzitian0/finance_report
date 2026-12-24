@@ -8,7 +8,6 @@ from decimal import Decimal
 import fitz
 import httpx
 import pytest
-import yaml
 
 from common.testing import files_to_report as run
 
@@ -62,13 +61,11 @@ def test_the_page_shows_the_difference_and_the_file_that_is_missing() -> None:
 
 
 def test_each_case_is_a_pinned_reference_and_a_report() -> None:
-    cases = [
-        yaml.safe_load(path.read_text(encoding="utf-8"))
-        for path in run.CASES.glob("*.yaml")
-    ]
-    assert len(cases) >= 2
+    cases = [run.load(path.stem) for path in run.CASES.glob("*.yaml")]
+    assert len(cases) >= 4
     for case in cases:
-        assert case["url"].startswith("https://") and len(case["sha256"]) == 64
+        for file in case["files"].values():
+            assert file["url"].startswith("https://") and len(file["sha256"]) == 64
         assert case["files"] and set(case["report"]) <= {
             "assets",
             "liabilities",
@@ -79,3 +76,39 @@ def test_each_case_is_a_pinned_reference_and_a_report() -> None:
         assert Decimal(case["report"]["net_worth"]) == Decimal(
             case["report"]["assets"]
         ) - Decimal(case["report"]["liabilities"])
+
+
+def test_a_case_of_other_cases_uploads_the_files_of_all_of_them() -> None:
+    both = run.load("club-both")["files"]
+    assert len(both) == 10
+    assert both["club/card"] == run.load("club")["files"]["card"]
+    assert both["club-december/card"] == run.load("club-december")["files"]["card"]
+
+
+def test_a_pack_that_is_gone_is_reported_and_does_not_hide_the_others(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def answer(case: dict, app: str) -> run.Result:
+        assert app == "https://app.example"
+        if case["title"].startswith("A club"):
+            raise ValueError("it is not the pinned file any more")
+        result = run.Result(case, files={"account-1": "in the books"})
+        result.totals = {
+            name: Decimal(stated) for name, stated in case["report"].items()
+        }
+        return result
+
+    monkeypatch.setattr(run, "deployed", answer)
+    assert run.main(["--app", "https://app.example", "company"]) == 0
+    assert run.main(["--app", "https://app.example"]) == 1
+    page = capsys.readouterr().out
+    assert "No report: it is not the pinned file any more" in page
+    assert page.count("| net worth | 699,895.65 | 699,895.65 | 0.00 |") == 2
+
+
+def test_one_wrong_total_or_one_missing_file_is_a_wrong_report() -> None:
+    case = {"title": "A club", "report": {"income": "10.00"}}
+    right = run.Result(case, {"a": "in the books"}, totals={"income": Decimal("10")})
+    assert not right.is_wrong
+    assert run.Result(case, {"a": "never read"}, totals=right.totals).is_wrong
+    assert run.Result(case, right.files, totals={"income": Decimal("9.99")}).is_wrong

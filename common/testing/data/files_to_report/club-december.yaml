@@ -1,0 +1,20 @@
+# The same club's package two months later. The totals are those of the sheets (pages 2, 36 and 41): the card's
+# payment of 15,652.21 is on both sides of the first sheet and is neither income nor spending.
+title: "The same club in December"
+url: https://crossbar.s3.amazonaws.com/organizations/2691/uploads/f0280cc5-3cbc-40e1-822d-1cf5f03e4cfb.pdf
+sha256: e31ff8baa89ffc464b1c1b5293dd0bed6139f5f0c370cbd68ddfc50cb95a125b
+currency: USD
+start: 2024-12-01
+end: 2025-01-01
+files:
+  checking: {pages: [3, 4, 5]}
+  card: {pages: [7, 8], card: true}
+  savings: {pages: [9, 10]}
+  second-checking: {pages: [37]}
+  third-checking: {pages: [42, 43]}
+report:
+  assets: "75640.76"
+  liabilities: "8521.77"
+  net_worth: "67118.99"
+  income: "18427.83"
+  expenses: "14095.99"

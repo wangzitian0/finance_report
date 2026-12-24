@@ -39,6 +39,7 @@ The stack fetches no market data, so the step first stores USD/SGD and USD/HKD i
 | `staging.post` | `health`, `deterministic_worker_smoke`, `staging_core_e2e` | The deploy answers, the worker runs a task, and the `core_e2e` browser journeys pass. |
 | [`sparse-soak.yml`](../../.github/workflows/sparse-soak.yml), daily | `sparse_soak` | The 12-month sparse-then-fill journey on the release that Staging serves. It gates nothing; a red run is the alert. |
 | the same job | `staging_document_flows` | One document of each upload path (`tests/e2e/document_type_cases.py`) through the real model to approval and reports. It gates nothing. |
+| the same job | [`files_to_report`](files_to_report.py) `--app` | Real published statements, uploaded at once, give the report of their owner. The table is on the page of the run; a wrong total is red. It gates nothing. |
 
 A document flow is red when the flow does not work: the statement is rejected, it has no rows, its classification run failed or is missing, it cannot be approved (the balance chain does not close), or a report does not balance. It does not compare the model's reading field by field; the `scheduled_audit` oracle owns accuracy. No delivery cell blocks on a flow: Preview runs the photo alone and only reports, and the checks of `staging.post` declare its whole 600 s budget, which `infra2-sdk` owns.
 

@@ -963,6 +963,51 @@ def test_multipage_batching_bounds_wall_clock_and_meta_pages():
     assert seq._cached_batch is not None and len(seq._cached_batch) == 3
 
 
+def _scan(pages: int, *, noise: bool = False, size: tuple[int, int] = (595, 842)) -> bytes:
+    """A PDF whose pages are pictures of paper."""
+    import random
+
+    import fitz
+
+    with fitz.open() as doc:
+        for number in range(pages):
+            pixels = random.Random(number).randbytes(400 * 500 * 3) if noise else bytes([255]) * (400 * 500 * 3)
+            page = doc.new_page(width=size[0], height=size[1])
+            page.insert_image(page.rect, pixmap=fitz.Pixmap(fitz.csRGB, 400, 500, pixels, False))
+        return doc.tobytes()
+
+
+def _rendered_width(payload: dict) -> int:
+    import base64
+
+    import fitz
+
+    return fitz.Pixmap(base64.b64decode(payload["image_url"]["url"].split(",", 1)[1])).width
+
+
+def test_a_scanned_page_is_read_sharper_than_a_digital_one():
+    """At the scale of a digital page the model misreads digits of small print on a scan."""
+    import fitz
+
+    with fitz.open() as doc:
+        doc.new_page().insert_text((72, 72), "A page that the bank's system made")
+        digital = doc.tobytes()
+
+    service = ExtractionService()
+    [[digital_page]] = list(service._render_pdf_pages_as_image_payload_batches(digital))
+    [[scanned_page]] = list(service._render_pdf_pages_as_image_payload_batches(_scan(1)))
+    [[photo]] = list(service._render_pdf_pages_as_image_payload_batches(_scan(1, size=(1500, 2000))))
+    assert [_rendered_width(page) for page in (digital_page, scanned_page, photo)] == [952, 1488, 2400]
+
+
+def test_a_long_noisy_scan_stays_within_the_memory_bound():
+    service = ExtractionService()
+    service.PDF_VISION_MAX_TOTAL_IMAGE_BYTES = 6_000_000
+    batches = service._render_pdf_pages_as_image_payload_batches(_scan(7, noise=True))
+    meta_pages, _ = batches.pop_head_tail_meta_pages()
+    assert [len(meta_pages), *(len(batch) for batch in batches)] == [4, 3, 3, 1]
+
+
 async def test_multibatch_extraction_caps_in_flight_calls_to_two():
     """Multi-batch PDF vision extraction bounds concurrent model calls to <=2 even with checkpoints enabled."""
     import asyncio
