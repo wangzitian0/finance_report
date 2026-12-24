@@ -58,25 +58,69 @@ class RunFailed(RuntimeError):
 # --- The model, answered from the ledger ------------------------------------------------------
 
 
-def _row_key(day: str, direction: str, amount: Decimal, currency: str, text: str) -> tuple[str, str, Decimal, str, str]:
+RowKey = tuple[str, str, Decimal, str, str]
+
+
+def _row_key(day: str, direction: str, amount: Decimal, currency: str, text: str) -> RowKey:
     return day, direction.upper(), amount, currency, text
+
+
+def _statement_answers(ledger: Ledger, statement: Statement) -> dict[RowKey, str | None]:
+    """The answer to each row one statement prints; None for a row the model gives no answer for."""
+    currency = ledger.accounts[statement.account].currency
+    answers: dict[RowKey, str | None] = {}
+    for row, text in ledger.listed(statement):
+        direction = "IN" if row.amount > 0 else "OUT"
+        key = _row_key(row.day.isoformat(), direction, abs(row.amount), currency, text)
+        answers[key] = None if row.unanswered else row.category
+    return answers
 
 
 class ModelStub:
     """An OpenAI-compatible server that names the category the ledger states for each row."""
 
     def __init__(self, ledger: Ledger) -> None:
-        # None: a row of the ledger that the model gives no answer for.
-        self.answers: dict[tuple[str, str, Decimal, str, str], str | None] = {}
-        for statement in ledger.statements:
-            currency = ledger.accounts[statement.account].currency
-            for row, text in ledger.listed(statement):
-                direction = "IN" if row.amount > 0 else "OUT"
-                key = _row_key(row.day.isoformat(), direction, abs(row.amount), currency, text)
-                self.answers[key] = None if row.unanswered else row.category
+        self.statements = {s.id: _statement_answers(ledger, s) for s in ledger.statements}
+        self.answers: dict[RowKey, str | None] = {}
+        for answers in self.statements.values():
+            self.answers.update(answers)
         self.calls: Counter[str] = Counter()
+        self.answered: set[RowKey] = set()
         self.unknown_rows: list[dict[str, Any]] = []
+        self.errors: list[str] = []
         self._server: ThreadingHTTPServer | None = None
+
+    def begin(self) -> None:
+        """Forget what the previous upload order asked."""
+        self.answered.clear()
+        self.unknown_rows.clear()
+        self.errors.clear()
+
+    def check(self, statement_ids: Sequence[str]) -> dict[str, int]:
+        """Fail unless every row of these statements that the ledger answers got its answer.
+
+        The product reads a failed or empty model answer as "no suggestion" and goes on, so the
+        books would look like a measurement of the product while they measure the stub.
+        """
+        if self.errors:
+            raise RunFailed(f"the model stub failed {len(self.errors)} times: {self.errors[:3]}")
+        if self.unknown_rows:
+            raise RunFailed(f"the stub did not know the rows the product asked about: {self.unknown_rows[:3]}")
+        rows: dict[RowKey, str | None] = {}
+        for statement_id in statement_ids:
+            rows.update(self.statements[statement_id])
+        expected = {key for key, answer in rows.items() if answer is not None}
+        silent = sorted(expected - self.answered)
+        if not expected or silent:
+            raise RunFailed(
+                f"the model stub answered {len(expected) - len(silent)} of the {len(expected)} rows "
+                f"the ledger answers; without an answer: {silent[:3]}"
+            )
+        return {
+            "rows the ledger answers": len(expected),
+            "answered by the stub": len(expected) - len(silent),
+            "left without an answer by design": len(rows) - len(expected),
+        }
 
     def reply(self, prompt: str) -> str | None:
         """The answer to one prompt, or None for a prompt that the ledger can not answer."""
@@ -91,6 +135,7 @@ class ModelStub:
                 if key not in self.answers:
                     self.unknown_rows.append(row)
                 elif self.answers[key] is not None:
+                    self.answered.add(key)
                     proposals.append(
                         {
                             "index": row["index"],
@@ -121,6 +166,13 @@ class ModelStub:
                 self.wfile.write(body)
 
             def do_POST(self) -> None:  # noqa: N802
+                try:
+                    self._answer()
+                except Exception as exc:  # noqa: BLE001 - recorded, so that the run fails
+                    stub.errors.append(f"{type(exc).__name__}: {exc}")
+                    self._send(500, b'{"error": "the stub failed"}', "application/json")
+
+            def _answer(self) -> None:
                 request = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 parts = []
                 for message in request.get("messages", []):
@@ -340,9 +392,11 @@ def _problem(response: httpx.Response) -> str:
 
 
 class _Household:
-    def __init__(self, client: httpx.Client, ledger: Ledger, books: Books) -> None:
-        self.client, self.ledger, self.books = client, ledger, books
+    def __init__(self, client: httpx.Client, ledger: Ledger, books: Books, by_hand: bool) -> None:
+        self.client, self.ledger, self.books, self.by_hand = client, ledger, books, by_hand
         self.account_ids: dict[str, str] = {}
+        # Statement id of the product -> the household account the statement is of.
+        self.sources: dict[str, str] = {}
 
     def get(self, path: str, **params: Any) -> Any:
         return _ok(self.client.get(path, params=params or None), f"GET {path}")
@@ -367,6 +421,8 @@ class _Household:
 
     def choose_account(self, key: str) -> str | None:
         """The account the user picks; None leaves the page's default, which creates one."""
+        if not self.by_hand:
+            return None
         if key in self.account_ids:
             return self.account_ids[key]
         institution = self.ledger.accounts[key].institution
@@ -374,6 +430,42 @@ class _Household:
             self.account_ids[key] = self.create_account(key)
             return self.account_ids[key]
         return None
+
+    def preselected_account(self, key: str, currency: str) -> str | None:
+        """The account the form for the source facts selects by itself, as the page does."""
+        account = self.ledger.accounts[key]
+        matches = [a for a in self.pages("/accounts") if a["currency"] == currency]
+        expected_type = "LIABILITY" if account.card else "ASSET"
+        matches = [a for a in matches if a["type"] == expected_type] or matches
+        named = [a for a in matches if account.institution.lower() in a["name"].lower()]
+        if named:
+            return named[0]["id"]
+        return matches[0]["id"] if len(matches) == 1 else None
+
+    def flagged_rows(self, source: Statement, base: str) -> str:
+        """Answer the "possible duplicates" dialog. A non-empty answer ends the review.
+
+        The dialog selects nothing by itself. Its one forward button says the rows are different
+        transactions. For rows that an approved statement of another account holds, it says to
+        reject the statement if that is the same account; the household knows whether it is.
+        """
+        conflicts = self.get(f"{base}/conflicts")
+        kinds = [k for k in ("duplicates", "transfer_pairs", "other_statement_matches") if conflicts.get(k)]
+        if not kinds or conflicts.get("resolved"):
+            return ""
+        for kind in kinds:
+            self.books.steps[f"flagged: {kind.replace('_', ' ')}"] += 1
+        same_account = any(
+            self.sources.get(match["statement_id"]) == source.account
+            for match in conflicts.get("other_statement_matches") or []
+        )
+        if same_account:
+            self.books.steps["rejected as the same account"] += 1
+            _ok(self.client.post(f"{base}/rejections", json={"notes": "The same account."}), "POST rejections")
+            return "rejected: an approved statement of the same account holds its rows"
+        self.books.steps["flagged rows confirmed as different"] += 1
+        _ok(self.client.post(f"{base}/conflict-resolutions", json={}), "POST conflict-resolutions")
+        return ""
 
     def put(self, source: Statement) -> None:
         outcome = StatementOutcome(source.id)
@@ -389,6 +481,7 @@ class _Household:
             return
         outcome.uploaded = True
         statement_id = uploaded.json()["id"]
+        self.sources[statement_id] = source.account
         statement = self.settle(statement_id)
         if statement["status"] == "rejected":
             outcome.problem = f"parse rejected: {statement.get('validation_error')}"
@@ -408,15 +501,17 @@ class _Household:
         """Approve as the review page does. An empty answer means the request succeeded."""
         base = f"/statements/{statement_id}"
         review = self.get(f"{base}/review")
-        conflicts = self.get(f"{base}/conflicts")
-        flagged = sum(len(conflicts.get(k) or []) for k in ("duplicates", "transfer_pairs", "other_statement_matches"))
-        if flagged and not conflicts.get("resolved"):
-            self.books.steps["flagged rows confirmed as different"] += 1
-            _ok(self.client.post(f"{base}/conflict-resolutions", json={}), "POST conflict-resolutions")
+        if problem := self.flagged_rows(source, base):
+            return problem
 
         chosen = None if review.get("account_id") else self.choose_account(source.account)
         if review.get("source_envelope_reviewable") and not review.get("reviewed_envelope"):
-            chosen = chosen or review.get("account_id") or self.create_account(source.account)
+            chosen = (
+                chosen
+                or review.get("account_id")
+                or self.preselected_account(source.account, review["currency"])
+                or self.create_account(source.account)
+            )
             self.books.steps["source facts confirmed"] += 1
             envelope = {
                 "source_result_digest": review["source_result_digest"],
@@ -483,15 +578,19 @@ class _Household:
         books.pending_matches = self.get("/reconciliation/pending")["total"]
 
 
-def keep_books(url: str, ledger: Ledger, order: Sequence[str], user: Mapping[str, str]) -> Books:
-    """Register one user, upload and approve every statement in ``order``, then read the books."""
+def keep_books(url: str, ledger: Ledger, order: Sequence[str], user: Mapping[str, str], *, by_hand: bool) -> Books:
+    """Register one user, upload and approve every statement in ``order``, then read the books.
+
+    Without ``by_hand`` every choice is the one the page starts with. With it, the user makes an
+    account for each account of an institution that holds several, and picks it at each review.
+    """
     statements = {s.id: s for s in ledger.statements}
     books = Books(order=list(order))
     with httpx.Client(base_url=url, timeout=WAIT_SECONDS, trust_env=False) as client:
         registered = client.post("/auth/register", json=dict(user))
         token = _ok(registered, "POST /auth/register")["access_token"]
         client.headers["Authorization"] = f"Bearer {token}"
-        household = _Household(client, ledger, books)
+        household = _Household(client, ledger, books, by_hand)
         for statement_id in order:
             household.put(statements[statement_id])
         household.read()

@@ -294,12 +294,33 @@ INCOME_STATEMENT = "income statement"
 CASH_FLOW = "cash flow"
 
 
-def in_transit(ledger: Ledger, on: date) -> Decimal:
-    """Money that has left one place and not reached another the books know, in the base currency."""
+def in_transit(ledger: Ledger, on: date, *, between_uploaded: bool = False) -> Decimal:
+    """Money that has left one place and not reached another the books know, in the base currency.
+
+    ``between_uploaded`` keeps only the money whose other side is a statement of the household. It
+    leaves out money sent to an account whose statement was never uploaded.
+    """
     return -sum(
-        (ledger.base_amount(r) for r in ledger.rows if r.category in MOVE_CATEGORIES and r.day <= on),
+        (
+            ledger.base_amount(r)
+            for r in ledger.rows
+            if r.category in MOVE_CATEGORIES and r.day <= on and not (between_uploaded and r.event in ledger.external)
+        ),
         Decimal("0"),
     )
+
+
+def cash(ledger: Ledger, on: date) -> Decimal:
+    """The household's cash at the end of one day, in the base currency.
+
+    It is what the bank accounts hold plus the money on its way between two uploaded accounts.
+    Money sent to a card whose statement was never uploaded has left the household: it is not cash.
+    """
+    banks = sum(
+        (ledger.to_base(ledger.balance(a.key, on), a.currency) for a in ledger.accounts.values() if not a.card),
+        Decimal("0"),
+    )
+    return banks + in_transit(ledger, on, between_uploaded=True)
 
 
 def account_figure(ledger: Ledger, account: Account, on: date) -> Decimal:
@@ -323,9 +344,8 @@ def truth_lines(ledger: Ledger) -> Figures:
         elif row.category in EXPENSE_CATEGORIES:
             key = (INCOME_STATEMENT, f"expense {row.category}")
             figures[key] = figures.get(key, Decimal("0")) - ledger.base_amount(row)
-    cash = [a for a in ledger.accounts.values() if not a.card]
-    figures[CASH_FLOW, "beginning cash"] = sum((ledger.to_base(a.opening, a.currency) for a in cash), Decimal("0"))
-    figures[CASH_FLOW, "ending cash"] = sum((account_figure(ledger, a, ledger.end) for a in cash), Decimal("0"))
+    figures[CASH_FLOW, "beginning cash"] = cash(ledger, ledger.start - timedelta(days=1))
+    figures[CASH_FLOW, "ending cash"] = cash(ledger, ledger.end)
     return figures
 
 

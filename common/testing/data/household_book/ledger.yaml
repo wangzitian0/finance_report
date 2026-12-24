@@ -28,6 +28,7 @@ accounts:
 
 # Accounts of the household whose statements nobody uploads. Money sent to one is not an expense:
 # it stays on the balance sheet as money in transit until the statement of that account arrives.
+# It has left the household's cash, though: only money between two uploaded accounts is cash.
 external_accounts:
   - {key: meridian_card, name: Meridian Card}
 

@@ -7,17 +7,20 @@ worked out by hand, and a set of books with a known defect gets the number that 
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import csv
 import dataclasses
 import io
 import json
 import zipfile
-from datetime import timedelta
+from collections.abc import Iterator
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 
@@ -29,6 +32,7 @@ from common.testing.household_client import (
     ModelStub,
     RunFailed,
     StatementOutcome,
+    _Household,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -174,6 +178,48 @@ def test_net_worth_is_the_opening_worth_plus_what_was_earned_less_what_was_spent
         totals["balance sheet 2026-03-31", "net worth"]
         == opening + totals[truth.INCOME_STATEMENT, "net income"]
     )
+
+
+def _bank_balances(day: date) -> Decimal:
+    return sum(
+        (
+            LEDGER.to_base(LEDGER.balance(a.key, day), a.currency)
+            for a in LEDGER.accounts.values()
+            if not a.card
+        ),
+        ZERO,
+    )
+
+
+@pytest.mark.parametrize(
+    ("day", "on_the_way"),
+    [
+        # The bank has repaid the card; the card posts it on 02-02.
+        (date(2026, 1, 31), "245.25"),
+        # SGD has left for the USD account; the dollars arrive on 02-11.
+        (date(2026, 2, 10), "1350.00"),
+        # 350.00 went to a card whose statement was never uploaded: it is gone.
+        (date(2026, 2, 28), "0"),
+    ],
+)
+def test_money_between_two_uploaded_accounts_is_cash_and_money_sent_away_is_not(
+    day: date, on_the_way: str
+) -> None:
+    assert truth.cash(LEDGER, day) == _bank_balances(day) + _money(on_the_way)
+
+
+def test_cash_flow_counts_the_money_that_is_between_two_accounts_at_the_end() -> None:
+    until_january = dataclasses.replace(LEDGER, end=date(2026, 1, 31))
+
+    lines = truth.truth_lines(until_january)
+
+    assert lines[truth.CASH_FLOW, "ending cash"] == _bank_balances(
+        date(2026, 1, 31)
+    ) + _money("245.25")
+    # The balance sheet keeps the 350.00 as money of the household that is no cash.
+    march = "balance sheet 2026-03-31"
+    assert truth.truth_lines(LEDGER)[march, truth.IN_TRANSIT] == _money("350.00")
+    assert truth.cash(LEDGER, LEDGER.end) == _bank_balances(LEDGER.end)
 
 
 def _ledger_data() -> dict[str, Any]:
@@ -397,6 +443,22 @@ def test_a_row_booked_twice_is_counted_although_a_gap_adjustment_keeps_the_balan
     assert result["difference_amount"] == "120.00"
 
 
+def test_household_accounts_that_share_a_product_account_are_matched_together() -> None:
+    books = _perfect_books()
+    for entry in books.entries:
+        for line in entry["lines"]:
+            if line["account_id"] == "dbs_savings":
+                line["account_id"] = "dbs_current"
+    books.held["dbs_current"] = {"dbs_current", "dbs_savings"}
+    del books.held["dbs_savings"]
+
+    events = book.event_counts(LEDGER, books)
+
+    assert events["missed"] == []
+    assert events["counted_twice"] == []
+    assert events["booked_without_a_row"] == []
+
+
 def test_auto_fills_account_of_one_currency_is_read_as_other_spending() -> None:
     books = _perfect_books()
     for line in books.income_statement["expenses"]:
@@ -453,63 +515,145 @@ def test_the_command_fails_without_a_report_when_there_is_no_measurement(
     assert not report.exists()
 
 
-def test_the_report_shows_the_change_against_an_earlier_one() -> None:
-    books = _perfect_books()
-    run = {**book.score(LEDGER, books), "model_calls": {"classify": 1}}
-    worse = copy.deepcopy(run)
-    worse["difference_amount"] = "120.00"
-    worse["events"]["counted_twice"] = ["a row"]
-    report = {
+LABELS = [label for path in book.PATHS for label in book._labels(path)]
+
+
+def _report(run: dict[str, Any]) -> dict[str, Any]:
+    return {
         "schema_version": book.SCHEMA_VERSION,
         "ledger": {"accounts": 6, "period": "three months"},
         "stubbed": list(book.STUBBED),
-        "runs": {book.DECLARED: run, book.SHUFFLED: run},
-        "order_difference": book.order_difference(run, run),
+        "runs": dict.fromkeys(LABELS, run),
+        "order_difference": {
+            path: book.order_difference(run, run) for path in book.PATHS
+        },
     }
-    before = {**report, "runs": {book.DECLARED: worse, book.SHUFFLED: worse}}
 
-    page = book.render(report, json.loads(json.dumps(before)), "")
 
+def _run() -> dict[str, Any]:
+    return {
+        **book.score(LEDGER, _perfect_books()),
+        "model_calls": {"classify": 1},
+        "model_rows": {"rows the ledger answers": 1, "answered by the stub": 1},
+    }
+
+
+def test_the_report_shows_the_change_against_an_earlier_one() -> None:
+    run = _run()
+    worse = copy.deepcopy(run)
+    worse["difference_amount"] = "120.00"
+    worse["events"]["counted_twice"] = ["a row"]
+
+    page = book.render(_report(run), json.loads(json.dumps(_report(worse))), "")
+
+    # The default path is the headline and the first column.
+    assert (
+        "| measure | default path | accounts by hand "
+        "| delta to main, default path | delta to main, accounts by hand |" in page
+    )
     assert "| amount-weighted difference | 0.00 | 0.00 | -120.00 | -120.00 |" in page
     assert "| events counted twice | 0 | 0 | -1 | -1 |" in page
     assert book.order_difference(run, worse) != []
 
 
-@pytest.mark.parametrize("same_ledger", [True, False])
-def test_a_delta_is_shown_only_against_a_report_of_the_same_ledger(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_ledger: bool
+@pytest.mark.parametrize("same_instrument", [True, False])
+def test_a_delta_is_shown_only_against_a_report_of_the_same_instrument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_instrument: bool
 ) -> None:
-    run = {
-        **book.score(LEDGER, _perfect_books()),
-        "model_calls": {"classify": 1},
-    }
-
-    def measured(ledger: truth.Ledger, seed: int) -> dict[str, Any]:
-        return {
-            "schema_version": book.SCHEMA_VERSION,
-            "ledger": {"accounts": 6, "period": "three months"},
-            "stubbed": list(book.STUBBED),
-            "runs": {book.DECLARED: run, book.SHUFFLED: run},
-            "order_difference": [],
-        }
-
-    monkeypatch.setattr(book, "measure", measured)
+    run = _run()
+    monkeypatch.setattr(book, "measure", lambda ledger, seed: _report(run))
     first, second = tmp_path / "main.json", tmp_path / "change.json"
     page = tmp_path / "change.md"
     assert (
         book.main(["--json", str(first), "--markdown", str(tmp_path / "main.md")]) == 0
     )
-    if not same_ledger:
+    if not same_instrument:
         other = json.loads(first.read_text())
-        other["ledger"]["digest"] = "0" * 64
+        other["measured_with"] = "0" * 64
         first.write_text(json.dumps(other))
 
     argv = ["--json", str(second), "--markdown", str(page), "--previous", str(first)]
     assert book.main(argv) == 0
 
     text = page.read_text()
-    assert ("delta to main" in text) is same_ledger
-    assert ("measured another ledger" in text) is not same_ledger
+    assert ("delta to main" in text) is same_instrument
+    assert ("another ledger, harness or stub" in text) is not same_instrument
+
+
+def test_a_change_to_the_ledger_the_harness_or_the_stub_ends_the_comparison(
+    tmp_path: Path,
+) -> None:
+    sources = [truth.LEDGER_PATH, *book.HARNESS]
+    assert [path.name for path in sources] == [
+        "ledger.yaml",
+        "household_ledger.py",
+        "household_client.py",
+        "household_book.py",
+    ]
+    copies = []
+    for source in sources:
+        copies.append(tmp_path / source.name)
+        copies[-1].write_bytes(source.read_bytes())
+    seen = {book.measurement_digest(copies[0], copies[1:])}
+    assert seen == {book.measurement_digest(truth.LEDGER_PATH)}
+
+    for changed in copies:
+        changed.write_bytes(changed.read_bytes() + b"# changed\n")
+        seen.add(book.measurement_digest(copies[0], copies[1:]))
+
+    assert len(seen) == len(sources) + 1
+
+
+# --- The review page ------------------------------------------------------------------------------
+
+
+def _household(handler: Any, *, by_hand: bool = False) -> _Household:
+    client = httpx.Client(
+        base_url="http://product", transport=httpx.MockTransport(handler)
+    )
+    return _Household(client, LEDGER, Books(order=[]), by_hand)
+
+
+def test_the_default_path_leaves_the_account_to_the_page() -> None:
+    def no_request(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"unexpected {request.method} {request.url.path}")
+
+    household = _household(no_request)
+
+    assert household.choose_account("dbs_savings") is None
+    assert household.books.steps == {}
+
+
+@pytest.mark.parametrize(
+    ("matched_account", "answer", "posted"),
+    [
+        ("dbs_current", "rejected", "/statements/new/rejections"),
+        ("ocbc_savings", "", "/statements/new/conflict-resolutions"),
+    ],
+    ids=["the same account", "another account"],
+)
+def test_flagged_rows_are_answered_as_the_dialog_says(
+    matched_account: str, answer: str, posted: str
+) -> None:
+    posts: list[str] = []
+    match = {"statement_id": "old", "account_name": "DBS", "matched_rows": 3}
+
+    def product(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posts.append(request.url.path)
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json={"other_statement_matches": [match]})
+
+    household = _household(product)
+    household.sources["old"] = matched_account
+
+    problem = household.flagged_rows(
+        _statement("dbs-current-2026-01"), "/statements/new"
+    )
+
+    assert problem.startswith(answer) and bool(problem) is bool(answer)
+    assert posts == [posted]
+    assert household.books.steps["flagged: other statement matches"] == 1
 
 
 # --- The stubbed model ---------------------------------------------------------------------------
@@ -552,6 +696,80 @@ def test_the_stubbed_model_answers_from_the_ledger_and_reports_what_it_does_not_
     assert [(a["index"], a["category"]) for a in answers] == [(0, "HOUSING")]
     assert [row["index"] for row in stub.unknown_rows] == [2]
     assert stub.reply("Score how similar these are") is None
+
+
+def _prompt(statements: list[truth.Statement]) -> str:
+    """The classify prompt that asks about every row of these statements."""
+    rows = []
+    for statement in statements:
+        for row, text in LEDGER.listed(statement):
+            rows.append(
+                {
+                    "index": len(rows),
+                    "direction": "IN" if row.amount > 0 else "OUT",
+                    "description": text,
+                    "date": row.day.isoformat(),
+                    "amount": f"{abs(row.amount):.2f}",
+                    "currency": LEDGER.accounts[statement.account].currency,
+                }
+            )
+    return "Classify each personal-finance transaction\n" + "\n".join(
+        json.dumps(row) for row in rows
+    )
+
+
+@pytest.mark.parametrize(
+    ("stub_behaviour", "failure"),
+    [
+        ("answers", None),
+        ("answers nothing", "answered 0 of the"),
+        ("answers one statement", "rows the ledger answers; without an answer"),
+        ("raises", "the model stub failed"),
+    ],
+)
+def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
+    monkeypatch: pytest.MonkeyPatch, stub_behaviour: str, failure: str | None
+) -> None:
+    """The product reads a failed model call as "no suggestion" and carries on."""
+    statements = list(LEDGER.statements)
+    asked = {
+        "answers": _prompt(statements),
+        "answers nothing": "Classify each personal-finance transaction\nno rows",
+        "answers one statement": _prompt(statements[:1]),
+        "raises": _prompt(statements),
+    }[stub_behaviour]
+    paths: list[bool] = []
+
+    @contextlib.contextmanager
+    def backend(ledger: truth.Ledger, model_url: str) -> Iterator[str]:
+        yield model_url
+
+    def keep_books(
+        url: str, ledger: truth.Ledger, order: Any, user: Any, *, by_hand: bool
+    ) -> Books:
+        paths.append(by_hand)
+        with httpx.Client(base_url=url, trust_env=False) as client:
+            body = {"messages": [{"role": "user", "content": asked}]}
+            assert client.post("/chat/completions", json=body).status_code == 200
+            if stub_behaviour == "raises":
+                broken = client.post("/chat/completions", content=b"not json")
+                assert broken.status_code == 500
+        return _perfect_books()
+
+    monkeypatch.setattr(book, "running_backend", backend)
+    monkeypatch.setattr(book, "keep_books", keep_books)
+
+    if failure:
+        with pytest.raises(RunFailed, match=f"default path: .*{failure}"):
+            book.measure(LEDGER, 7)
+        return
+    report = book.measure(LEDGER, 7)
+
+    assert list(report["runs"]) == LABELS
+    assert paths == [False, False, True, True]
+    for run in report["runs"].values():
+        rows = run["model_rows"]
+        assert rows["answered by the stub"] == rows["rows the ledger answers"] > 40
 
 
 # --- CI ------------------------------------------------------------------------------------------
