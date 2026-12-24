@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -207,6 +208,34 @@ def test_reconcile_caliber_detects_missing_page_rows_via_row_count() -> None:
 
 
 @pytest.mark.no_db
+def test_a_miscounted_page_does_not_narrow_the_reread_of_a_balance_mismatch() -> None:
+    """A row count says nothing about where money is wrong: the reread still covers the pages of the gap."""
+    header = CaliberObservation(
+        caliber=ExtractionCaliber.HEADER_SUMMARY,
+        payload={"currency": "SGD", "opening_balance": "100.00", "closing_balance": "400.00"},
+        page_numbers=(1, 2),
+    )
+    rows = CaliberObservation(
+        caliber=ExtractionCaliber.LINE_ITEMS,
+        payload={
+            "transactions": [
+                {"page": 1, "date": "2026-01-01", "description": "R1", "amount": "100.00", "direction": "IN"},
+                {"page": 2, "date": "2026-01-02", "description": "R2", "amount": "130.00", "direction": "IN"},
+            ]
+        },
+        page_numbers=(1, 2),
+        row_page_numbers=(1, 2),
+    )
+    checkpoints = CaliberObservation(
+        caliber=ExtractionCaliber.PAGE_CHECKPOINTS,
+        payload={"page_checkpoints": [{"page": 1, "row_count": 3}, {"page": 2, "row_count": 1}]},
+        page_numbers=(1, 2),
+    )
+    verdict = reconcile_caliber_observations([header, rows, checkpoints], total_pages=2)
+    assert verdict.discrepancy_pages == (1, 2)
+
+
+@pytest.mark.no_db
 def test_prompt_template_fingerprint_pinned_to_v8() -> None:
     assert PARSING_PROMPT_TEMPLATE_VERSION == "8"
     assert len(parsing_template_fingerprint()) == 64
@@ -323,8 +352,6 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
     service._render_pdf_targeted_pages = spy_render_targeted
     service._extract_json_with_model = AsyncMock(side_effect=fake_model)
 
-    from dataclasses import replace
-
     async def load_bytes(_key: str) -> bytes:
         return pdf_bytes
 
@@ -384,6 +411,118 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
     assert refreshed_stmt.confidence_score is not None and refreshed_stmt.confidence_score >= 95
     assert refreshed_stmt.status == BankStatementStatus.PARSED
     assert refreshed_stmt.stage1_status == Stage1Status.PENDING_REVIEW
+
+
+@pytest.mark.parametrize(
+    "page_one_count,reread_rows,page_four_reports_all_pages,gets_account",
+    [
+        pytest.param(2, 2, True, True, id="pages-the-call-did-not-receive-are-ignored"),
+        pytest.param(3, 2, False, True, id="two-row-reads-outvote-a-page-count"),
+        pytest.param(3, 1, False, False, id="a-reread-that-differs-keeps-the-break"),
+    ],
+)
+async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconciled_statement(
+    db, test_user, page_one_count: int, reread_rows: int, page_four_reports_all_pages: bool, gets_account: bool
+) -> None:
+    """The model's row counts are the weakest evidence: they must not hold back an account that the rows prove."""
+    pdf_bytes = _make_multipage_pdf(4)
+    doc = UploadedDocument(
+        user_id=test_user.id,
+        file_path="statements/four-page.pdf",
+        file_hash=DocumentSource.resolve(path=Path("four-page.pdf"), content=pdf_bytes).content_hash,
+        original_filename="four-page.pdf",
+        document_type="bank_statement",
+    )
+    db.add(doc)
+    await db.flush()
+    stmt = StatementSummary(
+        user_id=test_user.id,
+        uploaded_document_id=doc.id,
+        file_hash=doc.file_hash,
+        institution="Example Bank",
+        status=BankStatementStatus.PARSING,
+    )
+    db.add(stmt)
+    await db.flush()
+    run = await create_run(
+        db,
+        statement_id=stmt.id,
+        user_id=test_user.id,
+        kind=RunKind.EXTRACT,
+        actor_kind=RunActorKind.USER,
+        trigger=RunTrigger.UPLOAD,
+        hints=RunHints(),
+    )
+    await db.commit()
+
+    header = {
+        "institution": "Example Bank",
+        "account_last4": "4321",
+        "currency": "SGD",
+        "period_start": "2026-01-01",
+        "period_end": "2026-01-31",
+        "opening_balance": "1000.00",
+        "closing_balance": "1200.00",
+    }
+    rows = [
+        {"page": page, "date": day, "description": text, "amount": amount, "direction": direction}
+        for page, day, text, amount, direction in (
+            (1, "2026-01-02", "Deposit A", "100.00", "IN"),
+            (1, "2026-01-03", "Deposit B", "50.00", "IN"),
+            (2, "2026-01-10", "Deposit C", "100.00", "IN"),
+            (3, "2026-01-18", "Fee D", "50.00", "OUT"),
+        )
+    ]
+    counts = [{"page": 1, "row_count": page_one_count}, {"page": 2, "row_count": 1}, {"page": 3, "row_count": 1}]
+
+    async def fake_model(*, messages, model, **kwargs):
+        text = messages[0]["content"][0]["text"]
+        if "PAGE CHECKPOINTS CALIBER ONLY" in text:
+            if "(pages 1, 2, 3 " in text:
+                return {"page_checkpoints": counts}
+            zero_pages = (1, 2, 3, 4) if page_four_reports_all_pages else (4,)
+            return {"page_checkpoints": [{"page": page, "row_count": 0} for page in zero_pages]}
+        if "TARGETED PAGE VERIFICATION" in text:
+            return {"transactions": rows[:reread_rows]}
+        if "PARTIAL DOCUMENT (1/2):" in text:
+            return {**header, "transactions": rows}
+        if "PARTIAL DOCUMENT (2/2):" in text:
+            return {**header, "transactions": []}
+        return dict(header)
+
+    service = ExtractionService()
+    service.api_key = "test-key"
+    service.multimodal_model = "test-vision-model"
+    service._extract_json_with_model = AsyncMock(side_effect=fake_model)
+
+    async def load_bytes(_key: str) -> bytes:
+        return pdf_bytes
+
+    use_case = replace(
+        compose_statement_ingestion_use_case(session_maker=create_session_maker_from_db(db)),
+        content_loader=load_bytes,
+        extraction_service_factory=lambda: service,
+    )
+    outcome = await use_case.execute(
+        ParseJob(
+            statement_id=stmt.id,
+            user_id=test_user.id,
+            run_id=run.id,
+            storage_key=doc.file_path,
+            file_hash=doc.file_hash,
+            filename="four-page.pdf",
+            institution="Example Bank",
+            account_id=None,
+        ),
+        content=pdf_bytes,
+    )
+    assert outcome.transactions_count == 4
+
+    statement_id = stmt.id
+    db.expire_all()
+    refreshed = await db.get(StatementSummary, statement_id)
+    assert refreshed is not None and refreshed.balance_validated is True
+    assert (refreshed.account_id is not None) is gets_account
 
 
 @pytest.mark.no_db

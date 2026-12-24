@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
@@ -289,7 +289,6 @@ def _check_checkpoints(
                         reason=f"Page {page_num} extracted {len(page_rows)} rows vs checkpoint {cp.row_count}",
                     )
                 )
-                target_pages.append(page_num)
             continue
 
         if cp is not None and prev_carried is not None and cp_open is not None:
@@ -337,7 +336,6 @@ def _check_checkpoints(
                         reason=f"Page {page_num} extracted {len(page_rows)} rows vs checkpoint {cp.row_count}",
                     )
                 )
-                target_pages.append(page_num)
 
             prev_carried = cp_carried
             prev_page = page_num
@@ -538,6 +536,15 @@ def _check_multi_account_observations(
     return header_closing_match, meta_agreed, chain_break_index, reasons, localized_pages, heuristic_pages
 
 
+def scoped_page_checkpoints(payload: dict[str, Any], first_page: int, last_page: int) -> list[dict[str, Any]]:
+    """The checkpoints of the pages that the call received: a call also reports pages that it never saw."""
+    return [
+        cp
+        for cp in _dict_rows(payload, "page_checkpoints")
+        if first_page <= (_parse_optional_int(cp.get("page")) or 0) <= last_page
+    ]
+
+
 def reconcile_caliber_observations(
     observations: Sequence[CaliberObservation],
     *,
@@ -545,8 +552,13 @@ def reconcile_caliber_observations(
     is_brokerage: bool = False,
     is_credit_card: bool = False,
     max_targeted_pages: int = 5,
+    confirmed_count_pages: frozenset[int] = frozenset(),
 ) -> CaliberReconciliationVerdict:
-    """Deterministically reconcile independent extraction calibers and pinpoint discrepant pages."""
+    """Deterministically reconcile independent extraction calibers and pinpoint discrepant pages.
+
+    ``confirmed_count_pages`` are pages on which two row-by-row reads found the same number of rows. The
+    checkpoint row count of such a page is outvoted. Its printed balances are still checked.
+    """
     if not observations:
         return CaliberReconciliationVerdict(
             agreed=False,
@@ -693,7 +705,10 @@ def reconcile_caliber_observations(
 
     checkpoint_breaks: list[DiscrepancyTarget] = []
     if checkpoint_obs is not None:
-        checkpoints = parse_page_checkpoints(checkpoint_obs.payload)
+        checkpoints = [
+            replace(cp, row_count=None) if cp.page_number in confirmed_count_pages else cp
+            for cp in parse_page_checkpoints(checkpoint_obs.payload)
+        ]
         cp_breaks, cp_pages = _check_checkpoints(
             checkpoints=checkpoints,
             rows=transactions,
@@ -723,7 +738,11 @@ def reconcile_caliber_observations(
     ):
         candidate_pages = list(range(1, min(total_pages, max_targeted_pages) + 1))
 
-    deduped_pages = tuple(sorted({p for p in candidate_pages if 1 <= p <= max(1, total_pages)})[:max_targeted_pages])
+    # A row count does not say where money is wrong: its page joins the reread and never narrows it.
+    count_pages = [b.page_numbers[0] for b in checkpoint_breaks if b.expected_delta is None]
+    deduped_pages = tuple(
+        sorted({p for p in [*candidate_pages, *count_pages] if 1 <= p <= max(1, total_pages)})[:max_targeted_pages]
+    )
     deduped_reasons = tuple(dict.fromkeys(reason for reason in review_reasons if reason))
     return CaliberReconciliationVerdict(
         agreed=agreed,

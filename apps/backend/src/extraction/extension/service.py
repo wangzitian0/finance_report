@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation
@@ -23,6 +24,7 @@ from src.extraction.base.caliber_reconciler import (
     CaliberReconciliationVerdict,
     normalize_caliber_observation_pair,
     reconcile_caliber_observations,
+    scoped_page_checkpoints,
     splice_targeted_page_rows,
 )
 from src.extraction.base.decoding import EXTRACTION_TIMEOUT_SECONDS, JSON_MAX_TOKENS
@@ -1598,11 +1600,15 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             *([checkpoint_obs] if checkpoint_obs is not None else []),
             targeted_obs,
         ]
+        first_counts, reread_counts = Counter(rows_obs.row_page_numbers), Counter(spliced_row_pages)
         candidate_verdict = reconcile_caliber_observations(
             candidate_observations,
             total_pages=total_pages,
             is_brokerage=allow_multiple_accounts,
             is_credit_card=is_credit_card,
+            confirmed_count_pages=frozenset(
+                page for page in target_pages if first_counts[page] and first_counts[page] == reread_counts[page]
+            ),
         )
         if candidate_verdict.agreed or (
             candidate_verdict.chain_break_index is None and verdict.chain_break_index is not None
@@ -1731,7 +1737,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 del single_batch
                 results = await asyncio.gather(*tasks)
                 meta_part, rows_part = results[0], results[1]
-                cp_part = results[2] if run_checkpoints else None
+                cp_part = (
+                    {"page_checkpoints": scoped_page_checkpoints(results[2], 1, pages)} if run_checkpoints else None
+                )
 
                 clean_meta = {k: v for k, v in meta_part.items() if k not in ("transactions", "positions")}
                 row_pages = tuple(
@@ -1929,8 +1937,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             parts.append(part_data)
             for row in part_data.get("transactions") or []:
                 all_row_pages.append(self._row_page_number(row, default_page=p_start, min_page=p_start, max_page=p_end))
-            if isinstance(cp_data, dict) and isinstance(cp_data.get("page_checkpoints"), list):
-                merged_checkpoints.extend(c for c in cp_data["page_checkpoints"] if isinstance(c, dict))
+            if isinstance(cp_data, dict):
+                merged_checkpoints.extend(scoped_page_checkpoints(cp_data, p_start, p_end))
 
         header_obs = CaliberObservation(
             caliber=ExtractionCaliber.HEADER_SUMMARY,

@@ -28,6 +28,7 @@ import {
   MultiCaliberWorksheet,
   ReviewActionBar,
   SourceEnvelopeConfirmation,
+  carriesAccountNumber,
   StatementHeader,
   TransactionTable,
   type EnvelopeDraft,
@@ -449,10 +450,14 @@ export default function StatementDetailPage() {
     const typedMatches = currencyMatches.filter((a) => !a.type || a.type === expectedType);
     const matchingAccounts = typedMatches.length > 0 ? typedMatches : currencyMatches;
     const institution = statement?.institution?.trim().toLowerCase() ?? "";
-    const autoAccount = !review.account_id
-      ? (institution ? matchingAccounts.find((a) => a.name.toLowerCase().includes(institution)) : undefined) ??
-        (matchingAccounts.length === 1 ? matchingAccounts[0] : undefined)
-      : undefined;
+    const number = review.account_last4;
+    // A statement that states its number gets only an account that shows it: a guess books into another account.
+    const autoAccount = review.account_id
+      ? undefined
+      : number
+        ? matchingAccounts.find((a) => carriesAccountNumber(a.name, number) && a.name.toLowerCase().includes(institution))
+        : (institution ? matchingAccounts.find((a) => a.name.toLowerCase().includes(institution)) : undefined) ??
+          (matchingAccounts.length === 1 ? matchingAccounts[0] : undefined);
     setEnvelopeDraft((current) => ({
       institution: current.institution,
       accountId: review.account_id || current.accountId || autoAccount?.id || "",
@@ -734,7 +739,7 @@ export default function StatementDetailPage() {
           }
         />
       )}
-      <SourceEnvelopeConfirmation requiresEnvelopeConfirmation={requiresEnvelopeConfirmation} requiresOtherSourceReview={requiresOtherSourceReview} sourceMissingFacts={sourceMissingFacts} missingFactLabels={MISSING_FACT_LABELS} envelopeDraft={envelopeDraft} onDraftChange={setEnvelopeDraft} custodyAccounts={custodyAccountsData?.items || []} onConfirm={() => envelopeMutation.mutate()} isPending={envelopeMutation.isPending} reviewedEnvelope={review?.reviewed_envelope} onCreateAccount={(name) => createCustodyAccountMutation.mutate(name)} isCreatingAccount={createCustodyAccountMutation.isPending} defaultAccountName={statement.institution ? `${statement.institution} account` : ""} />
+      <SourceEnvelopeConfirmation requiresEnvelopeConfirmation={requiresEnvelopeConfirmation} requiresOtherSourceReview={requiresOtherSourceReview} sourceMissingFacts={sourceMissingFacts} missingFactLabels={MISSING_FACT_LABELS} envelopeDraft={envelopeDraft} onDraftChange={setEnvelopeDraft} custodyAccounts={custodyAccountsData?.items || []} onConfirm={() => envelopeMutation.mutate()} isPending={envelopeMutation.isPending} reviewedEnvelope={review?.reviewed_envelope} onCreateAccount={(name) => createCustodyAccountMutation.mutate(name)} isCreatingAccount={createCustodyAccountMutation.isPending} defaultAccountName={statement.institution ? `${statement.institution} ${statement.account_last4 ? `••${statement.account_last4}` : "account"}` : ""} accountNumber={statement.account_last4 ?? ""} />
       {/* Only the desktop table beside a preview has a fixed height. Without a preview, and on a phone, the
           rows grow with the page. On a phone the rows come before the preview (#2647). */}
       <div data-testid="statement-side-by-side-workbench" className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

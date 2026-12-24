@@ -364,6 +364,49 @@ async def test_proposer_parsing_clamping_recovery_and_non_pnl_prompts(monkeypatc
     )
 
 
+_FIRST = '{"index": 0, "category": "SALARY", "confidence": 90, "reason": "pay [monthly]"}'
+_SECOND = '{"index": 1, "category": "DINING", "confidence": 80, "reason": "meal"}'
+_BOTH = [("SALARY", 90), ("DINING", 80)]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        pytest.param(f"{_FIRST}\n{_SECOND}", _BOTH, id="one object per line"),
+        pytest.param(f"{_FIRST},\n{_SECOND}", _BOTH, id="array without brackets"),
+        pytest.param(f"```json\n{_FIRST}\n{_SECOND}\n```", _BOTH, id="fenced lines"),
+        pytest.param(f'{{"classifications": [{_FIRST}, {_SECOND}]}}', _BOTH, id="object around the array"),
+        pytest.param(f"[{_FIRST}, {_SECOND},]", _BOTH, id="trailing comma"),
+        pytest.param(_SECOND, [None, ("DINING", 80)], id="one bare object"),
+        pytest.param(
+            f'[{_FIRST}, {_SECOND}, {{"index": 0, "category": "DINING"}}]',
+            [None, ("DINING", 80)],
+            id="a row answered twice",
+        ),
+    ],
+)
+async def test_every_unambiguous_shape_of_the_row_objects_is_read(monkeypatch, raw, expected) -> None:
+    monkeypatch.setattr(settings, "ai_api_key", "test-key")
+    install_fake_model(monkeypatch, raw)
+    txns = [AtomicTransactionFactory.build(user_id=None, description=d) for d in ("ACME PAYROLL", "CAFE")]
+    proposals = await tc.propose_categories(txns, policy_for(date.today()))
+    assert [None if p is None else (p.category, p.confidence) for p in proposals] == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["I cannot tell. See note [1].", '["SALARY", "DINING"]', '{"0": "SALARY", "1": "DINING"}'],
+    ids=["prose with a bracket", "categories without rows", "categories by position"],
+)
+async def test_a_reply_without_row_objects_is_a_failed_call_and_not_an_answer(monkeypatch, raw) -> None:
+    monkeypatch.setattr(settings, "ai_api_key", "test-key")
+    install_fake_model(monkeypatch, raw)
+    txns = [AtomicTransactionFactory.build(user_id=None, description="ACME PAYROLL")]
+    with pytest.raises(ModelCallFailed) as failed:
+        await tc.propose_categories(txns, policy_for(date.today()))
+    assert failed.value.kind is ModelFailureKind.BAD_REPLY
+
+
 @pytest.mark.parametrize("category", (*NON_PNL_NAMES, "OTHER_INCOME", "OTHER_EXPENSE"))
 @pytest.mark.usefixtures("review_path")
 async def test_extraction_non_pnl_and_other_categories_stay_draft(db, test_user, enabled_flag, category):

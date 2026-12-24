@@ -71,6 +71,7 @@ MAX_ESCALATED_CLASSIFY_ROWS_PER_STATEMENT = 40
 _CLASSIFY_RUN_ACTIVE_CV: ContextVar[bool] = ContextVar("classify_run_active", default=False)
 _CLASSIFY_ESCALATE_BUDGET_CV: ContextVar[list[int] | None] = ContextVar("classify_escalate_budget", default=None)
 _PLAIN_NUMBER = re.compile(r"\d+(\.\d+)?")
+_JSON_START = re.compile(r"[\[{]")
 
 
 @contextmanager
@@ -204,6 +205,41 @@ def _recover_json_array(content: str) -> list | None:
         if isinstance(parsed, list):
             return parsed
     return None
+
+
+def _row_objects(content: str) -> list[dict]:
+    """Every object of a reply that states a row ``index`` and its ``category``, whatever holds it: an array, another
+    object, or nothing (the objects of an array without its brackets)."""
+    decoder = json.JSONDecoder()
+    values: list[object] = []
+    end = 0
+    while start := _JSON_START.search(content, end):
+        try:
+            value, end = decoder.raw_decode(content, start.start())
+        except (ValueError, RecursionError):
+            end = start.start() + 1
+            continue
+        values.append(value)
+    rows: list[dict] = []
+    while values:
+        value = values.pop()
+        if isinstance(value, dict) and {"index", "category"} <= value.keys():
+            rows.append(value)
+        elif isinstance(value, dict | list):
+            values.extend(value.values() if isinstance(value, dict) else value)
+    return rows
+
+
+def _reply_items(content: str) -> list | None:
+    """The per-row answers of a reply, or None for a reply that answers no row. An array of objects and nulls is read
+    as it stands (a model that abstains on every row answers so); any other reply is read for its row objects."""
+    try:
+        parsed = json.loads(content)
+    except (ValueError, RecursionError):
+        parsed = _row_objects(content) or _recover_json_array(content)
+    if isinstance(parsed, list) and all(item is None or isinstance(item, dict) for item in parsed):
+        return parsed
+    return _row_objects(content) or None
 
 
 def _item_index(value: object) -> int | None:
@@ -528,17 +564,14 @@ async def _propose_batch(
         # Two attempts of 60 s stay inside the deadline of the run (180 s); the SDK default of three do not.
         max_attempts=2,
     )
-    try:
-        parsed = json.loads(content)
-    except (ValueError, RecursionError):
-        parsed = _recover_json_array(content)
-    if not isinstance(parsed, list):
+    parsed = _reply_items(content)
+    if parsed is None:
         # No answer at all is a failed call, not an abstaining model: an abstaining model returns a list whose
         # items are null or omit rows (those rows stay None below).
         raise model_call_failed(
             CallSite.CLASSIFICATION_PROPOSE,
             ModelFailureKind.BAD_REPLY,
-            f"the reply is not a JSON array ({len(content)} characters, fenced={content.lstrip().startswith('`')})",
+            f"the reply answers no row ({len(content)} characters, fenced={content.lstrip().startswith('`')})",
         )
 
     items = _align_indexed_items(parsed, len(transactions))
