@@ -29,6 +29,7 @@ import yaml
 
 from common.testing import board_baseline
 from common.testing import household_book as book
+from common.testing import household_cards as cards
 from common.testing import household_ledger as truth
 from common.testing import household_pdf as pdf
 from common.testing import household_public
@@ -982,7 +983,9 @@ def test_a_change_to_the_ledger_the_harness_or_the_stub_ends_the_comparison(
         "household_pdf.py",
         "household_coverage.py",
         "household_public.py",
+        "household_cards.py",
         "ledger_csv.yaml",
+        "card_cases.yaml",
         "base_generator.py",
         "household_chase.yaml",
         "household_citibank.yaml",
@@ -1166,8 +1169,12 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
     }
     # Which paths each book took, and whether the user acted on it.
     taken: dict[tuple[str, ...], list[tuple[bool, bool]]] = {}
-    # The three books are measured at the same time: none goes on until all have a backend.
-    together = threading.Barrier(3, timeout=20)
+    # The three books and the card cases are measured at the same time: none goes on until all have started.
+    together = threading.Barrier(4, timeout=20)
+
+    def measure_cards(taken_cases: Any, coverage_run: Any) -> list[str]:
+        together.wait()
+        return [case.id for case in taken_cases]
 
     @contextlib.contextmanager
     def backend(
@@ -1214,6 +1221,7 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
 
     monkeypatch.setattr(book, "running_backend", backend)
     monkeypatch.setattr(book, "keep_books", keep_books)
+    monkeypatch.setattr(book, "_measure_cards", measure_cards)
     monkeypatch.setattr(
         book.household_coverage.Measure, "shares", lambda self: _shares(1)
     )
@@ -1226,6 +1234,7 @@ def test_there_is_no_report_unless_the_stubbed_model_answered_every_row(
     report = book.measure(LEDGER, 7)
 
     assert list(report["runs"]) == list(report["csv"]["runs"]) == LABELS
+    assert report["cards"] == list(CASES)
     assert list(report["public"]["runs"]) == LABELS
     household = taken.pop(tuple(s.id for s in LEDGER.statements))
     # The user's steps are taken once on each path, in the declared order, on the household only.
@@ -1571,3 +1580,173 @@ def test_the_baseline_of_main_is_read_from_the_household_artifact(
 
     assert [p.name for p in tmp_path.iterdir()] == ["household_book.json"]
     assert "household-book baseline: main at aaaaaaaa" in capsys.readouterr().out
+
+
+# --- The card cases ------------------------------------------------------------------------------
+
+CASES = {case.id: case for case in cards.load_cases()}
+PAID = (
+    "refund-is-not-the-payment",
+    "card-statement-rejected",
+    "card-statement-deleted",
+)
+
+
+def _card_truth(case: str, given: set[str]) -> tuple[Decimal, Decimal, Decimal]:
+    """(bank, card debt, expenses) of one case when the user has named the payment."""
+    ledger = cards.known_ledger(CASES[case].ledger, given, {"payment"})
+    lines = truth.truth_lines(ledger)
+    end = truth.balance_sheet_key(ledger.end)
+    assert lines[end, truth.IN_TRANSIT] == ZERO
+    expenses = truth.totals(ledger, lines)[truth.INCOME_STATEMENT, "total expenses"]
+    return lines[end, "DBS Savings"], lines[end, "UOB Credit Card"], expenses
+
+
+def test_the_card_cases_hold_the_sequences_they_exist_to_measure() -> None:
+    steps = {name: [kind for kind, _ in case.steps] for name, case in CASES.items()}
+    assert set(PAID) <= set(steps)
+    assert cards.REJECT in steps["card-statement-rejected"]
+    assert cards.DELETE in steps["card-statement-deleted"]
+    again = steps["bank-statement-approved-again"]
+    assert again.index(cards.REJECT) < again.index(cards.FILL)
+    assert cards.TURN_OFF in steps["bank-statement-approved-again-without-ai"]
+    refund = {
+        row.event: row
+        for row in CASES["refund-is-not-the-payment"].ledger.rows
+        if row.account == "uob_card"
+    }
+    assert refund["refund"].amount == refund["payment"].amount
+
+
+def test_the_truth_of_a_card_case_agrees_with_figures_worked_out_by_hand() -> None:
+    # The refund is not the payment: 210 spent, 65 back and 65 paid, also before the card lists it.
+    before = {"card-may", "bank-may"}
+    assert _card_truth("refund-is-not-the-payment", before) == (
+        _money("935"),
+        _money("80"),
+        _money("210"),
+    )
+    assert _card_truth("refund-is-not-the-payment", before | {"card-june"}) == (
+        _money("935"),
+        _money("80"),
+        _money("210"),
+    )
+    # Without its statement the card holds only what was paid onto it.
+    for case in ("card-statement-rejected", "card-statement-deleted"):
+        assert _card_truth(case, {"bank-may"}) == (
+            _money("815"),
+            _money("-185"),
+            ZERO,
+        )
+        assert _card_truth(case, {"bank-may", "card-may"}) == (
+            _money("815"),
+            _money("55"),
+            _money("240"),
+        )
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            {"steps": [{"name_the_card": "purchase"}, {"measure": "x"}]},
+            "not a payment to a card",
+        ),
+        ({"steps": [{"reject": "card-july"}, {"measure": "x"}]}, "not a statement"),
+        ({"steps": [{"turn_off": "everything"}, {"measure": "x"}]}, "not a setting"),
+        ({"steps": [{"forget": "card-may"}, {"measure": "x"}]}, "unknown step"),
+        ({"steps": [{"upload": "card-may"}]}, "ends with a measurement"),
+        ({"card_opening": "-1.00"}, "opens at nothing"),
+    ],
+)
+def test_a_card_case_that_can_not_be_measured_is_refused(
+    tmp_path: Path, change: dict[str, Any], message: str
+) -> None:
+    data = yaml.safe_load(cards.CASES_PATH.read_text(encoding="utf-8"))
+    data["cases"] = data["cases"][1:2]
+    data["cases"][0]["steps"] = change.get("steps", data["cases"][0]["steps"])
+    data["accounts"][1]["opening"] = change.get("card_opening", "0.00")
+    path = tmp_path / "cases.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    with pytest.raises(truth.LedgerError, match=message):
+        cards.load_cases(path)
+
+
+def _card_measurement(expense: str, refused: bool) -> dict[str, Any]:
+    figure = {
+        "report": truth.INCOME_STATEMENT,
+        "line": "expense OTHER_EXPENSE",
+        "truth": "0.00",
+    }
+    return {
+        "case": "a",
+        "title": "A case",
+        "books": "after the steps",
+        "steps": [
+            {
+                "step": "fill bank-may",
+                "done": not refused,
+                "note": "400: no" if refused else "",
+            }
+        ],
+        "difference_amount": expense,
+        "accounts_with_wrong_balance": [],
+        "events": {"missed": [], "counted_twice": []},
+        "figures": [{**figure, "product": expense}],
+    }
+
+
+def test_the_card_table_states_each_measurement_and_its_change_against_main() -> None:
+    page = "\n".join(
+        book.render_cards(
+            {"cards": [_card_measurement("185.00", False)]},
+            {"cards": [_card_measurement("0.00", True)]},
+        )
+    )
+
+    assert (
+        "| A case | after the steps | 185.00 (+185.00) | 185.00 (+185.00) | 0 (0) | 0 (0) | 0 (-1) |"
+        in page
+    )
+    assert "expense OTHER_EXPENSE" in page
+    alone = "\n".join(
+        book.render_cards({"cards": [_card_measurement("0.00", True)]}, None)
+    )
+    assert "| A case | after the steps | 0.00 | 0.00 | 0 | 0 | 1 |" in alone
+    assert "- fill bank-may: 400: no" in alone
+
+
+def test_a_change_to_the_card_cases_ends_the_comparison() -> None:
+    assert {cards.CASES_PATH, Path(cards.__file__)} <= set(book.HARNESS)
+
+
+def test_the_stubbed_model_of_the_card_cases_answers_each_cases_rows_and_no_others() -> (
+    None
+):
+    first, second = (
+        CASES[name].ledger
+        for name in ("refund-is-not-the-payment", "card-statement-rejected")
+    )
+    stub = ModelStub(first)
+    stub.learn(second, "b/")
+    url = stub.start()
+    try:
+        with httpx.Client(base_url=url, trust_env=False) as client:
+            for ledger in (first, second):
+                body = {
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": _prompt(list(ledger.statements), ledger),
+                        }
+                    ]
+                }
+                assert client.post("/chat/completions", json=body).status_code == 200
+    finally:
+        stub.stop()
+
+    counts = stub.check([f"b/{s.id}" for s in second.statements])
+
+    # The bank's payment gets no category, so that the user has to say what it is.
+    assert counts["left without an answer by design"] == 2

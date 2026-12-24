@@ -18,8 +18,11 @@ The CSV path keeps main's own inputs (``data/household_book/ledger_csv.yaml``) a
 change against main even when the harness has changed, as long as the files and the truth are
 the same.
 
-The three books (the household, its CSV path and the second book) are measured at the same
-time, each with a backend, database and model stub of its own.
+Short sequences around one card repayment (``household_cards.py``) each get a user of their own,
+and their books are compared with the truth after the steps.
+
+The three books (the household, its CSV path and the second book) and the card cases are measured
+at the same time, each with a backend, database and model stub of its own.
 
 A second book is measured the same way: months of the public transactions of Hack Club, fetched
 at run time at a pinned commit and checksum (``household_public.py``).
@@ -53,6 +56,7 @@ from typing import Any
 
 from common.testing import (
     board_io,
+    household_cards,
     household_client,
     household_coverage,
     household_pdf,
@@ -98,7 +102,9 @@ HARNESS = (
     Path(household_pdf.__file__),
     Path(household_coverage.__file__),
     Path(household_public.__file__),
+    Path(household_cards.__file__),
     CSV_LEDGER,
+    household_cards.CASES_PATH,
     household_pdf.BASE_GENERATOR,
     *sorted(household_pdf.TEMPLATES.glob("household_*.yaml")),
 )
@@ -341,16 +347,8 @@ def weighted_difference(expected: truth.Figures, found: truth.Figures) -> tuple[
     return difference, (difference * 100 / size).quantize(Decimal("0.01"))
 
 
-def score(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
-    """Every number of one upload order."""
-    declared = {s.id for s in ledger.statements}
-    uploaded = {s.id for s in books.statements if s.uploaded}
-    if uploaded != declared:
-        problems = "; ".join(f"{s.id}: {s.problem}" for s in books.statements if not s.uploaded)
-        raise RunFailed(f"uploaded {len(uploaded)} of {len(declared)} declared statements. {problems}")
-    if not any(s.approved for s in books.statements) or not books.entries:
-        raise RunFailed("no statement reached the books, so there is nothing to compare")
-
+def compare(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
+    """How far one set of books is from the truth."""
     expected_lines = truth.truth_lines(ledger)
     found_lines = product_lines(ledger, books)
     expected_all = {**expected_lines, **truth.totals(ledger, expected_lines)}
@@ -374,7 +372,28 @@ def score(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
         }
         for report, line in sorted(expected_all.keys() | found_all.keys())
     ]
-    events = event_counts(ledger, books)
+    return {
+        "open_items": {"unmatched rows": books.unmatched_rows, "pending matches": books.pending_matches},
+        "figures_compared": len(figures),
+        "difference_amount": f"{difference:.2f}",
+        "difference_percent": f"{share:.2f}",
+        "accounts_with_wrong_balance": wrong,
+        "events": event_counts(ledger, books),
+        "unexplained": {k: f"{v:.2f}" for k, v in unexplained_amounts(ledger, books, found_lines).items()},
+        "figures": figures,
+    }
+
+
+def score(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
+    """Every number of one upload order."""
+    declared = {s.id for s in ledger.statements}
+    uploaded = {s.id for s in books.statements if s.uploaded}
+    if uploaded != declared:
+        problems = "; ".join(f"{s.id}: {s.problem}" for s in books.statements if not s.uploaded)
+        raise RunFailed(f"uploaded {len(uploaded)} of {len(declared)} declared statements. {problems}")
+    if not any(s.approved for s in books.statements) or not books.entries:
+        raise RunFailed("no statement reached the books, so there is nothing to compare")
+
     return {
         "upload_order": books.order,
         "statements_declared": len(declared),
@@ -382,14 +401,7 @@ def score(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
         "statements_approved": sum(s.approved for s in books.statements),
         "not_approved": {s.id: s.problem for s in books.statements if not s.approved},
         "user_steps": dict(sorted(books.steps.items())),
-        "open_items": {"unmatched rows": books.unmatched_rows, "pending matches": books.pending_matches},
-        "figures_compared": len(figures),
-        "difference_amount": f"{difference:.2f}",
-        "difference_percent": f"{share:.2f}",
-        "accounts_with_wrong_balance": wrong,
-        "events": events,
-        "unexplained": {k: f"{v:.2f}" for k, v in unexplained_amounts(ledger, books, found_lines).items()},
-        "figures": figures,
+        **compare(ledger, books),
     }
 
 
@@ -558,6 +570,57 @@ def render_public(report: dict[str, Any], previous: dict[str, Any] | None) -> li
     return out
 
 
+def _is_category_line(figure: dict[str, str]) -> bool:
+    """A line of one category on the income statement, not a total."""
+    return figure["report"] == truth.INCOME_STATEMENT and not figure["line"].startswith(("total", "net"))
+
+
+# What one measurement of a card case shows in the table.
+CARD_MEASURES: tuple[tuple[str, Any], ...] = (
+    HEADLINES[0],
+    (
+        "of it, income and expenses",
+        lambda r: sum(
+            (abs(Decimal(f["product"]) - Decimal(f["truth"])) for f in r["figures"] if _is_category_line(f)),
+            Decimal("0.00"),
+        ),
+    ),
+    HEADLINES[3],
+    ("rows missed or counted twice", lambda r: len(r["events"]["missed"]) + len(r["events"]["counted_twice"])),
+    ("steps refused", lambda r: sum(not s["done"] for s in r["steps"])),
+)
+
+
+def render_cards(report: dict[str, Any], previous: dict[str, Any] | None) -> list[str]:
+    """The card cases: one line for each measurement, with the change against main beside each figure."""
+    before = {(c["case"], c["books"]): c for c in (previous or {}).get("cards", ())}
+    rows = []
+    for card in report["cards"]:
+        earlier = before.get((card["case"], card["books"]))
+        row = [card["title"], card["books"]]
+        for _, read in CARD_MEASURES:
+            change = f" ({_change(read, card, earlier)})" if earlier else ""
+            row.append(f"{read(card)}{change}")
+        rows.append(row)
+    out = [
+        "### Card repayments, step by step",
+        "",
+        "Each case is a user of its own. A payment whose card the user named is on that card, also while no "
+        "statement of the card lists it." + (" In brackets: the change against main." if before else ""),
+        "",
+        board_io.table(["case", "books", *[name for name, _ in CARD_MEASURES]], rows),
+    ]
+    for card in report["cards"]:
+        wrong = [f for f in card["figures"] if f["truth"] != f["product"]]
+        refused = [f"- {s['step']}: {s['note']}" for s in card["steps"] if not s["done"]]
+        out.append(f"<details><summary>{card['title']}, {card['books']}: {len(wrong)} figures differ</summary>\n")
+        out.append(board_io.table(["report", "line", "truth", "product"], [list(f.values()) for f in wrong]))
+        if refused:
+            out += ["Steps the product refused:", "", *refused, ""]
+        out.append("</details>\n")
+    return out
+
+
 def _expectations(run: dict[str, Any]) -> tuple[Any, ...]:
     """What a run was asked: the statements, their upload order and the figures that are true."""
     stated = {(f["report"], f["line"]): f["truth"] for f in run["figures"] if Decimal(f["truth"])}
@@ -648,6 +711,8 @@ def render(
             for s in runs[label]["after"]["user_steps_taken"]
         ]
         out += [f"{label.capitalize()}:", "", *steps, ""]
+    if "cards" in report:
+        out += render_cards(report, previous)
     out += [
         "### What the run executed",
         "",
@@ -715,9 +780,11 @@ def measure(ledger: truth.Ledger, seed: int) -> dict[str, Any]:
         books = ((ledger, seed, True), (exports, CSV_SEED, False), (public.ledger, seed, False))
         # At the same time, each with a backend, database and model stub of its own: nothing is shared
         # that could move a figure, and the step takes about as long as its longest book.
-        with ThreadPoolExecutor(len(books)) as pool:
+        with ThreadPoolExecutor(len(books) + 1) as pool:
             running = [pool.submit(_measure_books, b, s, coverage_run, actions=a) for b, s, a in books]
+            cards = pool.submit(_measure_cards, household_cards.load_cases(), coverage_run)
             report, third, second = [future.result() for future in running]
+        report["cards"] = cards.result()
         files = hashlib.sha256()
         for statement in exports.statements:
             files.update(truth.render_statement(exports, statement))
@@ -734,6 +801,41 @@ def measure(ledger: truth.Ledger, seed: int) -> dict[str, Any]:
             raise RunFailed(str(exc)) from exc
     report["seconds"] = round(time.monotonic() - started, 1)
     return report
+
+
+def _measure_cards(
+    cases: Sequence[household_cards.Case], coverage_run: household_coverage.Measure
+) -> list[dict[str, Any]]:
+    """Every card case on one backend and stub, each with a user of its own."""
+    stub = ModelStub(cases[0].ledger)
+    for case in cases:
+        stub.learn(case.ledger, f"{case.id}/")
+    model_url = stub.start()
+    measured: list[dict[str, Any]] = []
+    # As for the other books, the stub answers for the statements the product accepted.
+    accepted: set[str] = set()
+    try:
+        with running_backend(cases[0].ledger, model_url, coverage_run) as url:
+            for case in cases:
+                for found in household_cards.take_case(url, case):
+                    accepted.update(
+                        f"{case.id}/{s.step.split()[1]}" for s in found.steps if s.done and s.step.startswith("upload ")
+                    )
+                    if not found.books.entries:
+                        raise RunFailed(f"{case.id}: nothing reached the books, so there is nothing to compare")
+                    measured.append(
+                        {
+                            "case": case.id,
+                            "title": case.title,
+                            "books": found.label,
+                            "steps": [asdict(step) for step in found.steps],
+                            **compare(found.ledger, found.books),
+                        }
+                    )
+        stub.check(sorted(accepted))
+    finally:
+        stub.stop()
+    return measured
 
 
 def _measure_books(
