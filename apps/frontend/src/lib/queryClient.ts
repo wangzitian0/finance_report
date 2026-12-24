@@ -50,13 +50,10 @@ function isPortfolioQueryKey(queryKey: QueryKey): boolean {
  * brokerage import changes them. They are not ledger-derived prefixes: each read has its own first
  * key element.
  */
-export async function invalidatePortfolioQueries(client: QueryClient): Promise<void> {
-  const portfolioReads = { predicate: (query: Query) => isPortfolioQueryKey(query.queryKey) };
-  // A read that is still loading for the first time holds no data. `invalidateQueries` would
-  // return that same read instead of restarting it, and the page would keep a value that was
-  // read before the change (#3467). Cancel it first, so that the refetch reads after the change.
-  await client.cancelQueries(portfolioReads);
-  await client.invalidateQueries(portfolioReads);
+export function invalidatePortfolioQueries(client: QueryClient): Promise<void> {
+  return client.invalidateQueries({
+    predicate: (query: Query) => isPortfolioQueryKey(query.queryKey),
+  });
 }
 
 export function invalidateLedgerDerivedQueries(client: QueryClient): Promise<unknown> {
@@ -65,8 +62,30 @@ export function invalidateLedgerDerivedQueries(client: QueryClient): Promise<unk
   );
 }
 
+/**
+ * A `QueryClient` whose invalidation never keeps a read that started before the change (#3467).
+ *
+ * TanStack Query restarts a running read on invalidation only when the query already holds data.
+ * A first read that is still loading is reused instead, and the page would keep a value that was
+ * read before the change. Cancel it first, so that the refetch reads after the change.
+ */
+class AppQueryClient extends QueryClient {
+  override async invalidateQueries(
+    ...[filters, options]: Parameters<QueryClient["invalidateQueries"]>
+  ): Promise<void> {
+    // "none" reads nothing again, so a cancelled first read would leave the page loading.
+    if (filters?.refetchType !== "none") {
+      await this.cancelQueries({
+        ...filters,
+        predicate: (query) => query.state.data === undefined && (filters?.predicate?.(query) ?? true),
+      });
+    }
+    await super.invalidateQueries(filters, options);
+  }
+}
+
 export function createAppQueryClient(): QueryClient {
-  const client: QueryClient = new QueryClient({
+  const client: QueryClient = new AppQueryClient({
     mutationCache: new MutationCache({
       onSuccess: () => {
         void invalidateLedgerDerivedQueries(client);
