@@ -1,4 +1,4 @@
-"""Deterministic candidate policy shared by live matching and its audit.
+"""Deterministic candidate policy of live matching: pruning, grouping and rule scoring.
 
 Ledger reads belong in this extension, not in the pure configuration layer.
 History and optional AI I/O remain in the live matching adapter.
@@ -7,24 +7,20 @@ History and optional AI I/O remain in the live matching adapter.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from itertools import combinations
 from uuid import UUID
 
 from src.extraction import AtomicTransactionView
-from src.ledger import JournalEntryLike, JournalEntryStatus, fit_journal_memo
+from src.ledger import JournalEntryLike, fit_journal_memo
 from src.reconciliation.base.config import MAX_COMBINATION_CANDIDATES, MatchCandidate, ReconciliationConfig
-from src.reconciliation.base.scoring_engine import detect_transfer_pattern
 from src.reconciliation.extension.entry_reads import (
-    _candidate_is_better,
     entry_bank_side_amount,
     entry_total_amount,
     is_entry_balanced,
-    settling_entries,
 )
 from src.reconciliation.extension.scoring import (
-    extract_merchant_tokens,
     normalize_text,
     score_amount,
     score_business_logic,
@@ -111,34 +107,6 @@ def build_many_to_one_groups(
     return [group for group in groups.values() if len(group) > 1]
 
 
-def _find_transfer_candidates(
-    pending_txns: list[AtomicTransactionView],
-    atomic_txns: list[JournalEntryLike],
-    pattern_scores: dict[str, float],
-    config: ReconciliationConfig,
-) -> list[tuple[AtomicTransactionView, MatchCandidate, AtomicTransactionView | None]]:
-    """Identify transfer-pattern transactions and return scored candidates.
-
-    Pure scoring function: no DB access. Each result is
-    (bank_txn, candidate_with_score_100, paired_txn_or_None).
-    The paired_txn is always None here because actual pairing (find_transfer_pairs)
-    happens after all phases in execute_matching.
-    """
-    _ = (atomic_txns, pattern_scores, config)
-    results: list[tuple[AtomicTransactionView, MatchCandidate, AtomicTransactionView | None]] = []
-    for txn in pending_txns:
-        if not detect_transfer_pattern(txn.description):
-            continue
-        direction_key = "transfer_out" if txn.direction == "OUT" else "transfer_in"
-        candidate = MatchCandidate(
-            journal_entry_ids=[],  # Will be populated by orchestrator after DB write
-            score=100,
-            breakdown={direction_key: 100.0},
-        )
-        results.append((txn, candidate, None))
-    return results
-
-
 def _cap_for_amount_gap(score: int, breakdown: Mapping[str, float | str], config: ReconciliationConfig) -> int:
     """Only the same amount reaches auto-accept, however strong the other evidence is."""
     return min(score, config.auto_accept - 1) if "amount_gap" in breakdown else score
@@ -221,110 +189,3 @@ def _normal_entry_combinations(
         combined = amount_by_id[e0.id] + amount_by_id[e1.id] + amount_by_id[e2.id]
         if _within_combination_tolerance(combined, transaction, config):
             yield [e0, e1, e2]
-
-
-def _date_candidates(
-    entries: list[JournalEntryLike], txn_date: date, config: ReconciliationConfig
-) -> list[JournalEntryLike]:
-    start = txn_date - timedelta(days=config.date_days)
-    end = txn_date + timedelta(days=config.date_days)
-    return [entry for entry in entries if start <= entry.entry_date <= end]
-
-
-def _history_score(transaction: AtomicTransactionView, pattern_scores: dict[str, float]) -> float:
-    tokens = extract_merchant_tokens(transaction.description)
-    return pattern_scores.get(tokens[0], 0.0) if tokens else 0.0
-
-
-def _find_many_to_one_candidates(
-    pending_txns: list[AtomicTransactionView],
-    atomic_txns: list[JournalEntryLike],
-    pattern_scores: dict[str, float],
-    config: ReconciliationConfig,
-    *,
-    base_currency: str,
-) -> list[tuple[AtomicTransactionView, MatchCandidate]]:
-    """Evaluate batch groups with the live rule score and source ordering."""
-    results: list[tuple[AtomicTransactionView, MatchCandidate]] = []
-    entries_by_id = {str(entry.id): entry for entry in atomic_txns}
-    for group in build_many_to_one_groups(pending_txns):
-        transaction = group[0]
-        amount = sum((txn.amount for txn in group), Decimal("0.00"))
-        txn_date = max(txn.txn_date for txn in group)
-        candidates = prune_candidates(
-            settling_entries(
-                _date_candidates(atomic_txns, txn_date, config),
-                transaction.direction,
-                currency=transaction.currency,
-                account_id=None,
-            ),
-            txn_date=txn_date,
-            target_amount=amount,
-            currency=transaction.currency,
-        )
-        best = None
-        for entry in candidates:
-            if not is_entry_balanced(entry, base_currency=base_currency):
-                continue
-            candidate = _score_rule_candidate(
-                transaction,
-                [entry],
-                config,
-                amount=amount,
-                is_group=True,
-                history_score=_history_score(transaction, pattern_scores),
-                total_amount=entry_bank_side_amount(entry, transaction.direction, currency=transaction.currency),
-            )
-            candidate.score = _cap_for_amount_gap(candidate.score, candidate.breakdown, config)
-            candidate.breakdown["group_total"] = str(amount)
-            if candidate.score >= config.pending_review and _candidate_is_better(candidate, best, entries_by_id):
-                best = candidate
-        if best:
-            results.append((transaction, best))
-    return results
-
-
-def _find_normal_candidates(
-    pending_txns: list[AtomicTransactionView],
-    atomic_txns: list[JournalEntryLike],
-    pattern_scores: dict[str, float],
-    config: ReconciliationConfig,
-    *,
-    base_currency: str,
-) -> list[tuple[AtomicTransactionView, MatchCandidate]]:
-    """Evaluate journal evidence with the live enumeration, rules and ordering."""
-    results: list[tuple[AtomicTransactionView, MatchCandidate]] = []
-    entries_by_id = {str(entry.id): entry for entry in atomic_txns}
-    consumed_entry_ids: set[str] = set()
-    for transaction in pending_txns:
-        available_entries = [
-            entry
-            for entry in _date_candidates(atomic_txns, transaction.txn_date, config)
-            if str(entry.id) not in consumed_entry_ids
-            and getattr(entry, "status", None) != JournalEntryStatus.RECONCILED
-        ]
-        candidates = prune_candidates(
-            settling_entries(available_entries, transaction.direction, currency=transaction.currency, account_id=None),
-            txn_date=transaction.txn_date,
-            target_amount=transaction.amount,
-            currency=transaction.currency,
-        )
-        best = None
-        for entries in _normal_entry_combinations(transaction, candidates, config, base_currency=base_currency):
-            candidate = _score_rule_candidate(
-                transaction,
-                entries,
-                config,
-                amount=transaction.amount,
-                is_group=False,
-                history_score=_history_score(transaction, pattern_scores),
-            )
-            candidate.score = _cap_for_amount_gap(candidate.score, candidate.breakdown, config)
-            if len(entries) > 1:
-                candidate.breakdown["multi_entry"] = len(entries) - 1
-            if _candidate_is_better(candidate, best, entries_by_id):
-                best = candidate
-        if best and best.score >= config.pending_review:
-            results.append((transaction, best))
-            consumed_entry_ids.update(best.journal_entry_ids)
-    return results

@@ -33,10 +33,9 @@ from src.reconciliation import (
     score_single,
     weighted_total,
 )
-from src.reconciliation.extension.candidate_policy import (
+from tests.reconciliation._reconciliation_audit_harness import (
     _find_many_to_one_candidates,
     _find_normal_candidates,
-    _find_transfer_candidates,
 )
 
 
@@ -181,30 +180,6 @@ def test_pure_scoring_engine_and_candidate_finders() -> None:
         ]
     )
     assert len(groups) == 1 and len(groups[0]) == 2
-
-    t_out, t_in = (
-        _txn("Transfer to savings account", "500.00", direction="OUT"),
-        _txn("Transfer from checking", "200.00", direction="IN"),
-    )
-    res_out = _find_transfer_candidates(
-        pending_txns=[t_out, _txn("Coffee Shop", "5.00")], atomic_txns=[], pattern_scores={}, config=DEFAULT_CONFIG
-    )
-    res_in = _find_transfer_candidates(pending_txns=[t_in], atomic_txns=[], pattern_scores={}, config=DEFAULT_CONFIG)
-    assert (
-        len(res_out) == 1
-        and res_out[0][0] is t_out
-        and res_out[0][1].score == 100
-        and "transfer_out" in res_out[0][1].breakdown
-        and res_out[0][2] is None
-    )
-    assert (
-        len(res_in) == 1
-        and "transfer_in" in res_in[0][1].breakdown
-        and _find_transfer_candidates(
-            pending_txns=[_txn("Grocery Store")], atomic_txns=[], pattern_scores={}, config=DEFAULT_CONFIG
-        )
-        == []
-    )
 
     t_sal, e_sal = (
         _txn("Salary Payment", "1000.00", direction="IN", txn_date=date(2024, 1, 15)),

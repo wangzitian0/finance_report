@@ -55,7 +55,6 @@ from src.reconciliation import (
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reconciliation.extension.anomaly import detect_anomalies
 from src.reconciliation.extension.candidate_policy import (
-    _find_normal_candidates,
     _normal_entry_combinations,
     _within_combination_tolerance,
 )
@@ -70,6 +69,7 @@ from src.reconciliation.extension.repository import SqlReconciliationRepository
 from src.reconciliation.orm.reconciliation import ReconciliationMatchJournalEntry
 from tests.factories import AccountFactory, StatementSummaryFactory, UploadedDocumentFactory, UserFactory
 from tests.ledger._ledger_helpers import create_valid_posted_entry
+from tests.reconciliation._reconciliation_audit_harness import _find_normal_candidates
 
 
 def _atomic_txn(*, owner_id: UUID, **kw) -> AtomicTransaction:
