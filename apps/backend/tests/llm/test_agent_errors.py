@@ -46,6 +46,12 @@ GOOD = _sse(
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_wait_for_a_busy_provider(monkeypatch):
+    """The kinds are the subject here; the waits of a 429 are tested in `test_agent.py`."""
+    monkeypatch.setattr(agent_module, "RATE_LIMIT_WAITS_SECONDS", ())
+
+
 @pytest.fixture
 def failures(monkeypatch):
     """Record each call of the failure counter."""
