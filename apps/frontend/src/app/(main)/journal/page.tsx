@@ -22,6 +22,8 @@ export default function JournalPage() {
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // A failed Post, Delete or Void leaves the loaded list on screen; only a failed load replaces it.
+  const [actionError, setActionError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<(typeof STATUS_FILTERS)[number]>("All");
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<JournalEntry | null>(null);
@@ -34,6 +36,7 @@ export default function JournalPage() {
       });
       setEntries(data.items);
       setError(null);
+      setActionError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load entries");
     } finally {
@@ -54,7 +57,7 @@ export default function JournalPage() {
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to post entry";
       showToast(message, "error");
-      setError(message);
+      setActionError(message);
     }
   };
 
@@ -66,7 +69,7 @@ export default function JournalPage() {
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to delete entry";
       showToast(message, "error");
-      setError(message);
+      setActionError(message);
       throw err;
     }
   });
@@ -82,7 +85,7 @@ export default function JournalPage() {
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to void entry";
       showToast(message, "error");
-      setError(message);
+      setActionError(message);
       throw err;
     }
   });
@@ -114,7 +117,7 @@ export default function JournalPage() {
         className="flex gap-1 mb-6 bg-[var(--background-muted)] p-1 rounded-lg w-fit"
       />
 
-      {error && <div className="mb-4 alert-error">{error}</div>}
+      {actionError && <div className="mb-4 alert-error" role="alert">{actionError}</div>}
 
       {loading ? (
         <LoadingState label="Loading entries" />
@@ -180,7 +183,7 @@ export default function JournalPage() {
                         </button>
                       </div>
                     )}
-                    {(entry.status === "posted" || entry.status === "reconciled") && (
+                    {(entry.status === "posted" || entry.status === "reconciled") && !entry.is_reversal && (
                       <button
                         onClick={(e) => { e.stopPropagation(); voidDialog.open(entry.id); }}
                         className="btn-secondary text-xs py-1 px-2 text-[var(--error)] border-[var(--error)]/30 hover:bg-[var(--error-muted)]"

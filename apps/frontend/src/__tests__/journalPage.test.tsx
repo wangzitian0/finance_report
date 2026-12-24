@@ -79,5 +79,8 @@ describe("JournalPage", () => {
     X.clkBtn(a);
     if (c) X.clkBtn(c);
     await W(() => E(S.getAllByText(msg).length).toBeGreaterThan(0));
+    // Loading worked, so the list stays: only the action failed.
+    E(S.getByText("Draft Entry")).toBeTruthy();
+    E(S.queryByText("Failed to load entries")).toBeNull();
   });
 });

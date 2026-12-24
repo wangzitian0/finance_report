@@ -9,6 +9,7 @@ from src.ledger import (
     delete_draft_journal_entry,
     get_owned_journal_entry,
     list_journal_entries_page,
+    list_reversal_entry_ids,
     post_journal_entry,
     submit_manual_journal_entry,
 )
@@ -23,6 +24,10 @@ from src.schemas import (
 
 router = APIRouter(prefix="/journal-entries", tags=["journal-entries"])
 logger = get_logger(__name__)
+
+
+def _response(entry: object, *, is_reversal: bool) -> JournalEntryResponse:
+    return JournalEntryResponse.model_validate(entry).model_copy(update={"is_reversal": is_reversal})
 
 
 @router.post("", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
@@ -68,7 +73,8 @@ async def list_journal_entries(
         offset=offset,
     )
 
-    items = [JournalEntryResponse.model_validate(e) for e in entries]
+    reversals = await list_reversal_entry_ids(ctx.db, user_id=ctx.user_id, entry_ids=[e.id for e in entries])
+    items = [_response(e, is_reversal=e.id in reversals) for e in entries]
     return JournalEntryListResponse(items=items, total=total)
 
 
@@ -80,7 +86,8 @@ async def get_journal_entry(
 ) -> JournalEntryResponse:
     """Return one journal entry by id with its lines."""
     entry = await get_owned_journal_entry(ctx.db, entry_id, ctx.user_id, include_lines=True)
-    return JournalEntryResponse.model_validate(entry)
+    reversals = await list_reversal_entry_ids(ctx.db, user_id=ctx.user_id, entry_ids=[entry.id])
+    return _response(entry, is_reversal=entry.id in reversals)
 
 
 @router.post("/{entry_id}/postings", response_model=JournalEntryResponse)
@@ -143,7 +150,7 @@ async def void_entry(
         released_matches=released_matches,
         reason_length=len(void_request.reason or ""),
     )
-    return JournalEntryResponse.model_validate(reversal_entry)
+    return _response(reversal_entry, is_reversal=True)
 
 
 @router.delete("/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
