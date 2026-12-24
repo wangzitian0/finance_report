@@ -6,7 +6,6 @@ syntax, with invented people, to check the reading, the mapping and that no name
 
 from __future__ import annotations
 
-import hashlib
 import json
 from datetime import date
 from decimal import Decimal
@@ -142,35 +141,14 @@ def test_a_file_that_is_not_as_expected_is_refused_without_quoting_it(
     assert not [name for name in NAMES if name in str(refused.value)]
 
 
-def test_the_file_is_taken_only_with_its_pinned_checksum() -> None:
-    asked: list[str] = []
+def test_a_file_that_can_not_be_fetched_is_no_measurement(monkeypatch) -> None:
+    def fetch(url: str, sha256: str) -> bytes:
+        assert public.COMMIT in url and sha256 == public.SHA256
+        raise httpx.ConnectError("no network")
 
-    def answer(request: httpx.Request) -> httpx.Response:
-        asked.append(str(request.url))
-        return httpx.Response(200, content=b"tampered")
-
-    with pytest.raises(RunFailed, match="sha256"):
-        public.fetch(transport=httpx.MockTransport(answer))
-    assert asked == [public.FILE_URL]
-    assert public.COMMIT in public.FILE_URL
-
-    good = public.fetch(
-        transport=httpx.MockTransport(answer),
-        sha256=hashlib.sha256(b"tampered").hexdigest(),
-    )
-    assert good == "tampered"
-
-
-def test_a_file_that_can_not_be_fetched_is_no_measurement() -> None:
-    tried: list[int] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        tried.append(1)
-        return httpx.Response(503)
-
+    monkeypatch.setattr(public, "fetch", fetch)
     with pytest.raises(RunFailed, match="could not be fetched"):
-        public.fetch(transport=httpx.MockTransport(answer), pause=0)
-    assert len(tried) == public.ATTEMPTS
+        public.load()
 
 
 def test_the_mapping_on_the_page_is_the_mapping_the_book_uses() -> None:

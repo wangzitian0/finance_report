@@ -2,7 +2,7 @@
 
 One row per ``test_*`` function or ``Test*`` method under the three Python test
 roots: its layer, its markers, the user cases it claims, and the stages that run
-it. ``uc_report`` and ``false_green`` read this one inventory.
+it. ``uc_report`` reads this inventory.
 
 Layers:
 

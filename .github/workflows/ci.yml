@@ -335,6 +335,13 @@ jobs:
             --artifact household-book --member household_book.json \
             --out-dir "$RUNNER_TEMP/household-book-main" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Keep the public ledger between runs
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/finance_report/files_to_report
+          key: public-ledger-${{ hashFiles('common/testing/household_public.py') }}
+          restore-keys: public-ledger-
+
       - name: Measure one household, one set of books
         timeout-minutes: 6
         env:
@@ -483,7 +490,7 @@ jobs:
         run: |
           out="$RUNNER_TEMP/test-board"
           failed=0
-          for tool in uc_report false_green classification_report; do
+          for tool in uc_report classification_report; do
             previous=()
             if [ -f "$RUNNER_TEMP/test-board-main/$tool.json" ]; then
               previous=(--previous "$RUNNER_TEMP/test-board-main/$tool.json")

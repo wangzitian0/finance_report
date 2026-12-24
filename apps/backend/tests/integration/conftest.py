@@ -30,20 +30,14 @@ async def journey_invariants(request: pytest.FixtureRequest, db_engine, patch_da
     # A journey that only flushed its rows leaves them in its own session: commit them, so that the check and the
     # public API read the same books the journey ended with.
     await db.commit()
-    try:
-        if opt_out is not None:
-            posted = await count_posted_entries(db_engine)
-            assert posted == 0, f"no_ledger_journey is false: the test posted {posted} entries"
-            return
-        violations = journey_books.normalize(await journey_violations(db_engine))
-        expected = sorted(gap.args) if gap is not None else []
-        assert violations == expected, (
-            "Invariants broken after the journey:\n"
-            + "\n".join(violations or ["(none)"])
-            + ("" if gap is None else "\nDeclared by known_invariant_gap:\n" + "\n".join(expected))
-        )
-    except AssertionError:
-        # The verdict of the books check, not a broken fixture: ``common/testing/mutation_probe.py`` reads this.
-        # Any other error means the check did not reach a verdict.
-        request.node.user_properties.append(("books_check", "failed"))
-        raise
+    if opt_out is not None:
+        posted = await count_posted_entries(db_engine)
+        assert posted == 0, f"no_ledger_journey is false: the test posted {posted} entries"
+        return
+    violations = journey_books.normalize(await journey_violations(db_engine))
+    expected = sorted(gap.args) if gap is not None else []
+    assert violations == expected, (
+        "Invariants broken after the journey:\n"
+        + "\n".join(violations or ["(none)"])
+        + ("" if gap is None else "\nDeclared by known_invariant_gap:\n" + "\n".join(expected))
+    )

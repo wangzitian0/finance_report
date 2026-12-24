@@ -19,9 +19,7 @@ wrong. No merge waits for it.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
-import tempfile
 import time
 import uuid
 from collections import Counter
@@ -39,36 +37,12 @@ import yaml
 from infra2_sdk.llm import LlmReplayServer
 
 from common.testing import household_client as product
+from common.testing.pinned_file import CACHE, fetch
 
 CASES = Path(__file__).parent / "data" / "files_to_report"
-CACHE = Path.home() / ".cache" / "finance_report" / "files_to_report"
 MODEL_URL = "https://api.z.ai/api/coding/paas/v4"
 WAIT_SECONDS = 900
 CONFLICTS = ("duplicates", "transfer_pairs", "other_statement_matches")
-
-
-def fetch(
-    url: str,
-    sha256: str,
-    cache: Path = CACHE,
-    *,
-    transport: httpx.BaseTransport | None = None,
-) -> bytes:
-    """The pinned file, from the machine if it is there. Another file at the address is refused."""
-    path = cache / sha256
-    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
-        return path.read_bytes()
-    with httpx.Client(transport=transport, timeout=60, follow_redirects=True) as client:
-        response = client.get(url)
-    response.raise_for_status()
-    if hashlib.sha256(response.content).hexdigest() != sha256:
-        raise ValueError(f"{url} is not the pinned file any more")
-    cache.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=cache)
-    with os.fdopen(handle, "wb") as sink:
-        sink.write(response.content)
-    os.replace(temporary, path)
-    return response.content
 
 
 def load(name: str) -> dict[str, Any]:

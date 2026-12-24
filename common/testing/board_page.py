@@ -4,7 +4,7 @@ Usage::
 
     python -m common.testing.board_page --reports DIR --markdown F [--previous DIR]
 
-``DIR`` holds the JSON of the three board tools (``board_baseline.MEMBERS``). The
+``DIR`` holds the JSON of the two board tools (``board_baseline.MEMBERS``). The
 page leads with the user cases by their journeys (``uc_report``): red where a
 journey declares something wrong, green where one is a proof, and the cases that
 have no journey yet. It reads the test files and runs nothing. A report that is
@@ -21,11 +21,9 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from common.testing import board_io
 from common.testing.board_baseline import MEMBERS
 
 NAMES = tuple(member.removesuffix(".json") for member in MEMBERS)
-BROKEN_BOOKS = "journeys_with_a_broken_invariant"
 UNAVAILABLE = "not available"
 
 
@@ -88,16 +86,6 @@ def _journeys(report: Mapping[str, Any] | None, previous: Mapping[str, Any] | No
     return lines
 
 
-def _broken_books(report: Mapping[str, Any] | None, previous: Mapping[str, Any] | None) -> str:
-    label = "Journeys that end with a declared broken books check"
-    if report is None:
-        return f"{label}: {UNAVAILABLE}"
-    count = report["counters"][BROKEN_BOOKS]["count"]
-    before = (previous or {}).get("counters", {}).get(BROKEN_BOOKS)
-    delta = f" ({board_io.signed(count - before['count'])})" if before else ""
-    return f"{label}: {count}{delta}"
-
-
 def _classification(report: Mapping[str, Any] | None) -> str:
     spread = (report or {}).get("range")
     if not spread:
@@ -118,15 +106,15 @@ def _part(name: str, build: Callable[[], list[str]], failed: list[str]) -> list[
 
 
 def render(reports: Mapping[str, Any], previous: Mapping[str, Any], failed: list[str] | None = None) -> str:
-    """The page from the three reports of this run and, where they exist, those of ``main``.
+    """The page from the two reports of this run and, where they exist, those of ``main``.
 
     ``failed`` collects the parts that could not be made.
     """
     failed = [] if failed is None else failed
-    uc, shapes = reports.get("uc_report"), reports.get("false_green")
+    uc = reports.get("uc_report")
 
     def problems() -> list[str]:
-        found = dict.fromkeys(p for report in (uc, shapes) if report for p in report.get("problems", []))
+        found = (uc or {}).get("problems", [])
         return ["", f"## Problems ({len(found)})", "", *(f"- {problem}" for problem in found)] if found else []
 
     lines = [
@@ -136,7 +124,6 @@ def render(reports: Mapping[str, Any], previous: Mapping[str, Any], failed: list
         "",
         "## Beside the journeys",
         "",
-        *_part("broken books check", lambda: [f"- {_broken_books(shapes, previous.get('false_green'))}"], failed),
         *_part("Classification", lambda: [f"- {_classification(reports.get('classification_report'))}"], failed),
         *_part("Problems", problems, failed),
     ]

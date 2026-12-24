@@ -25,7 +25,7 @@ The three books (the household, its CSV path and the second book) and the card c
 at the same time, each with a backend, database and model stub of its own.
 
 A second book is measured the same way: months of the public transactions of Hack Club, fetched
-at run time at a pinned commit and checksum (``household_public.py``).
+once at a pinned commit and checksum (``household_public.py``).
 
 The model is a stub that answers from the ledger, so the figures say what the product does with an
 ideal reading. The server runs under coverage and the report states which of its functions ran.
