@@ -8,7 +8,7 @@ that a person voided.
 import asyncio
 from datetime import date
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -80,6 +80,41 @@ async def test_a_voided_manual_entry_can_be_entered_again(client: AsyncClient, d
     assert third not in {first, second}
     await db.rollback()
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-5.00")
+
+
+@pytest.mark.parametrize("status_before", ["posted", "reconciled"])
+async def test_a_reversal_entry_cannot_be_voided(client: AsyncClient, db, test_user, status_before):
+    bank = Account(user_id=test_user.id, name="Bank", type=AccountType.ASSET, currency="SGD")
+    spend = Account(user_id=test_user.id, name="Dining", type=AccountType.EXPENSE, currency="SGD")
+    db.add_all([bank, spend])
+    await db.commit()
+    user_id, bank_id = test_user.id, bank.id
+    lines = [
+        {"account_id": str(account.id), "direction": direction, "amount": "5.00", "currency": "SGD"}
+        for account, direction in ((spend, "DEBIT"), (bank, "CREDIT"))
+    ]
+    # A memo that only looks like a reversal stays an ordinary entry.
+    body = {"entry_date": "2025-01-05", "memo": "VOID: cheque 12", "lines": lines}
+    entry_id = (await client.post("/journal-entries", json=body)).json()["id"]
+    assert (await client.post(f"/journal-entries/{entry_id}/postings")).status_code == 200
+    if status_before == "reconciled":
+        entry = await db.get(JournalEntry, UUID(entry_id))
+        entry.status = JournalEntryStatus.RECONCILED
+        await db.commit()
+    assert (await client.get(f"/journal-entries/{entry_id}")).json()["is_reversal"] is False
+    voided = await client.post(f"/journal-entries/{entry_id}/voidings", json={"reason": "Wrong posting"})
+    reversal_id = voided.json()["id"]
+    assert voided.json()["is_reversal"] is True
+
+    again = await client.post(f"/journal-entries/{reversal_id}/voidings", json={"reason": "Undo the void"})
+
+    assert again.status_code == 400, again.text
+    assert "reversal" in again.json()["detail"]
+    listed = (await client.get("/journal-entries")).json()
+    assert {item["id"]: item["is_reversal"] for item in listed["items"]} == {entry_id: False, reversal_id: True}
+    assert (await client.get(f"/journal-entries/{reversal_id}")).json()["is_reversal"] is True
+    await db.rollback()
+    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("0.00")
 
 
 async def test_two_identical_creations_after_a_void_both_answer_with_one_entry(client: AsyncClient, db, test_user):

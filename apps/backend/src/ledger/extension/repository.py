@@ -349,6 +349,16 @@ async def post_journal_entries(
     return list(entries)
 
 
+async def list_reversal_entry_ids(db: AsyncSession, *, user_id: UUID, entry_ids: Sequence[UUID]) -> set[UUID]:
+    """Return the IDs among ``entry_ids`` of the entries that reverse a voided entry of ``user_id``."""
+    rows = await db.scalars(
+        select(JournalEntry.void_reversal_entry_id).where(
+            JournalEntry.user_id == user_id, JournalEntry.void_reversal_entry_id.in_(entry_ids)
+        )
+    )
+    return {entry_id for entry_id in rows if entry_id is not None}
+
+
 async def void_journal_entry(
     db: AsyncSession,
     entry_id: UUID,
@@ -386,6 +396,8 @@ async def void_journal_entry(
     )
     if entry.status not in allowed_statuses:
         raise ValidationError("Can only void posted entries")
+    if await list_reversal_entry_ids(db, user_id=user_id, entry_ids=[entry.id]):
+        raise ValidationError("Cannot void a reversal entry: enter the original again instead")
 
     # Load lines
     await db.refresh(entry, ["lines"])

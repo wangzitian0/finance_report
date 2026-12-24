@@ -32,4 +32,12 @@ describe("JournalPage void dialog", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("A reversal entry will be created automatically.");
     expect(screen.queryByText(/go back to unmatched/) !== null).toBe(warns);
   });
+
+  it("offers no Void on a reversal entry", async () => {
+    vi.mocked(apiOperation).mockResolvedValue({ items: [{ ...entry("posted"), is_reversal: true }] });
+    render(<JournalPage />);
+    await screen.findByText("Card spend");
+
+    expect(screen.queryByRole("button", { name: "Void" })).toBeNull();
+  });
 });

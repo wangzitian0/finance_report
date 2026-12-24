@@ -971,6 +971,7 @@ export interface components {
       decision_authority_state: _S["JournalEntryAuthorityState"];
       entry_date: string;
       id: string;
+      is_reversal: boolean;
       lines: _S["JournalLineResponse"][];
       memo: string;
       source_id?: string | null;

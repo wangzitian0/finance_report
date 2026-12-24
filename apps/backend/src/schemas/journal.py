@@ -77,6 +77,7 @@ class JournalEntryResponse(JournalEntryBase, BaseResponse):
     decision_anchor_id: UUID | None = None
     void_reason: str | None = None
     void_reversal_entry_id: UUID | None = None
+    is_reversal: bool = False
     lines: list[JournalLineResponse]
     created_at: datetime
     updated_at: datetime
