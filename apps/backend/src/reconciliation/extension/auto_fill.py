@@ -262,11 +262,10 @@ async def post_and_settle_named_transfers(
         legs = await post_named_transfer_legs(db, user_id=user_id, named=list(named), base_currency=resolved_base)
     classification_ids = {item.transaction.id: suggestions[item.transaction.id].classification_id for item in named}
     chosen_by_user = {item.transaction.id for item in named if item.decided_by_user}
-    settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = []
+    not_chosen: AcceptedBy = "system" if default_accepted_by == "system" else "default"
+    settlements: list[tuple[UUID, UUID | None, AcceptedBy]] = []
     for leg in legs:
-        accepted_by: Literal["user", "system"] = (
-            "system" if default_accepted_by == "system" and leg.atomic_txn_id not in chosen_by_user else "user"
-        )
+        accepted_by: AcceptedBy = "user" if leg.atomic_txn_id in chosen_by_user else not_chosen
         settlements.append((leg.atomic_txn_id, classification_ids.get(leg.atomic_txn_id), accepted_by))
     await settle_drafts_after_posting_many(db, settlements)
     return len(legs)
@@ -280,8 +279,8 @@ async def post_named_transfers_for_user(
         NamedTransfer(
             transaction=txn,
             category=s.category,
-            score=s.confidence,
-            decided_by_user=s.chosen_by_user,
+            score=s.score,
+            decided_by_user=s.corrected,
         )
         for txn in transactions
         if (s := suggestions.get(txn.id)) is not None and s.booking == "processing_leg"
@@ -425,8 +424,8 @@ async def auto_fill_default_statement_dispositions(
                 NamedTransfer(
                     transaction=txn,
                     category=suggestion.category,
-                    score=suggestion.confidence,
-                    decided_by_user=suggestion.chosen_by_user,
+                    score=suggestion.score,
+                    decided_by_user=suggestion.corrected,
                 )
             )
             continue
@@ -459,8 +458,8 @@ async def auto_fill_default_statement_dispositions(
                     NamedTransfer(
                         transaction=txn,
                         category=suggestion.category,
-                        score=suggestion.confidence,
-                        decided_by_user=suggestion.chosen_by_user,
+                        score=suggestion.score,
+                        decided_by_user=suggestion.corrected,
                     )
                 )
                 continue

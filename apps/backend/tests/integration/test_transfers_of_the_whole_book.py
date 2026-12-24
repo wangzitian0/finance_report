@@ -171,10 +171,11 @@ async def test_two_guessed_sides_meet_in_any_currency(
     assert await _in_transit(client) == Decimal("0.00")
 
 
-async def test_a_person_who_accepts_a_guess_makes_it_a_transfer(
-    client: AsyncClient, db: AsyncSession, monkeypatch
+@pytest.mark.parametrize("a_person_accepts", [True, False])
+async def test_only_a_person_who_accepts_a_guess_makes_it_a_transfer(
+    client: AsyncClient, db: AsyncSession, monkeypatch, a_person_accepts: bool
 ) -> None:
-    """The bank's bill waits for a person, because the model cannot place the cheque."""
+    """The statement waits for a person, because the model cannot place the cheque. Auto-Fill takes what is left."""
     answers = {
         "WIRE": ("TRANSFER", 60),
         "CHEQUE": ("OTHER_EXPENSE", 30),
@@ -189,27 +190,36 @@ async def test_a_person_who_accepts_a_guess_makes_it_a_transfer(
 
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
-    february = ("2026-02-01", "2026-02-28")
+    lunch = [("2026-02-10", "HAWKER", "2.00", "")]
     ocbc = await _account(client, "OCBC Savings", "ASSET")
-    await _post(
-        client, "ocbc.csv", _bank_csv(*february, "10.00", "8.00", [("2026-02-10", "HAWKER", "2.00", "")]), "OCBC", ocbc
-    )
+    february = _bank_csv("2026-02-01", "2026-02-28", "10.00", "8.00", lunch)
+    await _post(client, "ocbc.csv", february, "OCBC", ocbc)
+
     dbs = await _account(client, "DBS Savings", "ASSET")
     rows = [("2026-03-20", "WIRE", "70.00", ""), ("2026-03-21", "CHEQUE", "1.00", "")]
-    statement = await _upload(client, "dbs.csv", _bank_csv(*MARCH, "1000.00", "929.00", rows), "DBS", account_id=dbs)
-    review = await _get(client, f"/statements/{statement}/review")
-    [wire] = [row for row in review["transactions"] if row["description"] == "WIRE"]
-    suggestion = await db.scalar(
-        select(TransactionClassification.id).where(TransactionClassification.atomic_txn_id == UUID(wire["id"]))
-    )
-    accepted = await client.post(
-        "/statements/classification-feedback", json={"suggestion_id": str(suggestion), "action": "accept"}
-    )
-    assert accepted.status_code == 201, accepted.text
+    export = _bank_csv(*MARCH, "1000.00", "929.00", rows)
+    statement = await _upload(client, "dbs.csv", export, "DBS", account_id=dbs)
+    if a_person_accepts:
+        review = await _get(client, f"/statements/{statement}/review")
+        [wire] = [row for row in review["transactions"] if row["description"] == "WIRE"]
+        suggestion = await db.scalar(
+            select(TransactionClassification.id).where(TransactionClassification.atomic_txn_id == UUID(wire["id"]))
+        )
+        accepted = await client.post(
+            "/statements/classification-feedback", json={"suggestion_id": str(suggestion), "action": "accept"}
+        )
+        assert accepted.status_code == 201, accepted.text
     await _approve_if_waiting(client, statement)
+    spent, on_its_way = ("3.00", "70.00") if a_person_accepts else ("73.00", "0.00")
+    assert await _flows(client) == _money("0.00", spent, f"-{spent}")
+    assert await _in_transit(client) == Decimal(on_its_way)
 
-    assert await _flows(client) == _money("0.00", "3.00", "-3.00")
-    assert await _in_transit(client) == Decimal("70.00")
+    # The same rows in a new export: what Auto-Fill took is still nobody's choice.
+    assert (await client.delete(f"/statements/{statement}")).status_code == 204
+    again = await _upload(client, "again.csv", export.replace(b"\n", b"\r\n"), "DBS", account_id=dbs)
+    await _approve_if_waiting(client, again)
+    assert await _flows(client) == _money("0.00", spent, f"-{spent}")
+    assert await _in_transit(client) == Decimal(on_its_way)
 
     arrived = _bank_csv(*MARCH, "8.00", "78.00", [("2026-03-23", "INWARD WIRE", "", "70.00")])
     await _post(client, "ocbc-march.csv", arrived, "OCBC", ocbc)

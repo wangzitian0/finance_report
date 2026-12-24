@@ -91,7 +91,7 @@ def settle_transfers(
 
 
 def _doubt(row: MovedMoney) -> int:
-    return 0 if row.other_account_id else 1 if row.is_leg and not row.is_guess else 2
+    return 0 if row.other_account_id else 1 if row.is_leg else 2
 
 
 def _days_between(sent: MovedMoney, received: MovedMoney) -> int | None:

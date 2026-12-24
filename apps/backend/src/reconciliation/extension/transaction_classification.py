@@ -1171,8 +1171,9 @@ class ClassificationSuggestion(BaseModel):
     suspense: bool = False
 
     @property
-    def chosen_by_user(self) -> bool:
-        return self.corrected or self.accepted
+    def score(self) -> int:
+        """How sure the category is. Nobody doubts what a person accepted."""
+        return 100 if self.accepted else self.confidence
 
     @property
     def non_pnl(self) -> bool:

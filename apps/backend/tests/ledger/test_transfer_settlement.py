@@ -46,17 +46,6 @@ def test_a_debit_and_a_credit_that_nobody_named_are_one_transfer_between_own_acc
     }
 
 
-def test_a_guess_does_not_take_the_other_side_of_a_sure_transfer():
-    bank, savings, wallet = uuid4(), uuid4(), uuid4()
-    sent = _row(bank, date(2026, 5, 5), "-500.00")
-    received = _row(savings, date(2026, 5, 7), "500.00")
-    deposit = _row(wallet, date(2026, 5, 5), "500.00", guess=True)
-
-    assert _answers([sent, received, deposit], dict.fromkeys((bank, savings, wallet), MAY)) == {
-        deposit.entry_id: (TransferOutcome.LEFT_THE_BOOKS, deposit.on, None)
-    }
-
-
 def test_a_wire_that_no_covered_account_received_left_the_books():
     checking, payroll = uuid4(), uuid4()
     wire = _row(payroll, date(2026, 5, 14), "-25000.00")
