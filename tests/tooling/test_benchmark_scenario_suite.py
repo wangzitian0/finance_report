@@ -1843,3 +1843,70 @@ def test_execute_fixtures_prefetches_and_runs_longest_pdfs_first(
     )
     assert submitted_order == ["large", "small"]
     assert [r["fixture_id"] for r in results] == ["small", "large"]
+
+
+def test_ci_scenario_gate_requires_one_pass_of_every_case() -> None:
+    from tests.benchmarks import ci_scenario_gate as gate
+
+    cases = (REPO_ROOT / "tests/benchmarks/cases").glob("case_*.py")
+    assert sorted(gate.REQUIRED_CASES) == sorted(
+        [path.stem for path in cases] + ["case_ui"]
+    ), "a case file that the CI gate does not require"
+
+    passed = [{"case_id": case, "status": "PASS"} for case in gate.REQUIRED_CASES]
+    assert gate.problems_of(passed) == []
+    for index, result in enumerate(passed):
+        case_id = result["case_id"]
+        rest = passed[:index] + passed[index + 1 :]
+        assert gate.problems_of(rest), f"{case_id} missing"
+        for status in ("FAIL", "SKIPPED"):
+            assert gate.problems_of([*rest, {**result, "status": status}]), case_id
+    assert gate.problems_of([])
+    assert gate.problems_of([*passed, passed[0]])
+
+
+def test_ci_scenario_gate_judges_the_report_and_not_the_runner_exit_code(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tests.benchmarks import ci_scenario_gate as gate
+    from tests.benchmarks.case_types import CaseResult
+
+    seeded: list[str] = []
+
+    async def fake_seed(database_url: str) -> None:
+        seeded.append(database_url)
+
+    monkeypatch.setattr(gate, "seed_fx_rates", fake_seed)
+    report = tmp_path / "report.json"
+    argv = [
+        "--app-url=http://127.0.0.1:1",
+        "--database-url=postgresql+asyncpg://u:p@127.0.0.1:1/db",
+        f"--json-report={report}",
+    ]
+
+    def run(statuses: dict[str, str]) -> int:
+        results = [
+            CaseResult(case_id=case, case_name=case, status=status, duration_seconds=0)
+            for case, status in statuses.items()
+        ]
+        monkeypatch.setattr(gate.runner, "_dispatch_cases", lambda *_a, **_kw: results)
+        return gate.main(argv)
+
+    every_pass = dict.fromkeys(gate.REQUIRED_CASES, "PASS")
+    assert run(every_pass) == 0
+    # The runner's ratchet accepts this run: six of seven pass.
+    assert run({**every_pass, "case_ui": "SKIPPED"}) == 1
+    assert run({**every_pass, "case_4": "FAIL"}) == 1
+    # No case ran: the report of the earlier run must not count.
+    report.write_text(json.dumps({"results": []}), encoding="utf-8")
+    assert run({}) == 1
+    assert len(seeded) == 4
+
+
+async def test_ci_scenario_gate_seeds_only_a_local_database() -> None:
+    from tests.benchmarks import ci_scenario_gate as gate
+
+    with pytest.raises(ValueError, match="non-local host"):
+        await gate.seed_fx_rates(
+            "postgresql+asyncpg://u:p@db.example.com:5432/finance_report"
+        )

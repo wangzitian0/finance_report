@@ -531,6 +531,7 @@ def test_the_journeys_run_against_the_built_stack_before_it_is_recorded() -> Non
             "image_stack.sh up",
             "docker logout",  # the journeys never hold a registry token
             "--stage ci_browser_smoke",
+            "tests.benchmarks.ci_scenario_gate",
             "image_release.py verify",
             "docker save",
         )
@@ -539,6 +540,7 @@ def test_the_journeys_run_against_the_built_stack_before_it_is_recorded() -> Non
     for needle in (
         "image_stack.sh up",
         "--stage ci_browser_smoke",
+        "tests.benchmarks.ci_scenario_gate",
         "image_release.py verify",
     ):
         step = _step(IMAGE_JOB, needle)
