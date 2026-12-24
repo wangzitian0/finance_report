@@ -79,6 +79,7 @@ from src.reconciliation.extension.reviewed_disposition import (
     ensure_statement_cash_account,
 )
 from src.reconciliation.extension.transaction_classification import (
+    AcceptedBy,
     ClassificationSuggestion,
     balance_sheet_booking,
     classification_suggestions,
@@ -412,7 +413,7 @@ async def auto_fill_default_statement_dispositions(
     accounts_cache: dict[tuple[AccountType, str, str | None], AccountLike] = {}
     named_transfers: list[NamedTransfer] = []
     matched_trade_anchors: list[tuple[AtomicTransactionView, int, UUID]] = []
-    skipped_settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = []
+    skipped_settlements: list[tuple[UUID, UUID | None, AcceptedBy]] = []
     candidate_rows: list[tuple[AtomicTransactionView, Any, AccountLike, str, str, UUID | None]] = []
 
     for txn in unmatched_txns:
@@ -568,7 +569,7 @@ async def auto_fill_default_statement_dispositions(
         )
 
     new_items: list[_PlannedAutoFillItem] = []
-    idempotent_settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = []
+    idempotent_settlements: list[tuple[UUID, UUID | None, AcceptedBy]] = []
     if planned_items:
         repo = dependencies.trace_emitter.repository
         scope = TraceScope.tenant(user_id)
@@ -592,7 +593,7 @@ async def auto_fill_default_statement_dispositions(
                         raise ReviewedDispositionError(
                             "Reviewed disposition is incompatible with the already-recorded decision"
                         )
-                    idempotent_settlements.append((item.txn.id, item.accepted_id, "user"))
+                    idempotent_settlements.append((item.txn.id, item.accepted_id, "default"))
                     continue
             new_items.append(item)
 
@@ -659,10 +660,10 @@ async def auto_fill_default_statement_dispositions(
                 status=ReconciliationStatus.ACCEPTED,
             )
 
-        all_settlements: list[tuple[UUID, UUID | None, Literal["user", "system"]]] = [
+        all_settlements: list[tuple[UUID, UUID | None, AcceptedBy]] = [
             *skipped_settlements,
             *idempotent_settlements,
-            *((item.txn.id, item.accepted_id, "user") for item in new_items),
+            *((item.txn.id, item.accepted_id, "default") for item in new_items),
         ]
         await settle_drafts_after_posting_many(db, all_settlements)
         resolved_count += len(idempotent_settlements)

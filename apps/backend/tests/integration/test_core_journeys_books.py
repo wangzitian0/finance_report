@@ -42,12 +42,12 @@ def _must_show(shown: object, by_hand: object) -> None:
 
 @pytest.fixture
 def model_names_rows(monkeypatch: pytest.MonkeyPatch):
-    """The model places every row correctly and is sure of it. Call with ``{description: category}``."""
+    """The model places every row, and is sure of it unless the call says else. Call with ``{description: category}``."""
     monkeypatch.setattr(settings, "enable_ai_classification", True)
 
-    def answer(categories: dict[str, str]) -> None:
+    def answer(categories: dict[str, str], *, confidence: int = 95) -> None:
         async def proposals(rows, _policy):
-            return [CategoryProposal(category=categories[row.description], confidence=95) for row in rows]
+            return [CategoryProposal(category=categories[row.description], confidence=confidence) for row in rows]
 
         monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
 

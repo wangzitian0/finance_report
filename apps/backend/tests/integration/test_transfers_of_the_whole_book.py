@@ -200,6 +200,24 @@ async def test_other_spending_that_a_person_booked_by_hand_stays_spent(client: A
     assert await _flows(client) == _money("500.00", "500.00", "0.00")
 
 
+async def test_a_default_that_nobody_chose_still_meets_its_other_side_after_a_new_upload(
+    client: AsyncClient, model_names_rows
+) -> None:
+    """The model is unsure, so each approval fills in the default. Then one statement is removed and uploaded again."""
+    model_names_rows({"TRANSFER TO OCBC": "OTHER_EXPENSE", "INWARD CREDIT": "OTHER_INCOME"}, confidence=30)
+    await _upload_ocbc(client)
+    dbs = await _account(client, "DBS Savings", "ASSET")
+    export = _bank_csv(*MARCH, "1000.00", "500.00", [SENT])
+    statement = await _upload(client, "dbs.csv", export, "DBS", account_id=dbs)
+    await _approve_if_waiting(client, statement)
+    assert await _flows(client) == _money("0.00", "0.00", "0.00")
+
+    assert (await client.delete(f"/statements/{statement}")).status_code == 204
+    # The same rows in another file: line ends of another system.
+    await _post(client, "dbs-again.csv", export.replace(b"\n", b"\r\n"), "DBS", dbs)
+    assert await _flows(client) == _money("0.00", "0.00", "0.00")
+
+
 async def test_another_base_currency_does_not_keep_the_settlement_of_a_deleted_statement(
     client: AsyncClient, model_names_rows
 ) -> None:
