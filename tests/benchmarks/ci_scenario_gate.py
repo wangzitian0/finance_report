@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Run every scenario benchmark case against the CI image stack and require each to pass.
 
-The exit code of the runner is not the verdict here: its ratchet
+The exit code of the runner is not enough here: its ratchet
 (``tests/fixtures/benchmarks/ratchet_policy.json``) accepts a full suite with six
 passes, so a seventh case could fail or be skipped. This step requires one PASS of
-each of ``REQUIRED_CASES`` and nothing else.
+each of ``REQUIRED_CASES``, and also a zero exit code, which carries the runner's
+accounting invariants.
 
 The cases read two exchange rates that a deployed environment fetches from a market
 data provider. The CI stack fetches none, so this step stores them first.
@@ -36,7 +37,7 @@ REQUIRED_CASES = (
     "case_6",
     "case_ui",
 )
-#: Dated before every statement of the cases. Both pairs quote USD, the bridge currency, so
+#: Dated before every statement of the cases. Both pairs have USD, the bridge currency, so
 #: every other pair of SGD, USD and HKD derives from them. ZWL stays without a rate: case 6
 #: needs that gap.
 FX_RATE_DATE = date(2025, 1, 1)
@@ -48,9 +49,12 @@ FX_RATES = (
 
 async def seed_fx_rates(database_url: str) -> None:
     """Store ``FX_RATES`` in the database of a local stack."""
-    host = make_url(database_url).host
-    if host not in ("127.0.0.1", "localhost"):
-        raise ValueError(f"Refusing to seed exchange rates on a non-local host: {host}")
+    url = make_url(database_url)
+    # A query parameter such as "?host=" replaces the host that the URL names.
+    if url.host not in ("127.0.0.1", "localhost") or url.query:
+        raise ValueError(
+            f"Refusing to seed exchange rates on a non-local host: {url.host}"
+        )
     engine = create_async_engine(database_url)
     try:
         async with engine.begin() as connection:
@@ -95,7 +99,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     asyncio.run(seed_fx_rates(args.database_url))
     # A report that an earlier run left must not stand in for this one.
     args.json_report.unlink(missing_ok=True)
-    runner.main(
+    exit_code = runner.main(
         [
             "--app-url",
             args.app_url,
@@ -113,6 +117,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         else []
     )
     problems = problems_of(results)
+    if exit_code and not problems:
+        problems.append(f"every case passed and the runner exited {exit_code}")
     for problem in problems:
         print(f"::error::scenario benchmark: {problem}")
     if not problems:

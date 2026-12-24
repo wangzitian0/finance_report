@@ -1884,9 +1884,15 @@ def test_ci_scenario_gate_judges_the_report_and_not_the_runner_exit_code(
         f"--json-report={report}",
     ]
 
-    def run(statuses: dict[str, str]) -> int:
+    def run(statuses: dict[str, str], unbalanced: str = "") -> int:
         results = [
-            CaseResult(case_id=case, case_name=case, status=status, duration_seconds=0)
+            CaseResult(
+                case_id=case,
+                case_name=case,
+                status=status,
+                duration_seconds=0,
+                details={"is_balanced": False} if case == unbalanced else {},
+            )
             for case, status in statuses.items()
         ]
         monkeypatch.setattr(gate.runner, "_dispatch_cases", lambda *_a, **_kw: results)
@@ -1894,19 +1900,23 @@ def test_ci_scenario_gate_judges_the_report_and_not_the_runner_exit_code(
 
     every_pass = dict.fromkeys(gate.REQUIRED_CASES, "PASS")
     assert run(every_pass) == 0
+    # A broken accounting invariant fails the run although every case says PASS.
+    assert run(every_pass, unbalanced="case_2") == 1
     # The runner's ratchet accepts this run: six of seven pass.
     assert run({**every_pass, "case_ui": "SKIPPED"}) == 1
     assert run({**every_pass, "case_4": "FAIL"}) == 1
     # No case ran: the report of the earlier run must not count.
     report.write_text(json.dumps({"results": []}), encoding="utf-8")
     assert run({}) == 1
-    assert len(seeded) == 4
+    assert len(seeded) == 5
 
 
 async def test_ci_scenario_gate_seeds_only_a_local_database() -> None:
     from tests.benchmarks import ci_scenario_gate as gate
 
-    with pytest.raises(ValueError, match="non-local host"):
-        await gate.seed_fx_rates(
-            "postgresql+asyncpg://u:p@db.example.com:5432/finance_report"
-        )
+    for url in (
+        "postgresql+asyncpg://u:p@db.example.com:5432/finance_report",
+        "postgresql+asyncpg://u:p@127.0.0.1:5432/finance_report?host=db.example.com",
+    ):
+        with pytest.raises(ValueError, match="non-local host"):
+            await gate.seed_fx_rates(url)
