@@ -178,56 +178,9 @@ async def prepare_statement_brokerage_import(
     )
 
 
-async def import_statement_brokerage_positions(
-    db: AsyncSession,
-    *,
-    statement_id: UUID,
-    user_id: UUID,
-    import_service: Any,
-    audit_logger: Any,
-) -> dict[str, Any]:
-    """Prepare and import portfolio positions from a parsed brokerage statement within caller tx."""
-    prepared = await prepare_statement_brokerage_import(db, statement_id=statement_id, user_id=user_id)
-    audit_logger.info(
-        "statement.brokerage_import.started",
-        audit_event="statement.brokerage_import.started",
-        request_id=prepared.request_id,
-        statement_id=str(prepared.statement_id),
-        phase="brokerage_import_started",
-        broker=prepared.statement.institution,
-        parsed_positions=prepared.parsed_transactions_count,
-    )
-    import_result = await execute_statement_brokerage_import(
-        db,
-        statement=prepared.statement,
-        user_id=user_id,
-        payload=prepared.payload,
-        source_filename=prepared.source_filename,
-        source_document_id=prepared.source_document_id,
-        import_service=import_service,
-        has_cash_activity=prepared.has_cash_activity,
-    )
-    audit_logger.info(
-        "statement.brokerage_import.completed",
-        audit_event="statement.brokerage_import.completed",
-        request_id=prepared.request_id,
-        statement_id=str(prepared.statement_id),
-        phase="brokerage_import_completed",
-        broker=import_result.broker,
-        parsed_positions=import_result.parsed_positions,
-        created_atomic_positions=import_result.created_atomic_positions,
-        existing_atomic_positions=import_result.existing_atomic_positions,
-        reconcile_created=import_result.reconcile_created,
-        reconcile_updated=import_result.reconcile_updated,
-        reconcile_disposed=import_result.reconcile_disposed,
-    )
-    return {**import_result.__dict__, "account_id": prepared.initial_account_id or import_result.account_id}
-
-
 __all__ = [
     "PreparedStatementBrokerageImport",
     "execute_statement_brokerage_import",
-    "import_statement_brokerage_positions",
     "log_brokerage_import_failure",
     "prepare_statement_brokerage_import",
 ]

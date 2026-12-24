@@ -288,7 +288,6 @@ from src.extraction.extension.statement_runs import (
 from src.extraction.extension.statement_brokerage import (
     PreparedStatementBrokerageImport,
     execute_statement_brokerage_import,
-    import_statement_brokerage_positions,
     log_brokerage_import_failure,
     prepare_statement_brokerage_import,
 )
@@ -534,7 +533,6 @@ __all__ = [
     "get_statement_event_sources",
     "has_duplicate_statement_hash",
     "PreparedStatementBrokerageImport",
-    "import_statement_brokerage_positions",
     "execute_statement_brokerage_import",
     "log_brokerage_import_failure",
     "prepare_statement_brokerage_import",
