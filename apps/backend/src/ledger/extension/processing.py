@@ -55,6 +55,10 @@ TRANSFER_SETTLEMENT_EVENT_TYPE = "transfer_settlement"
 DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE = "debt_transfer_settlement"
 #: A settlement that corrects what an account started with, so it is no movement of the period.
 TRANSFER_OPENING_EVENT_TYPE = "transfer_in_opening_balance"
+#: Takes back the entry of a row that another statement of the same account lists too.
+REPEATED_ROW_EVENT_TYPE = "repeated_statement_row"
+#: On its lines: the event type of the line that it takes back.
+TAKEN_BACK_EVENT_TAG = "taken_back_event_type"
 #: On the lines of an entry whose other side a person chose. The whole book does not name such a row again.
 NAMED_BY_TAG = "named_by"
 #: The tags of each settlement line that name the transfer legs it closes.
@@ -63,6 +67,7 @@ _SETTLED_LEG_TAGS = {
     TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_entry_id", "other_entry_id"),
     DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_entry_id", "other_entry_id"),
     TRANSFER_OPENING_EVENT_TYPE: ("settled_entry_id",),
+    REPEATED_ROW_EVENT_TYPE: ("settled_entry_id",),
 }
 
 
@@ -167,7 +172,9 @@ async def find_transfer_pairs(
         return []
 
     # A settlement from the whole book gives way when the other leg turns up, so it hides no leg here.
-    settled_ids = await _settled_transfer_entry_ids(db, user_id, processing.id, (FX_TRANSFER_SETTLEMENT_EVENT_TYPE,))
+    settled_ids = await _settled_transfer_entry_ids(
+        db, user_id, processing.id, (FX_TRANSFER_SETTLEMENT_EVENT_TYPE, REPEATED_ROW_EVENT_TYPE)
+    )
     excluded = set(exclude_entry_ids or ()) | settled_ids
     stmt = (
         select(JournalEntry)

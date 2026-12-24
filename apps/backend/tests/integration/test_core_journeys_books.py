@@ -105,11 +105,6 @@ async def test_a_first_upload_shows_a_report_without_a_click(client: AsyncClient
 
 
 @pytest.mark.uc("UC-15")
-@pytest.mark.xfail(
-    strict=True,
-    raises=WrongBooks,
-    reason="Two statements that share their edge day end at 85.00; the balance is 55.00",
-)
 async def test_two_statements_that_share_a_day_book_the_shared_row_once(
     client: AsyncClient, model_places_nothing
 ) -> None:

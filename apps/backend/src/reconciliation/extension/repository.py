@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import date
 from uuid import UUID
 
@@ -26,7 +26,11 @@ from src.ledger import (
     posted_statement_source_ids_subquery,
 )
 from src.reconciliation.base.entry_claims import EntryClaims
-from src.reconciliation.base.repository import RELEASED_BY_VOID, ReconciliationRepository
+from src.reconciliation.base.repository import (
+    RELEASED_BY_VOID,
+    VOIDED_AS_A_REPEAT,
+    ReconciliationRepository,
+)
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
     ReconciliationMatch,
@@ -58,6 +62,28 @@ def _live_journal_match() -> tuple[ColumnElement[bool], ...]:
         ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
         ReconciliationMatch.superseded_by_id.is_(None),
     )
+
+
+async def entries_that_stand_for_rows(db: AsyncSession, txn_ids: Collection[UUID]) -> dict[UUID, UUID]:
+    """For each row that needs no entry of its own: the entry it was matched with, or itself when a void settled it."""
+    matched = await db.execute(
+        select(ReconciliationMatch.atomic_txn_id, ReconciliationMatchJournalEntry.journal_entry_id)
+        .join(ReconciliationMatchJournalEntry, ReconciliationMatchJournalEntry.match_id == ReconciliationMatch.id)
+        .where(
+            ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+            ReconciliationMatch.status.in_((ReconciliationStatus.AUTO_ACCEPTED, ReconciliationStatus.ACCEPTED)),
+            ReconciliationMatch.superseded_by_id.is_(None),
+        )
+        .order_by(ReconciliationMatchJournalEntry.journal_entry_id)
+    )
+    voided = await db.scalars(
+        select(ReconciliationMatch.atomic_txn_id).where(
+            ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+            ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
+            ~ReconciliationMatch.score_breakdown.has_key(VOIDED_AS_A_REPEAT),
+        )
+    )
+    return {txn_id: txn_id for txn_id in voided} | {txn_id: entry_id for txn_id, entry_id in matched}
 
 
 async def statement_account_ids(

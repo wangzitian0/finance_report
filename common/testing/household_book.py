@@ -82,6 +82,8 @@ CSV_SEED = 7
 # How far the date of a booked line may be from the statement row it books.
 DATE_TOLERANCE_DAYS = 5
 OPENING_MEMO = "Opening balance (statement import)"
+#: The event type of an entry that undoes the entry of a row that another statement lists too.
+TAKEN_BACK_EVENT = "repeated_statement_row"
 GAP_MEMO = "Unexplained statement gap adjustment"
 PROCESSING = "Processing"
 STUBBED = (
@@ -222,10 +224,31 @@ def product_totals(ledger: truth.Ledger, books: Books) -> truth.Figures:
     return out
 
 
+def _net(*entries: dict[str, Any]) -> set[Decimal]:
+    """What the entries leave on their accounts."""
+    left: Counter[tuple[str, str]] = Counter()
+    for entry in entries:
+        for line in entry["lines"]:
+            sign = 1 if line["direction"] == "DEBIT" else -1
+            left[line["account_id"], line["currency"]] += sign * Decimal(line["amount"])
+    return set(left.values())
+
+
 def _live_entries(books: Books) -> list[dict[str, Any]]:
-    """The entries that count: posted, and neither voided nor the reversal of a voided one."""
+    """The entries that count: posted, neither voided nor taken back, and not the entry that undoes such a one."""
     reversals = {e.get("void_reversal_entry_id") for e in books.entries if e.get("void_reversal_entry_id")}
-    return [e for e in books.entries if e["status"] in ("posted", "reconciled") and e["id"] not in reversals]
+    live = {
+        e["id"]: e for e in books.entries if e["status"] in ("posted", "reconciled") and e["id"] not in reversals
+    }
+    for undoing in list(live.values()):
+        line = undoing["lines"][0]
+        if line.get("event_type") != TAKEN_BACK_EVENT:
+            continue
+        undone = live.get(line["tags"]["settled_entry_id"])
+        # One that leaves money behind counts, so that the comparison shows it.
+        if undone is not None and _net(undoing, undone) == {ZERO}:
+            del live[undoing["id"]], live[undone["id"]]
+    return list(live.values())
 
 
 def _is_plug(entry: dict[str, Any]) -> bool:

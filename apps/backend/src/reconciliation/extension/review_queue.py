@@ -19,6 +19,7 @@ from src.ledger import (
     JournalEntryLike,
     JournalEntryStatus,
     get_journal_entry_by_id,
+    is_taken_back_as_a_repeat,
     list_anchored_entries_by_ids,
     list_anchored_non_void_entries_for_transactions,
     list_non_void_processing_entry_ids,
@@ -31,7 +32,7 @@ from src.reconciliation.base.errors import (
     MatchNotFoundError,
     UnresolvedConsistencyChecksError,
 )
-from src.reconciliation.base.repository import RELEASED_BY_VOID
+from src.reconciliation.base.repository import RELEASED_BY_VOID, VOIDED_AS_A_REPEAT
 from src.reconciliation.extension.consistency_checks import has_unresolved_checks
 from src.reconciliation.extension.entry_reads import entry_bank_side_amount
 from src.reconciliation.extension.repository import statement_account_ids
@@ -359,9 +360,12 @@ async def void_entry_releasing_dispositions(
     )
     owned_ids = await filter_owned_atomic_transaction_ids(db, user_id, [match.atomic_txn_id for match in matches])
     released = [match for match in matches if match.atomic_txn_id in owned_ids]
+    marks = {RELEASED_BY_VOID: 1.0}
+    if await is_taken_back_as_a_repeat(db, user_id=user_id, entry_id=entry_id):
+        marks[VOIDED_AS_A_REPEAT] = 1.0
     for match in released:
         match.status = ReconciliationStatus.SUPERSEDED
-        match.score_breakdown = {**match.score_breakdown, RELEASED_BY_VOID: 1.0}
+        match.score_breakdown = {**match.score_breakdown, **marks}
         match.version += 1
     # The row that the entry was posted from may have none of these matches (statement approval writes none).
     source_id = entry.source_id if entry is not None else None
@@ -372,7 +376,7 @@ async def void_entry_releasing_dispositions(
                     atomic_txn_id=source_id,
                     journal_entry_ids=[str(entry_id)],
                     status=ReconciliationStatus.SUPERSEDED,
-                    score_breakdown={RELEASED_BY_VOID: 1.0},
+                    score_breakdown=marks,
                 )
             )
     # Matches are written before the entry and its accounts (posting lock order). A refused void raises

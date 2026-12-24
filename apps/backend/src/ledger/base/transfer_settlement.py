@@ -30,6 +30,8 @@ class TransferOutcome(StrEnum):
     IN_OPENING_BALANCE = "in_opening_balance"
     # No other own account can have the other side.
     LEFT_THE_BOOKS = "left_the_books"
+    # Another statement of the same account lists the row too, and its entry stands for both.
+    ALREADY_BOOKED = "already_booked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +64,14 @@ class TransferSettlement:
     outcome: TransferOutcome
     on: date
     other_entry_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RepeatedRows:
+    """Statement rows of which some are the same event, and how many entries the books need for all of them."""
+
+    row_ids: tuple[UUID, ...]
+    entries: int
 
 
 Periods = Collection[tuple[date, date]]

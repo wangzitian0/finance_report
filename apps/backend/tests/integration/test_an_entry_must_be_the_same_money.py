@@ -616,7 +616,7 @@ async def test_a_correction_does_not_void_an_entry_that_is_also_another_row(clie
     assert corrected.status_code == 201, corrected.text
 
 
-async def test_a_matched_row_of_an_overlapping_statement_is_refused_and_nothing_is_posted(client: AsyncClient) -> None:
+async def test_a_matched_row_of_an_overlapping_statement_is_booked_once(client: AsyncClient) -> None:
     """The same purchase under another description, recognized by the matching run."""
     books = await _books(client)
     first = await _statement_of(
@@ -629,13 +629,12 @@ async def test_a_matched_row_of_an_overlapping_statement_is_refused_and_nothing_
     )
     again = await _upload(client, "june.csv", export, "DBS", account_id=books["dbs"])
     await _run_matching(client)
-    balances, statuses = await _balances(client), await _entry_statuses(client)
 
-    refused = await _approve(client, again, auto_fill_default_categories=True)
+    approved = await _approve(client, again, auto_fill_default_categories=True)
 
-    assert refused.status_code == 400, refused.text
-    assert "overlaps an approved statement" in refused.json()["detail"]
-    assert (await _balances(client), await _entry_statuses(client)) == (balances, statuses)
+    assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["General Expense (SGD)"]) == (Decimal("950.00"), Decimal("50.00"))
 
 
 async def test_a_statement_that_starts_on_the_day_the_approved_one_ends_is_filled(client: AsyncClient) -> None:

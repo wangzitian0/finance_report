@@ -15,7 +15,7 @@
 ## <a id="state-machine"></a>State Machine & Rules
 
 ```text
-Stage 1: upload -> parsed -> (score >= 85 + 0.001 USD + account + non-overlapping period -> approved)
+Stage 1: upload -> parsed -> (score >= 85 + 0.001 USD + account + agrees with the approved statements on shared days -> approved)
                           -> (pending_review -> approve_statement -> approved | reject_statement -> rejected -> re-parse)
 Stage 2: reconciliation_match -> (>= 85 auto_accepted | 60..84 pending_review -> accepted/rejected | < 60 unmatched)
 ```

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -75,9 +76,28 @@ def _latest_statement(statements: list[StatementCoverageRow]) -> StatementCovera
     return max(candidates, key=lambda statement: (statement.period_end, statement.updated_at, str(statement.id)))
 
 
-def _coverage_issues(statements: list[StatementCoverageRow], currency: str) -> list[AccountCoverageIssue]:
+def _without_the_covered(
+    statements: list[StatementCoverageRow], one_history: Collection[frozenset[UUID]]
+) -> list[StatementCoverageRow]:
+    """Leave out each statement whose days are all on another one that agrees with it."""
+    kept: list[StatementCoverageRow] = []
+    # The longest first: a quarter covers its months, and one of two equal months covers the other.
+    for statement in sorted(statements, key=lambda row: (row.period_start, -row.period_end.toordinal(), str(row.id))):
+        if not any(
+            frozenset((statement.id, other.id)) in one_history and statement.period_end <= other.period_end
+            for other in kept
+        ):
+            kept.append(statement)
+    return kept
+
+
+def _coverage_issues(
+    statements: list[StatementCoverageRow], currency: str, one_history: Collection[frozenset[UUID]] = ()
+) -> list[AccountCoverageIssue]:
     complete_statements = [statement for statement in statements if _is_complete_period(statement)]
-    monthly_statements = [statement for statement in complete_statements if not _is_daily_snapshot(statement)]
+    monthly_statements = _without_the_covered(
+        [statement for statement in complete_statements if not _is_daily_snapshot(statement)], one_history
+    )
     monthly_statements.sort(key=lambda statement: (statement.period_start, statement.period_end, str(statement.id)))
 
     issues: list[AccountCoverageIssue] = []
@@ -120,7 +140,7 @@ def _coverage_issues(statements: list[StatementCoverageRow], currency: str) -> l
                 and current.opening_balance is not None
                 and _abs_decimal_delta(current.opening_balance, previous.closing_balance) <= BALANCE_TOLERANCE
             )
-            if not is_inclusive_boundary:
+            if not is_inclusive_boundary and frozenset((previous.id, current.id)) not in one_history:
                 issues.append(
                     AccountCoverageIssue(
                         type=AccountCoverageIssueType.OVERLAP,
@@ -207,8 +227,12 @@ async def get_account_statement_coverage(
     *,
     as_of: date | None = None,
     stale_after_days: int = DEFAULT_STALE_AFTER_DAYS,
+    one_history: Collection[frozenset[UUID]] = (),
 ) -> AccountCoverageListResponse:
-    """Return statement continuity status for every active account/currency pair."""
+    """Return statement continuity status for every active account/currency pair.
+
+    ``one_history`` holds the pairs of statements that agree on the days that both cover.
+    """
     coverage_as_of = as_of or date.today()
 
     accounts = await list_custody_accounts(db, user_id=user_id)
@@ -266,7 +290,7 @@ async def get_account_statement_coverage(
             )
             stale_days = None if latest_source_date is None else (coverage_as_of - latest_source_date).days
             is_stale = stale_days is None or stale_days > stale_after_days
-            issues = _coverage_issues(account_statements, currency)
+            issues = _coverage_issues(account_statements, currency, one_history)
 
             items.append(
                 AccountCoverageResponse(

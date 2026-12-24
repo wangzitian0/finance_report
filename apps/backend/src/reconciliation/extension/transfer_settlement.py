@@ -7,10 +7,16 @@ from uuid import UUID
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import TransactionDirection, approved_periods_by_account, get_atomic_transactions_by_ids
+from src.extraction import (
+    TransactionDirection,
+    approved_periods_by_account,
+    get_atomic_transactions_by_ids,
+    rows_on_several_statements,
+)
 from src.identity import get_effective_base_currency
-from src.ledger import LegEvidence, settle_open_transfers
+from src.ledger import LegEvidence, RepeatedRows, settle_open_transfers
 from src.reconciliation.base.category_table import TransactionCategory
+from src.reconciliation.extension.repository import entries_that_stand_for_rows
 from src.reconciliation.extension.transaction_classification import POLICY_VERSIONS
 from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses, live_transfer_pair_clauses
 from src.reconciliation.orm.reconciliation import (
@@ -79,6 +85,9 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
             guessed={leg.journal_entry_id for leg in legs if leg.is_guess},
         )
 
+    async def covered(transaction_ids: set[UUID]) -> dict[UUID, UUID]:
+        return await entries_that_stand_for_rows(db, transaction_ids)
+
     periods = await approved_periods_by_account(db, user_id)
     touched = await settle_open_transfers(
         db,
@@ -88,5 +97,10 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
         unnamed_categories=_UNNAMED,
         rows_that_came_in=came_in,
         evidence_of_legs=evidence,
+        repeated_rows=[
+            RepeatedRows(row_ids=group.row_ids, entries=group.events)
+            for group in await rows_on_several_statements(db, user_id)
+        ],
+        covered_rows=covered,
     )
     return touched & periods.keys()

@@ -12,6 +12,8 @@ from src.reconciliation.base.entry_claims import EntryClaims
 
 # ``score_breakdown`` key of a row that a person's void released: the matching run never posts such a row.
 RELEASED_BY_VOID = "released_by_void"
+# Beside it: the entry was taken back already, because another statement lists the row too. That one still stands.
+VOIDED_AS_A_REPEAT = "voided_as_a_repeat"
 
 
 class ReconciliationRepository(Protocol):

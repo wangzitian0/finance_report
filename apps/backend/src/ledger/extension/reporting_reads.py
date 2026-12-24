@@ -32,6 +32,7 @@ from src.ledger.base.vocabulary import (
     JournalEntryAuthorityState,
     JournalEntryStatus,
 )
+from src.ledger.extension.processing import TAKEN_BACK_EVENT_TAG
 from src.ledger.extension.read_ports import (
     _to_account_view,
     _to_journal_entry_view,
@@ -644,7 +645,8 @@ def build_cash_event_rows_statement(
             JournalLine.direction,
             JournalLine.amount,
             JournalLine.currency,
-            JournalLine.event_type,
+            # An entry that takes a repeated row back is the same kind of event as that row.
+            func.coalesce(JournalLine.tags[TAKEN_BACK_EVENT_TAG].astext, JournalLine.event_type).label("event_type"),
             JournalLine.tags["economic_category"].astext.label("economic_category"),
             JournalLine.tags["gap_start"].astext.label("gap_start"),
             JournalLine.tags["gap_end"].astext.label("gap_end"),

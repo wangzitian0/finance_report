@@ -40,6 +40,7 @@ from src.extraction.extension.reviewed_statement_envelope import get_current_sta
 from src.extraction.extension.read_ports import release_atomic_positions_for_statement
 from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids_batch
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
+from src.extraction.extension.shared_days import last_of_one_history
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
     acquire_user_statement_approval_lock,
@@ -518,7 +519,7 @@ async def validate_statement_period_unique(
 
     overlapping = (
         await db.execute(
-            select(StatementSummary)
+            select(StatementSummary.id)
             .where(
                 StatementSummary.user_id == user_id,
                 StatementSummary.id != statement.id,
@@ -530,14 +531,15 @@ async def validate_statement_period_unique(
                 StatementSummary.period_start <= statement.period_end,
                 StatementSummary.period_end >= statement.period_start,
             )
-            .limit(1)
+            .order_by(StatementSummary.period_start, StatementSummary.id)
         )
-    ).scalar_one_or_none()
-    if overlapping:
-        raise ValidationFailedError(
-            "Statement period overlaps an approved statement for this account and currency. "
-            "Resolve the duplicate source date range before posting."
-        )
+    ).scalars()
+    for other_id in overlapping.all():
+        if await last_of_one_history(db, statement.id, other_id, currency) is None:
+            raise ValidationFailedError(
+                "Statement period overlaps an approved statement for this account and currency, and the two do not "
+                "show the same rows and balances for those days. Resolve the duplicate source date range before posting."
+            )
 
 
 def _signed_line_amount(line: JournalLineLike, *, debit_normal: bool) -> Decimal:
@@ -856,6 +858,23 @@ async def _secondary_chain_statements_for_account(
     return projected
 
 
+async def _statements_with_a_gap(
+    db: AsyncSession, statements: Sequence[StatementSummary], currency: str
+) -> list[tuple[StatementSummary, StatementSummary]]:
+    """The neighbours in the chain. Statements that list one history have no gap between them."""
+    neighbours = []
+    last = statements[0]
+    for statement in statements[1:]:
+        if last.period_end is not None and statement.period_start <= last.period_end:
+            goes_on = await last_of_one_history(db, last.id, statement.id, currency)
+            if goes_on is not None:
+                last = statement if goes_on == statement.id else last
+                continue
+        neighbours.append((last, statement))
+        last = statement
+    return neighbours
+
+
 async def reconcile_account_statement_chain(
     db: AsyncSession,
     user_id: UUID,
@@ -1091,8 +1110,7 @@ async def reconcile_account_statement_chain(
     opening_entry_ids = {p.journal_entry_id for p in updated_positions if p.journal_entry_id is not None}
 
     desired_plugs: dict[tuple[str, str], tuple[StatementSummary, StatementSummary, date, Decimal]] = {}
-    for idx in range(len(approved_rows) - 1):
-        s_prev, s_next = approved_rows[idx], approved_rows[idx + 1]
+    for s_prev, s_next in await _statements_with_a_gap(db, approved_rows, currency):
         if s_prev.closing_balance is None or s_prev.period_end is None or s_next.period_start is None:
             continue
         next_open = s_next.effective_opening_balance()
