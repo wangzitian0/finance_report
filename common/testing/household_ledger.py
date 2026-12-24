@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -19,14 +19,35 @@ import yaml
 
 LEDGER_PATH = Path(__file__).parent / "data" / "household_book" / "ledger.yaml"
 
-INCOME_CATEGORIES = frozenset({"SALARY", "INTEREST"})
+INCOME_CATEGORIES = frozenset({"SALARY", "INTEREST", "REFUND", "OTHER_INCOME"})
 EXPENSE_CATEGORIES = frozenset(
-    {"HOUSING", "GROCERIES", "DINING", "SHOPPING", "UTILITIES", "ENTERTAINMENT", "TRAVEL", "FEES", "OTHER_EXPENSE"}
+    {
+        "HOUSING",
+        "GROCERIES",
+        "DINING",
+        "SHOPPING",
+        "UTILITIES",
+        "ENTERTAINMENT",
+        "TRANSPORT",
+        "TRAVEL",
+        "INSURANCE",
+        "FEES",
+        "OTHER_EXPENSE",
+    }
 )
 # Money that moves between places the household owns: neither income nor expense.
 MOVE_CATEGORIES = frozenset({"TRANSFER", "CARD_REPAYMENT"})
 
 IN_TRANSIT = "money in transit"
+# How the household gets a statement of an account: the monthly PDF, or a CSV export.
+PDF, CSV = "pdf", "csv"
+# What the user does after every statement is in.
+UPLOAD_AGAIN, REPLACE_STATEMENT, VOID_ENTRY, CORRECT_CATEGORY = (
+    "upload_again",
+    "delete_and_upload_again",
+    "void_entry",
+    "correct_category",
+)
 CENT = Decimal("0.01")
 
 
@@ -42,6 +63,10 @@ class Account:
     currency: str
     opening: Decimal
     card: bool
+    # The account number that the PDF statements print.
+    number: str = ""
+    # A broker's account: its statements list holdings, and it is worth what the latest one says.
+    brokerage: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +81,17 @@ class Row:
 
 
 @dataclass(frozen=True, slots=True)
+class Position:
+    """One holding as a broker's statement lists it at the end of its period."""
+
+    symbol: str
+    quantity: Decimal
+    price: Decimal
+    market_value: Decimal
+    cost_basis: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class Statement:
     id: str
     account: str
@@ -63,10 +99,22 @@ class Statement:
     end: date
     holder: str
     reworded: Mapping[str, str]
+    format: str = CSV
+    positions: tuple[Position, ...] = ()
 
     @property
     def filename(self) -> str:
-        return f"{self.id}.csv"
+        return f"{self.id}.{self.format}"
+
+
+@dataclass(frozen=True, slots=True)
+class Action:
+    """One thing the user does once the statements are in."""
+
+    kind: str
+    statement: str = ""
+    event: str = ""
+    category: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +127,7 @@ class Ledger:
     rows: tuple[Row, ...]
     external: Mapping[str, str]
     statements: tuple[Statement, ...]
+    actions: tuple[Action, ...] = ()
 
     def to_base(self, amount: Decimal, currency: str) -> Decimal:
         if currency == self.base_currency:
@@ -89,7 +138,14 @@ class Ledger:
         return self.to_base(row.amount, self.accounts[row.account].currency)
 
     def balance(self, account: str, on: date) -> Decimal:
-        """The balance of one account, in its currency, after every row dated ``on`` or earlier."""
+        """The balance of one account, in its currency, after every row dated ``on`` or earlier.
+
+        A broker's account has no rows: it is worth what its latest statement up to ``on`` lists.
+        """
+        if self.accounts[account].brokerage:
+            listed = [s for s in self.statements if s.account == account and s.end <= on]
+            latest = max(listed, key=lambda s: s.end, default=None)
+            return sum((p.market_value for p in latest.positions), Decimal("0")) if latest else Decimal("0")
         moved = sum((r.amount for r in self.rows if r.account == account and r.day <= on), Decimal("0"))
         return self.accounts[account].opening + moved
 
@@ -117,6 +173,14 @@ def _money(value: Any, where: str) -> Decimal:
     return amount.quantize(CENT)
 
 
+def _position(item: Mapping[str, Any], where: str) -> Position:
+    quantity = Decimal(str(item["quantity"]))
+    price, market_value = _money(item["price"], where), _money(item["market_value"], where)
+    if quantity * price != market_value:
+        raise LedgerError(f"{where}: {item['symbol']} is not worth its quantity times price")
+    return Position(item["symbol"], quantity, price, market_value, _money(item["cost_basis"], where))
+
+
 def load_ledger(path: Path = LEDGER_PATH) -> Ledger:
     return parse_ledger(yaml.safe_load(path.read_text(encoding="utf-8")))
 
@@ -131,6 +195,8 @@ def parse_ledger(data: Mapping[str, Any]) -> Ledger:
             currency=item["currency"],
             opening=_money(item["opening"], item["key"]),
             card=bool(item.get("card", False)),
+            number=str(item.get("number", "")),
+            brokerage=bool(item.get("brokerage", False)),
         )
     externals = {item["key"] for item in data.get("external_accounts", [])}
     rows: list[Row] = []
@@ -161,6 +227,7 @@ def parse_ledger(data: Mapping[str, Any]) -> Ledger:
             external[name] = event["external"]
         rows.extend(own)
 
+    exports = {item["key"]: item.get("export", CSV) for item in data["accounts"]}
     statements = tuple(
         Statement(
             id=item["id"],
@@ -169,6 +236,8 @@ def parse_ledger(data: Mapping[str, Any]) -> Ledger:
             end=item["to"],
             holder=item["holder"],
             reworded=dict(item.get("reworded", {})),
+            format=item.get("format") or exports.get(item["account"], CSV),
+            positions=tuple(_position(entry, item["id"]) for entry in item.get("positions", [])),
         )
         for item in data["statements"]
     )
@@ -182,15 +251,27 @@ def parse_ledger(data: Mapping[str, Any]) -> Ledger:
         rows=tuple(rows),
         external=external,
         statements=statements,
+        actions=tuple(
+            Action(
+                kind=item["do"],
+                statement=item.get("statement", ""),
+                event=item.get("event", ""),
+                category=item.get("category", ""),
+            )
+            for item in data.get("actions", [])
+        ),
     )
-    _check(ledger)
+    check(ledger)
     return ledger
 
 
-def _check(ledger: Ledger) -> None:
+def check(ledger: Ledger) -> None:
+    """Refuse books that no household could have."""
     for row in ledger.rows:
         if row.account not in ledger.accounts:
             raise LedgerError(f"{row.event}: unknown account {row.account}")
+        if ledger.accounts[row.account].brokerage:
+            raise LedgerError(f"{row.event}: the broker's account has no rows")
         if not ledger.start <= row.day <= ledger.end:
             raise LedgerError(f"{row.event}: {row.day} is outside the period")
         if row.category in INCOME_CATEGORIES and row.amount <= 0:
@@ -214,8 +295,13 @@ def _check(ledger: Ledger) -> None:
         raise LedgerError("two statements have one id")
     listed: set[Row] = set()
     for statement in ledger.statements:
+        account = ledger.accounts[statement.account]
+        if bool(statement.positions) != account.brokerage:
+            raise LedgerError(f"{statement.id}: a broker's statement, and no other, lists its holdings")
+        if account.brokerage and statement.format != PDF:
+            raise LedgerError(f"{statement.id}: a broker's statement is a {PDF} file")
         printed = [row for row, _ in ledger.listed(statement)]
-        if not printed:
+        if not printed and not account.brokerage:
             raise LedgerError(f"{statement.id} lists no row")
         unknown = set(statement.reworded) - {row.event for row in printed}
         if unknown:
@@ -224,6 +310,47 @@ def _check(ledger: Ledger) -> None:
     missing = [row.event for row in ledger.rows if row not in listed]
     if missing:
         raise LedgerError(f"no statement lists {missing}")
+
+    for statement in ledger.statements:
+        if statement.format not in (PDF, CSV):
+            raise LedgerError(f"{statement.id}: a statement is a {PDF} or a {CSV} file, not {statement.format}")
+        if statement.format == PDF and not ledger.accounts[statement.account].number:
+            raise LedgerError(f"{statement.id}: a PDF statement prints an account number")
+    _check_actions(ledger)
+
+
+def _check_actions(ledger: Ledger) -> None:
+    events = {row.event: row for row in ledger.rows}
+    for action in ledger.actions:
+        if action.kind in (UPLOAD_AGAIN, REPLACE_STATEMENT):
+            if action.statement not in {s.id for s in ledger.statements}:
+                raise LedgerError(f"{action.kind}: {action.statement!r} is not a statement")
+        elif action.kind in (VOID_ENTRY, CORRECT_CATEGORY):
+            row = events.get(action.event)
+            if row is None:
+                raise LedgerError(f"{action.kind}: {action.event!r} is not an event")
+            if row.category in MOVE_CATEGORIES:
+                raise LedgerError(f"{action.event}: the user voids or corrects income and expenses only")
+            if action.kind == CORRECT_CATEGORY:
+                side = INCOME_CATEGORIES if row.amount > 0 else EXPENSE_CATEGORIES
+                if action.category not in side or action.category == row.category:
+                    raise LedgerError(f"{action.event}: {action.category!r} is not another category of that side")
+        else:
+            raise LedgerError(f"unknown step of the user: {action.kind}")
+
+
+def after_actions(ledger: Ledger) -> Ledger:
+    """The household's books once the user has voided and corrected what the ledger says.
+
+    A voided row is gone from the books although its statement still lists it. A corrected row
+    moves to another category. Uploading again or replacing a statement changes nothing.
+    """
+    voided = {a.event for a in ledger.actions if a.kind == VOID_ENTRY}
+    corrected = {a.event: a.category for a in ledger.actions if a.kind == CORRECT_CATEGORY}
+    rows = tuple(
+        replace(row, category=corrected.get(row.event, row.category)) for row in ledger.rows if row.event not in voided
+    )
+    return replace(ledger, rows=rows)
 
 
 def render_statement(ledger: Ledger, statement: Statement) -> bytes:
@@ -317,7 +444,11 @@ def cash(ledger: Ledger, on: date) -> Decimal:
     Money sent to a card whose statement was never uploaded has left the household: it is not cash.
     """
     banks = sum(
-        (ledger.to_base(ledger.balance(a.key, on), a.currency) for a in ledger.accounts.values() if not a.card),
+        (
+            ledger.to_base(ledger.balance(a.key, on), a.currency)
+            for a in ledger.accounts.values()
+            if not a.card and not a.brokerage
+        ),
         Decimal("0"),
     )
     return banks + in_transit(ledger, on, between_uploaded=True)
