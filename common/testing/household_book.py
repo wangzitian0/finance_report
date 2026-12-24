@@ -1,0 +1,511 @@
+"""Measure the merged reports of one household's statements against its truth ledger.
+
+Usage (from the repository root, with Postgres and an S3 store running)::
+
+    apps/backend/.venv/bin/python -m common.testing.household_book \\
+        --json household_report.json --markdown household_report.md [--previous MAIN.json]
+
+``DATABASE_URL`` and ``S3_ENDPOINT`` name the services. The run uploads every statement of
+``data/household_book/ledger.yaml`` to one user over the HTTP API, approves them as the review
+page does, and compares the merged balance sheets, income statement, cash flow and per-account
+balances with the ledger. It does so on two paths (keeping every choice the page starts with,
+and with accounts made by hand), each in the declared and in a shuffled upload order.
+
+A report only: a difference from the truth never fails the command. It fails when there is no
+measurement: the run can not execute, a declared statement is not uploaded, the model stub fails
+or leaves a row unanswered that the ledger answers, or the books hold nothing to compare.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import random
+import re
+import sys
+import uuid
+from collections import Counter
+from collections.abc import Sequence
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from common.testing import board_io, household_client
+from common.testing import household_ledger as truth
+from common.testing.household_client import Books, ModelStub, RunFailed, keep_books, running_backend
+
+SCHEMA_VERSION = 1
+DECLARED, SHUFFLED = "declared order", "shuffled order"
+# The first path is the headline: it changes nothing that the review page selects by itself.
+DEFAULT_PATH, BY_HAND = "default path", "accounts by hand"
+PATHS = {DEFAULT_PATH: False, BY_HAND: True}
+# How far the date of a booked line may be from the statement row it books.
+DATE_TOLERANCE_DAYS = 5
+OPENING_MEMO = "Opening balance (statement import)"
+GAP_MEMO = "Unexplained statement gap adjustment"
+PROCESSING = "Processing"
+STUBBED = (
+    "the model: a row is answered with the ledger's category at confidence 95, the rows the ledger "
+    "marks unanswered get no answer, and a run that leaves any other row unanswered fails",
+    "exchange rates: the ledger's constant rate is written to fx_rates for every day",
+    "no market data is fetched",
+)
+ZERO = Decimal("0")
+# The code that renders, drives, answers for the model and scores. A change to it can move a number.
+HARNESS = (Path(truth.__file__), Path(household_client.__file__), Path(__file__))
+
+
+# --- What the books say --------------------------------------------------------------------------
+
+
+def product_lines(ledger: truth.Ledger, books: Books) -> truth.Figures:
+    """The leaf figures of the product's reports, named as the truth names them."""
+    figures: truth.Figures = {}
+
+    def add(report: str, line: str, value: Decimal) -> None:
+        figures[report, line] = figures.get((report, line), ZERO) + value
+
+    for day, sheet in books.balance_sheets.items():
+        report = truth.balance_sheet_key(day)
+        for side in ("assets", "liabilities"):
+            for line in sheet[side]:
+                value = Decimal(line["amount"])
+                keys = sorted(books.held.get(line["account_id"], ()))
+                if keys:
+                    account = ledger.accounts[keys[0]]
+                    expected_side = "liabilities" if account.card else "assets"
+                    add(report, account.name, value if side == expected_side else -value)
+                elif line["name"] == PROCESSING:
+                    add(report, truth.IN_TRANSIT, value if side == "assets" else -value)
+                else:
+                    add(report, f"other {side}: {line['name']}", value)
+
+    income = {f"Income - {c.title()}": f"income {c}" for c in truth.INCOME_CATEGORIES}
+    expense = {f"Expense - {c.title()}": f"expense {c}" for c in truth.EXPENSE_CATEGORIES - {"OTHER_EXPENSE"}}
+    # The product's two names for spending that no category describes: the model's and Auto-Fill's.
+    expense |= {"Expense - Other": "expense OTHER_EXPENSE", "General Expense": "expense OTHER_EXPENSE"}
+    for side, names, prefix in (("income", income, "income"), ("expenses", expense, "expense")):
+        for line in books.income_statement[side]:
+            # The product appends the currency to the name of an account it makes for one currency.
+            name = re.sub(r" \([A-Z]{3}\)$", "", line["name"])
+            add(truth.INCOME_STATEMENT, names.get(name, f"{prefix} other: {name}"), Decimal(line["amount"]))
+
+    for name, key in (("beginning cash", "beginning_cash"), ("ending cash", "ending_cash")):
+        add(truth.CASH_FLOW, name, Decimal(books.cash_flow["summary"][key]))
+    return figures
+
+
+def product_totals(ledger: truth.Ledger, books: Books) -> truth.Figures:
+    """The totals the product itself states."""
+    out: truth.Figures = {}
+    for day, sheet in books.balance_sheets.items():
+        report = truth.balance_sheet_key(day)
+        assets, liabilities = Decimal(sheet["total_assets"]), Decimal(sheet["total_liabilities"])
+        out[report, "total assets"] = assets
+        out[report, "total liabilities"] = liabilities
+        out[report, "net worth"] = assets - liabilities
+    statement = books.income_statement
+    out[truth.INCOME_STATEMENT, "total income"] = Decimal(statement["total_income"])
+    out[truth.INCOME_STATEMENT, "total expenses"] = Decimal(statement["total_expenses"])
+    out[truth.INCOME_STATEMENT, "net income"] = Decimal(statement["net_income"])
+    summary = books.cash_flow["summary"]
+    out[truth.CASH_FLOW, "net change in cash"] = Decimal(summary["ending_cash"]) - Decimal(summary["beginning_cash"])
+    return out
+
+
+def _live_entries(books: Books) -> list[dict[str, Any]]:
+    """The entries that count: posted, and neither voided nor the reversal of a voided one."""
+    reversals = {e.get("void_reversal_entry_id") for e in books.entries if e.get("void_reversal_entry_id")}
+    return [e for e in books.entries if e["status"] in ("posted", "reconciled") and e["id"] not in reversals]
+
+
+def _is_plug(entry: dict[str, Any]) -> bool:
+    return entry["memo"] == OPENING_MEMO or entry["memo"].startswith(GAP_MEMO)
+
+
+def match_rows(
+    expected: Sequence[tuple[date, Decimal]], booked: Sequence[tuple[date, Decimal]]
+) -> tuple[list[tuple[date, Decimal]], list[tuple[date, Decimal]], list[tuple[date, Decimal]]]:
+    """(rows never booked, lines that book a row again, lines no row explains) of one account.
+
+    Each line books at most one row: first a row of the same date and amount, then the nearest
+    row of the same amount within the date tolerance.
+    """
+    open_rows = list(expected)
+    spare: list[tuple[date, Decimal]] = []
+    for line in booked:
+        if line in open_rows:
+            open_rows.remove(line)
+        else:
+            spare.append(line)
+    extra: list[tuple[date, Decimal]] = []
+    for day, amount in spare:
+        near = [r for r in open_rows if r[1] == amount and abs((r[0] - day).days) <= DATE_TOLERANCE_DAYS]
+        if near:
+            open_rows.remove(min(near, key=lambda r: abs((r[0] - day).days)))
+        else:
+            extra.append((day, amount))
+    again = [
+        (day, amount)
+        for day, amount in extra
+        if any(a == amount and abs((d - day).days) <= DATE_TOLERANCE_DAYS for d, a in expected)
+    ]
+    unexplained = [line for line in extra if line not in again]
+    return open_rows, again, unexplained
+
+
+def account_groups(ledger: truth.Ledger, books: Books) -> list[tuple[list[truth.Account], set[str]]]:
+    """The household accounts that share accounts of the product, with the ids of those."""
+    groups: list[tuple[set[str], set[str]]] = [({key}, set()) for key in ledger.accounts]
+    for product_id, held in books.held.items():
+        touched = [group for group in groups if group[0] & held]
+        merged = (set(held).union(*(g[0] for g in touched)), {product_id}.union(*(g[1] for g in touched)))
+        groups = [group for group in groups if group not in touched] + [merged]
+    order = list(ledger.accounts)
+    return [
+        ([ledger.accounts[key] for key in sorted(keys, key=order.index)], ids)
+        for keys, ids in sorted(groups, key=lambda group: min(order.index(key) for key in group[0]))
+    ]
+
+
+def event_counts(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
+    """Whether each row of the household is booked exactly once, and as what."""
+    entries = [e for e in _live_entries(books) if not _is_plug(e)]
+    missed: list[str] = []
+    again: list[str] = []
+    unexplained: list[str] = []
+    for accounts, ids in account_groups(ledger, books):
+        keys = {account.key for account in accounts}
+        name = " + ".join(account.name for account in accounts)
+        booked = [
+            (
+                date.fromisoformat(entry["entry_date"]),
+                Decimal(line["amount"]) if line["direction"] == "DEBIT" else -Decimal(line["amount"]),
+            )
+            for entry in entries
+            for line in entry["lines"]
+            if line["account_id"] in ids
+        ]
+        expected = [(r.day, r.amount) for r in ledger.rows if r.account in keys]
+        for bucket, found in zip((missed, again, unexplained), match_rows(expected, sorted(booked)), strict=True):
+            bucket += [f"{name} {day.isoformat()} {amount:+.2f}" for day, amount in found]
+
+    booked_as: Counter[str] = Counter()
+    for entry in entries:
+        for line in entry["lines"]:
+            kind = str(books.accounts[line["account_id"]]["type"]).upper()
+            if kind == "INCOME" and line["direction"] == "CREDIT":
+                booked_as["income"] += 1
+            elif kind == "EXPENSE" and line["direction"] == "DEBIT":
+                booked_as["expense"] += 1
+    return {
+        "rows_expected": len(ledger.rows),
+        "missed": missed,
+        "counted_twice": again,
+        "booked_without_a_row": unexplained,
+        "income_events": [sum(r.category in truth.INCOME_CATEGORIES for r in ledger.rows), booked_as["income"]],
+        "expense_events": [sum(r.category in truth.EXPENSE_CATEGORIES for r in ledger.rows), booked_as["expense"]],
+    }
+
+
+def unexplained_amounts(ledger: truth.Ledger, books: Books, lines: truth.Figures) -> dict[str, Decimal]:
+    """Money the books hold without an event of the household behind it, in the base currency."""
+    gaps = ZERO
+    for entry in _live_entries(books):
+        if entry["memo"].startswith(GAP_MEMO):
+            line = entry["lines"][0]
+            gaps += ledger.to_base(Decimal(line["amount"]), line["currency"])
+    end = truth.balance_sheet_key(ledger.end)
+    residual = lines.get((end, truth.IN_TRANSIT), ZERO) - truth.in_transit(ledger, ledger.end)
+    bridge = books.cash_flow.get("cash_bridge") or {}
+    amounts = {
+        "statement gap adjustments": gaps,
+        "money in transit beyond the truth": abs(residual),
+        "cash flow without a class": abs(Decimal(bridge.get("unclassified_cash") or "0")),
+        "cash flow bridge discrepancy": abs(Decimal(bridge.get("discrepancy") or "0")),
+    }
+    amounts["total"] = sum(amounts.values(), ZERO)
+    return amounts
+
+
+def weighted_difference(expected: truth.Figures, found: truth.Figures) -> tuple[Decimal, Decimal]:
+    """(sum of the absolute differences of all leaf figures, that sum as a percentage of the truth)."""
+    difference = sum((abs(found.get(k, ZERO) - expected.get(k, ZERO)) for k in expected.keys() | found.keys()), ZERO)
+    size = sum((abs(v) for v in expected.values()), ZERO)
+    if not size:
+        raise RunFailed("the truth ledger states no figure, so nothing can be compared")
+    return difference, (difference * 100 / size).quantize(Decimal("0.01"))
+
+
+def score(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
+    """Every number of one upload order."""
+    declared = {s.id for s in ledger.statements}
+    uploaded = {s.id for s in books.statements if s.uploaded}
+    if uploaded != declared:
+        problems = "; ".join(f"{s.id}: {s.problem}" for s in books.statements if not s.uploaded)
+        raise RunFailed(f"uploaded {len(uploaded)} of {len(declared)} declared statements. {problems}")
+    if not any(s.approved for s in books.statements) or not books.entries:
+        raise RunFailed("no statement reached the books, so there is nothing to compare")
+
+    expected_lines = truth.truth_lines(ledger)
+    found_lines = product_lines(ledger, books)
+    expected_all = {**expected_lines, **truth.totals(ledger, expected_lines)}
+    found_all = {**found_lines, **product_totals(ledger, books)}
+    difference, share = weighted_difference(expected_lines, found_lines)
+
+    names = {a.name for a in ledger.accounts.values()}
+    wrong = sorted(
+        {
+            line
+            for report, line in expected_lines
+            if line in names and found_lines.get((report, line), ZERO) != expected_lines[report, line]
+        }
+    )
+    figures = [
+        {
+            "report": report,
+            "line": line,
+            "truth": f"{expected_all.get((report, line), ZERO):.2f}",
+            "product": f"{found_all.get((report, line), ZERO):.2f}",
+        }
+        for report, line in sorted(expected_all.keys() | found_all.keys())
+    ]
+    events = event_counts(ledger, books)
+    return {
+        "upload_order": books.order,
+        "statements_declared": len(declared),
+        "statements_uploaded": len(uploaded),
+        "statements_approved": sum(s.approved for s in books.statements),
+        "not_approved": {s.id: s.problem for s in books.statements if not s.approved},
+        "user_steps": dict(sorted(books.steps.items())),
+        "open_items": {"unmatched rows": books.unmatched_rows, "pending matches": books.pending_matches},
+        "figures_compared": len(figures),
+        "difference_amount": f"{difference:.2f}",
+        "difference_percent": f"{share:.2f}",
+        "accounts_with_wrong_balance": wrong,
+        "events": events,
+        "unexplained": {k: f"{v:.2f}" for k, v in unexplained_amounts(ledger, books, found_lines).items()},
+        "figures": figures,
+    }
+
+
+def order_difference(first: dict[str, Any], second: dict[str, Any]) -> list[dict[str, str]]:
+    """What the upload order changed: every figure and count that differs between the two runs."""
+
+    def values(run: dict[str, Any]) -> dict[str, str]:
+        out = {f"{f['report']} / {f['line']}": f["product"] for f in run["figures"]}
+        out["statements approved"] = str(run["statements_approved"])
+        out["not approved"] = ", ".join(sorted(run["not_approved"])) or "none"
+        out["events missed"] = str(len(run["events"]["missed"]))
+        out["events counted twice"] = str(len(run["events"]["counted_twice"]))
+        out["unexplained amount"] = run["unexplained"]["total"]
+        return out
+
+    a, b = values(first), values(second)
+    return [
+        {"what": key, DECLARED: a.get(key, "0.00"), SHUFFLED: b.get(key, "0.00")}
+        for key in sorted(a.keys() | b.keys())
+        if a.get(key, "0.00") != b.get(key, "0.00")
+    ]
+
+
+# --- The report ----------------------------------------------------------------------------------
+
+HEADLINES: tuple[tuple[str, Any], ...] = (
+    ("amount-weighted difference", lambda r: Decimal(r["difference_amount"])),
+    ("difference, % of the truth", lambda r: Decimal(r["difference_percent"])),
+    ("unexplained amount", lambda r: Decimal(r["unexplained"]["total"])),
+    ("accounts with a wrong balance", lambda r: len(r["accounts_with_wrong_balance"])),
+    ("events counted twice", lambda r: len(r["events"]["counted_twice"])),
+    ("events missed", lambda r: len(r["events"]["missed"])),
+    ("lines booked without a statement row", lambda r: len(r["events"]["booked_without_a_row"])),
+    ("statements not approved", lambda r: len(r["not_approved"])),
+)
+
+
+def _delta(now: Any, before: Any) -> str:
+    change = now - before
+    return f"+{change}" if change > 0 else str(change)
+
+
+def _labels(path: str) -> tuple[str, str]:
+    """The names of the two runs of one path: the declared and the shuffled upload order."""
+    return path, f"{path}, shuffled"
+
+
+def _numbers(report: dict[str, Any], previous: dict[str, Any] | None, labels: Sequence[str]) -> str:
+    runs = report["runs"]
+    rows = []
+    for name, read in HEADLINES:
+        row = [name, *[read(runs[label]) for label in labels]]
+        if previous:
+            row += [_delta(read(runs[label]), read(previous["runs"][label])) for label in labels]
+        rows.append(row)
+    headers = ["measure", *labels]
+    if previous:
+        headers += [f"delta to main, {label}" for label in labels]
+    return board_io.table(headers, rows)
+
+
+def render(report: dict[str, Any], previous: dict[str, Any] | None, note: str) -> str:
+    runs = report["runs"]
+    first = runs[DEFAULT_PATH]
+    out = [
+        "## One household, one set of books",
+        "",
+        f"{first['statements_uploaded']} statements of {report['ledger']['accounts']} accounts, "
+        f"{report['ledger']['period']}, uploaded to one user; {first['figures_compared']} figures compared. "
+        "A report, not a gate. Stubbed: " + "; ".join(report["stubbed"]) + ".",
+        "",
+        f"**{DEFAULT_PATH}** keeps everything the review page selects by itself; "
+        f"**{BY_HAND}** makes one account for each account of the household first.",
+        "",
+    ]
+    if note:
+        out += [note + ".", ""]
+    out.append(_numbers(report, previous, list(PATHS)))
+    out += ["The same statements in another upload order:", ""]
+    out.append(_numbers(report, previous, [_labels(path)[1] for path in PATHS]))
+
+    for label in PATHS:
+        events = runs[label]["events"]
+        out.append(
+            f"{label.capitalize()}: income events booked {events['income_events'][1]} of "
+            f"{events['income_events'][0]}, expense events booked {events['expense_events'][1]} of "
+            f"{events['expense_events'][0]}.\n"
+        )
+    totals: dict[tuple[str, str], list[str]] = {}
+    for label in PATHS:
+        for figure in runs[label]["figures"]:
+            if figure["line"] in ("net worth", "total income", "total expenses", "net income"):
+                row = totals.setdefault((figure["report"], figure["line"]), [figure["truth"]])
+                row.append(figure["product"])
+    out.append(board_io.table(["report", "total", "truth", *PATHS], [[*key, *row] for key, row in totals.items()]))
+
+    for label, run in runs.items():
+        out += [f"### {label.capitalize()}", ""]
+        wrong = [f for f in run["figures"] if f["truth"] != f["product"]]
+        out.append(f"<details><summary>{len(wrong)} figures differ from the truth</summary>\n")
+        out.append(board_io.table(["report", "line", "truth", "product"], [list(f.values()) for f in wrong]))
+        out.append("</details>\n")
+        for title, items in (
+            ("Counted twice", run["events"]["counted_twice"]),
+            ("Missed", run["events"]["missed"]),
+            ("Booked without a statement row", run["events"]["booked_without_a_row"]),
+            ("Not approved", [f"{k}: {v}" for k, v in run["not_approved"].items()]),
+        ):
+            if items:
+                out += [f"{title}:", "", *[f"- {item}" for item in items], ""]
+        out.append(
+            "Unexplained: "
+            + ", ".join(f"{k} {v}" for k, v in run["unexplained"].items())
+            + ". Left for the user: "
+            + ", ".join(f"{v} {k}" for k, v in run["open_items"].items())
+            + ". Steps the user took: "
+            + (", ".join(f"{k} {v}" for k, v in run["user_steps"].items()) or "none")
+            + ". Model rows: "
+            + ", ".join(f"{k} {v}" for k, v in run["model_rows"].items())
+            + ".\n"
+        )
+        if run["model_calls"].keys() - {"classify", "account nature"}:
+            out.append(f"Model calls the stub did not answer: {run['model_calls']}.\n")
+
+    out += ["### What the upload order changed", ""]
+    for path, difference in report["order_difference"].items():
+        out += [f"{path.capitalize()}:", ""]
+        if difference:
+            out.append(
+                board_io.table(
+                    ["what", DECLARED, SHUFFLED], [[d["what"], d[DECLARED], d[SHUFFLED]] for d in difference]
+                )
+            )
+        else:
+            out.append("Nothing.\n")
+    return "\n".join(out) + "\n"
+
+
+# --- The run -------------------------------------------------------------------------------------
+
+
+def shuffled(ids: Sequence[str], seed: int) -> list[str]:
+    order = list(ids)
+    random.Random(seed).shuffle(order)
+    if order == list(ids):
+        raise RunFailed(f"seed {seed} leaves the upload order as declared")
+    return order
+
+
+def measure(ledger: truth.Ledger, seed: int) -> dict[str, Any]:
+    declared = [s.id for s in ledger.statements]
+    runs: dict[str, Any] = {}
+    stub = ModelStub(ledger)
+    model_url = stub.start()
+    try:
+        with running_backend(ledger, model_url) as url:
+            for path, by_hand in PATHS.items():
+                for label, order in zip(_labels(path), (declared, shuffled(declared, seed)), strict=True):
+                    stub.begin()
+                    before = Counter(stub.calls)
+                    user = {
+                        "email": f"household-{uuid.uuid4().hex}@example.com",
+                        "password": "Password123!",
+                        "name": "Household",
+                    }
+                    books = keep_books(url, ledger, order, user, by_hand=by_hand)
+                    calls = stub.calls - before
+                    try:
+                        model_rows = stub.check([s.id for s in books.statements if s.parsed])
+                    except RunFailed as exc:
+                        raise RunFailed(f"{label}: {exc}") from exc
+                    runs[label] = {
+                        **score(ledger, books),
+                        "model_calls": dict(sorted(calls.items())),
+                        "model_rows": model_rows,
+                    }
+    finally:
+        stub.stop()
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "ledger": {
+            "accounts": len(ledger.accounts),
+            "statements": len(ledger.statements),
+            "rows": len(ledger.rows),
+            "period": f"{ledger.start.isoformat()} to {ledger.end.isoformat()}",
+        },
+        "stubbed": list(STUBBED),
+        "shuffle_seed": seed,
+        "runs": runs,
+        "order_difference": {path: order_difference(*[runs[label] for label in _labels(path)]) for path in PATHS},
+    }
+
+
+def measurement_digest(ledger_path: Path, harness: Sequence[Path] = HARNESS) -> str:
+    """Names what measured: two reports compare only when the ledger, harness and stub are the same."""
+    digest = hashlib.sha256()
+    for path in (ledger_path, *harness):
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    board_io.add_report_arguments(parser)
+    parser.add_argument("--ledger", type=Path, default=truth.LEDGER_PATH)
+    parser.add_argument("--seed", type=int, default=7, help="seed of the shuffled upload order")
+    args = parser.parse_args(argv)
+    previous, note = board_io.load_previous(args.previous, SCHEMA_VERSION)
+    try:
+        report = measure(truth.load_ledger(args.ledger), args.seed)
+    except (RunFailed, truth.LedgerError) as exc:
+        print(f"household book: no measurement: {exc}", file=sys.stderr)
+        return 1
+    report["measured_with"] = measurement_digest(args.ledger)
+    if previous and previous.get("measured_with") != report["measured_with"]:
+        previous, note = None, "no comparable baseline: the earlier report used another ledger, harness or stub"
+    board_io.emit(report, render(report, previous, note), args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
