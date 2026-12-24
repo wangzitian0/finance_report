@@ -158,8 +158,10 @@ def execute_case_6(runner: ScenarioBenchmarkRunner) -> CaseResult:
         bridge = cf_full.get("cash_bridge", {})
         unclassified = Decimal(str(bridge.get("unclassified_cash", "0.00")))
         assert (
-            operating == Decimal("-2500.00")
-            and unclassified == Decimal("13500.00")
+            operating == Decimal("-2500.00")  # medical expense only: the gain is part of the sale proceeds
+            and investing == Decimal("0.00")
+            and financing == Decimal("11000.00")  # owner capital
+            and unclassified == Decimal("2500.00")  # -4000 art bought + 6500 art sold, no confirmed nature
             and operating + investing + financing + unclassified == cf_net == Decimal("11000.00")
             and cf_beg + cf_net == cf_end == Decimal("11000.00") == total_assets
             and bridge.get("reconciles") is True
