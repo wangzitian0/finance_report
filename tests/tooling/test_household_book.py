@@ -1027,6 +1027,28 @@ def test_the_default_path_leaves_the_account_to_the_page() -> None:
 
 
 @pytest.mark.parametrize(
+    ("suffix", "number", "chosen"),
+    [
+        ("••1111", None, "other"),
+        ("••1111", "2222", None),
+        ("••1111", "1111", "other"),
+        ("xx1111", "1111", "other"),
+        ("001-900-1111", "1111", "other"),
+        ("1111-0001", "1111", None),
+    ],
+)
+def test_the_form_preselects_only_an_account_that_shows_the_stated_number(
+    suffix: str, number: str | None, chosen: str | None
+) -> None:
+    institution = LEDGER.accounts["dbs_savings"].institution
+    held = {"id": "other", "name": f"{institution} {suffix}", "type": "ASSET"}
+    accounts = {"items": [{**held, "currency": "SGD"}], "total": 1}
+    household = _household(lambda request: httpx.Response(200, json=accounts))
+
+    assert household.preselected_account("dbs_savings", "SGD", number) == chosen
+
+
+@pytest.mark.parametrize(
     ("matched_account", "answer", "posted"),
     [
         ("dbs_current", "rejected", "/statements/new/rejections"),

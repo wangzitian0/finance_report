@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -270,6 +271,13 @@ def _problem(response: httpx.Response) -> str:
     return f"{response.status_code}: {str(detail)[:300]}"
 
 
+def _carries_account_number(name: str, number: str) -> bool:
+    """`carriesAccountNumber` of the review page."""
+    wanted = number.upper()
+    words = re.split(r"[^0-9A-Z]+", re.sub(r"(\d)[- ](?=\d)", r"\1", name.upper()))
+    return any(w.endswith(wanted) and re.fullmatch(r"[X\d]*", w[: -len(wanted)]) for w in words)
+
+
 class _Household:
     def __init__(self, client: httpx.Client, ledger: Ledger, books: Books, by_hand: bool) -> None:
         self.client, self.ledger, self.books, self.by_hand = client, ledger, books, by_hand
@@ -312,13 +320,16 @@ class _Household:
             return self.account_ids[key]
         return None
 
-    def preselected_account(self, key: str, currency: str) -> str | None:
+    def preselected_account(self, key: str, currency: str, number: str | None) -> str | None:
         """The account the form for the source facts selects by itself, as the page does."""
         account = self.ledger.accounts[key]
         matches = [a for a in self.pages("/accounts") if a["currency"] == currency]
         expected_type = "LIABILITY" if account.card else "ASSET"
         matches = [a for a in matches if a["type"] == expected_type] or matches
         named = [a for a in matches if account.institution.lower() in a["name"].lower()]
+        if number:  # only an account that shows the number that the statement states
+            named = [a for a in named if _carries_account_number(a["name"], number)]
+            return named[0]["id"] if named else None
         if named:
             return named[0]["id"]
         return matches[0]["id"] if len(matches) == 1 else None
@@ -488,7 +499,7 @@ class _Household:
             chosen = (
                 chosen
                 or review.get("account_id")
-                or self.preselected_account(source.account, review["currency"])
+                or self.preselected_account(source.account, review["currency"], review.get("account_last4"))
                 or self.create_account(source.account)
             )
             self.books.steps["source facts confirmed"] += 1

@@ -71,6 +71,7 @@ MAX_ESCALATED_CLASSIFY_ROWS_PER_STATEMENT = 40
 _CLASSIFY_RUN_ACTIVE_CV: ContextVar[bool] = ContextVar("classify_run_active", default=False)
 _CLASSIFY_ESCALATE_BUDGET_CV: ContextVar[list[int] | None] = ContextVar("classify_escalate_budget", default=None)
 _PLAIN_NUMBER = re.compile(r"\d+(\.\d+)?")
+_ROW_SEPARATOR = re.compile(r"\s*,?\s*")
 
 
 @contextmanager
@@ -203,6 +204,58 @@ def _recover_json_array(content: str) -> list | None:
             continue
         if isinstance(parsed, list):
             return parsed
+    return None
+
+
+def _is_row(value: object) -> bool:
+    return isinstance(value, dict) and {"index", "category"} <= value.keys()
+
+
+def _bare_rows(text: str) -> list[dict] | None:
+    """The objects of a reply that is row objects and nothing else, one after another: an array without its brackets.
+    A separator at the end means the reply was cut off."""
+    decoder = json.JSONDecoder()
+    rows: list[dict] = []
+    end = 0
+    while end < len(text):
+        try:
+            value, end = decoder.raw_decode(text, end)
+        except (ValueError, RecursionError):
+            return None
+        if not _is_row(value):
+            return None
+        rows.append(value)
+        separator = _ROW_SEPARATOR.match(text, end)
+        end = separator.end()
+        if end == len(text) and "," in separator[0]:
+            return None
+    return rows or None
+
+
+def _reply_items(content: str) -> list | None:
+    """The per-row answers of a reply, or None for a reply that answers no row.
+
+    Read, in this order: a reply that is an array, one row object, or an object around one array; a reply of bare
+    row objects; an array inside prose. Objects inside prose are examples or drafts, not answers.
+    """
+    text = content.strip()
+    if text.startswith("```") and text.endswith("```") and len(text) >= 6:
+        head, newline, body = text[3:-3].partition("\n")
+        text = (body if newline and head.strip().lower() in ("", "json") else text[3:-3]).strip()
+    try:
+        parsed = json.loads(text)
+    except (ValueError, RecursionError):
+        if (rows := _bare_rows(text)) is not None:
+            return rows
+        # A reply that starts as an object and is not all row objects is cut off or mixed with prose.
+        parsed = None if text.startswith("{") else _recover_json_array(content) or None
+    else:
+        if _is_row(parsed):
+            return [parsed]
+        if isinstance(parsed, dict) and len(parsed) == 1:
+            parsed = next(iter(parsed.values()))
+    if isinstance(parsed, list) and all(item is None or isinstance(item, dict) for item in parsed):
+        return parsed
     return None
 
 
@@ -528,22 +581,17 @@ async def _propose_batch(
         # Two attempts of 60 s stay inside the deadline of the run (180 s); the SDK default of three do not.
         max_attempts=2,
     )
-    try:
-        parsed = json.loads(content)
-    except (ValueError, RecursionError):
-        parsed = _recover_json_array(content)
-    if not isinstance(parsed, list):
+    parsed = _reply_items(content)
+    items = _align_indexed_items(parsed, len(transactions))
+    if parsed is None or (not any(items) and any(item is not None for item in parsed)):
         # No answer at all is a failed call, not an abstaining model: an abstaining model returns a list whose
         # items are null or omit rows (those rows stay None below).
         raise model_call_failed(
             CallSite.CLASSIFICATION_PROPOSE,
             ModelFailureKind.BAD_REPLY,
-            f"the reply is not a JSON array ({len(content)} characters, fenced={content.lstrip().startswith('`')})",
+            f"the reply answers no row ({len(content)} characters, fenced={content.lstrip().startswith('`')})",
         )
 
-    items = _align_indexed_items(parsed, len(transactions))
-    if not any(items):
-        logger.warning("transaction classification answer dropped", rows=len(transactions), items=len(parsed))
     return [_proposal_from_item(item) for item in _normalize_scale(items)]
 
 

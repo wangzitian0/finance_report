@@ -300,15 +300,24 @@ export function ConflictResolutionDialog({ isOpen, onClose, duplicateCandidates,
   );
 }
 
-export function SourceEnvelopeConfirmation({ requiresEnvelopeConfirmation, requiresOtherSourceReview, sourceMissingFacts, missingFactLabels, envelopeDraft, onDraftChange, custodyAccounts, onConfirm, isPending, reviewedEnvelope, onCreateAccount, isCreatingAccount = false, defaultAccountName = "" }: {
-  requiresEnvelopeConfirmation: boolean; requiresOtherSourceReview: boolean; sourceMissingFacts: string[]; missingFactLabels: Record<string, string>; envelopeDraft: EnvelopeDraft; onDraftChange: (u: (p: EnvelopeDraft) => EnvelopeDraft) => void; custodyAccounts: CustodyAccount[]; onConfirm: () => void; isPending: boolean; reviewedEnvelope?: unknown | null; onCreateAccount?: (name: string) => void; isCreatingAccount?: boolean; defaultAccountName?: string;
+/** Whether the name of an account states this account number, as in "Bank ••1234". */
+export function carriesAccountNumber(name: string, number: string): boolean {
+  const wanted = number.toUpperCase();
+  // "xx1234", "XXXX1234" and a full number, also grouped as "001-900-1234", name the account that ends so.
+  const words = name.toUpperCase().replace(/(\d)[- ](?=\d)/g, "$1").split(/[^0-9A-Z]+/);
+  return words.some((word) => word.endsWith(wanted) && /^[X\d]*$/.test(word.slice(0, -wanted.length)));
+}
+
+export function SourceEnvelopeConfirmation({ requiresEnvelopeConfirmation, requiresOtherSourceReview, sourceMissingFacts, missingFactLabels, envelopeDraft, onDraftChange, custodyAccounts, onConfirm, isPending, reviewedEnvelope, onCreateAccount, isCreatingAccount = false, defaultAccountName = "", accountNumber = "" }: {
+  requiresEnvelopeConfirmation: boolean; requiresOtherSourceReview: boolean; sourceMissingFacts: string[]; missingFactLabels: Record<string, string>; envelopeDraft: EnvelopeDraft; onDraftChange: (u: (p: EnvelopeDraft) => EnvelopeDraft) => void; custodyAccounts: CustodyAccount[]; onConfirm: () => void; isPending: boolean; reviewedEnvelope?: unknown | null; onCreateAccount?: (name: string) => void; isCreatingAccount?: boolean; defaultAccountName?: string; accountNumber?: string;
 }) {
   const [newAccountName, setNewAccountName] = useState(defaultAccountName);
   const targetCurrency = envelopeDraft.currency.trim().toUpperCase();
   const matchingCustodyAccounts = targetCurrency
     ? custodyAccounts.filter((a) => a.currency?.toUpperCase() === targetCurrency)
     : custodyAccounts;
-  const canCreateAccount = Boolean(onCreateAccount) && matchingCustodyAccounts.length === 0;
+  // With nothing selected, the statement can be of an account that does not exist yet.
+  const canCreateAccount = Boolean(onCreateAccount) && (matchingCustodyAccounts.length === 0 || !envelopeDraft.accountId);
   const needsInstitution = sourceMissingFacts.includes("institution");
   const isComplete = (!needsInstitution || Boolean(envelopeDraft.institution?.trim())) && Boolean(envelopeDraft.accountId && envelopeDraft.currency && envelopeDraft.periodStart && envelopeDraft.periodEnd && envelopeDraft.openingBalance && envelopeDraft.closingBalance && envelopeDraft.rationale.trim());
   const missingText = sourceMissingFacts.map((f) => missingFactLabels[f] || f).join(", ");
@@ -335,7 +344,9 @@ export function SourceEnvelopeConfirmation({ requiresEnvelopeConfirmation, requi
                 <span className="block text-xs text-muted">
                   {custodyAccounts.length === 0
                     ? `You have no asset account yet. Create one for this statement${targetCurrency ? ` in ${targetCurrency}` : ""}.`
-                    : `No ${targetCurrency} asset account exists yet. Create one for this statement in ${targetCurrency}.`}
+                    : matchingCustodyAccounts.length === 0
+                      ? `No ${targetCurrency} asset account exists yet. Create one for this statement in ${targetCurrency}.`
+                      : `Select the account of this statement${accountNumber ? ` (number ending ${accountNumber})` : ""} above, or create it.`}
                 </span>
                 <span className="mt-2 flex gap-2">
                   <input id="new-custody-account-name" aria-label="New account name" value={newAccountName} onChange={(e) => setNewAccountName(e.target.value)} className="input w-full" placeholder="e.g., DBS Savings" />
