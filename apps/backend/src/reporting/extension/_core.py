@@ -34,7 +34,6 @@ from src.pricing import (
     get_average_rate,
     get_exchange_rate,
 )
-from src.reporting.extension.internal_transfer import _internal_transfer_adjustment
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _combine_provenance,
@@ -223,7 +222,6 @@ async def _distinct_ledger_currencies(
     as_of_date: date,
     *,
     start_date: date | None = None,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
 ) -> set[str]:
     return await distinct_active_ledger_currencies(
         db,
@@ -231,7 +229,6 @@ async def _distinct_ledger_currencies(
         account_types,
         as_of_date,
         start_date=start_date,
-        excluded_entry_ids=excluded_entry_ids,
     )
 
 
@@ -318,15 +315,9 @@ async def _aggregate_net_income_sql(
     fx_warnings: list[FxWarning] | None = None,
 ) -> tuple[Decimal, Decimal]:
     """Aggregate net income and spot-vs-average translation variance using period-average FX rates."""
-    transfer_adjustment = await _internal_transfer_adjustment(
-        db, user_id, target_currency, as_of_date, start_date=start_date
-    )
-    excluded_entry_ids = transfer_adjustment.excluded_entry_ids
     pnl_types = (AccountType.INCOME, AccountType.EXPENSE)
 
-    currencies = await _distinct_ledger_currencies(
-        db, user_id, pnl_types, as_of_date, start_date=start_date, excluded_entry_ids=excluded_entry_ids
-    )
+    currencies = await _distinct_ledger_currencies(db, user_id, pnl_types, as_of_date, start_date=start_date)
     if not currencies:
         return Decimal("0"), Decimal("0")
 
@@ -356,7 +347,6 @@ async def _aggregate_net_income_sql(
         user_id,
         as_of_date,
         start_date=start_date,
-        excluded_entry_ids=excluded_entry_ids,
     )
 
     net_income = Decimal("0")
@@ -373,8 +363,6 @@ async def _aggregate_net_income_sql(
             raise ReportError(f"Missing spot FX rate for {currency_upper}/{target_currency} - data consistency error")
         net_income_spot += sign * _restate_unrounded(row.total, spot_rate)
 
-    net_income -= transfer_adjustment.fee_total
-    net_income_spot -= transfer_adjustment.fee_total
     return net_income, net_income_spot - net_income
 
 
@@ -391,8 +379,6 @@ async def _aggregate_equity_translation_variance_sql(
     """Compute translation variance on equity contributions and non-base foreign-currency lines (#2664, #3380)."""
     target = target_currency.upper()
     effective_base = require_base_currency(base_currency)
-    transfer_adjustment = await _internal_transfer_adjustment(db, user_id, target_currency, as_of_date)
-    excluded_entry_ids = transfer_adjustment.excluded_entry_ids
 
     all_rows = await list_foreign_currency_translation_lines(
         db, user_id, target, as_of_date, base_currency=effective_base
@@ -400,8 +386,6 @@ async def _aggregate_equity_translation_variance_sql(
     rows = []
     needed_currencies: set[str] = set()
     for row in all_rows:
-        if row.account_type in (AccountType.INCOME, AccountType.EXPENSE) and row.journal_entry_id in excluded_entry_ids:
-            continue
         curr = row.currency.upper()
         entry_base = (row.base_currency or effective_base).upper()
         if curr == entry_base:

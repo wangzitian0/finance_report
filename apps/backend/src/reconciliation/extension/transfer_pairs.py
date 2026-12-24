@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -73,6 +73,13 @@ async def persist_transfer_pairs(
         if (txn := txns_by_id.get(disp.atomic_txn_id)) is not None
     }
     persisted: list[ReconciliationTransferPair] = []
+    # A pair ends when one of its sides leaves the books. The other side is then free for a new pair.
+    await db.execute(
+        delete(ReconciliationTransferPairLeg).where(
+            ReconciliationTransferPairLeg.disposition_id.in_({disposition.id for _, disposition in rows}),
+            ReconciliationTransferPairLeg.pair_id.not_in(_current_pair_ids()),
+        )
+    )
 
     for pair in pairs:
         out_leg, in_leg = by_entry.get(pair.out_entry.id), by_entry.get(pair.in_entry.id)

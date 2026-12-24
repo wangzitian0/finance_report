@@ -19,7 +19,6 @@ from src.pricing import (
 )
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data import FxRate
-from src.reconciliation.orm.fx_conversion import FxConversion
 from src.reporting import generate_annualized_income_schedule
 from src.reporting.extension.reporting_calc import income_bucket
 from tests.reporting._report_fixtures import post_lines, post_pair, seed_accounts, seed_fx_rates
@@ -207,20 +206,15 @@ async def test_annualized_schedule_falls_back_to_account_currency_and_skips_rest
     assert exc.value.status_code == 400
 
 
-async def test_annualized_schedule_excludes_fx_reval_internal_transfers_and_derives_readonly_fx(
-    db: AsyncSession, test_user
-) -> None:
-    """Annualized income excludes FX_REVALUATION and matched internal transfers while deriving FX read-only."""
-    sgd_bank, usd_bank, gbp_bank, salary, bonus_gbp, transfer_div_in, transfer_out = await seed_accounts(
+async def test_annualized_schedule_excludes_fx_reval_and_derives_readonly_fx(db: AsyncSession, test_user) -> None:
+    """Annualized income excludes FX_REVALUATION and derives FX read-only."""
+    sgd_bank, gbp_bank, salary, bonus_gbp = await seed_accounts(
         db,
         test_user.id,
         ("SGD Bank Ann", AccountType.ASSET, "SGD"),
-        ("USD Bank Ann", AccountType.ASSET, "USD"),
         ("GBP Bank Ann", AccountType.ASSET, "GBP"),
         ("Salary Income", AccountType.INCOME, "SGD"),
         ("Annual Bonus", AccountType.INCOME, "GBP"),
-        ("Dividend Income", AccountType.INCOME, "USD"),
-        ("Transfer Clearing Out", AccountType.EXPENSE, "SGD"),
     )
     # Seed only USD->SGD and GBP->USD so GBP->SGD must be bridged read-only without persisting new FxRate rows.
     await seed_fx_rates(
@@ -251,44 +245,6 @@ async def test_annualized_schedule_excludes_fx_reval_internal_transfers_and_deri
         "100.00",
         currency="GBP",
         fx_rate=Decimal("1.620000"),
-    )
-    in_e = await post_pair(
-        db,
-        test_user.id,
-        date(2026, 5, 2),
-        "Transfer IN USD",
-        usd_bank,
-        transfer_div_in,
-        "500.00",
-        currency="USD",
-        fx_rate=Decimal("1.350000"),
-    )
-    out_e = await post_pair(
-        db,
-        test_user.id,
-        date(2026, 5, 2),
-        "Transfer OUT SGD",
-        transfer_out,
-        sgd_bank,
-        "675.00",
-        currency="SGD",
-    )
-    db.add(
-        FxConversion(
-            user_id=test_user.id,
-            from_account_id=sgd_bank.id,
-            to_account_id=usd_bank.id,
-            amount_from=Decimal("675.00"),
-            currency_from="SGD",
-            amount_to=Decimal("500.00"),
-            currency_to="USD",
-            rate=Decimal("1.350000"),
-            fee=Decimal("0.00"),
-            fee_currency="SGD",
-            conversion_date=date(2026, 5, 2),
-            from_journal_entry_id=out_e.id,
-            to_journal_entry_id=in_e.id,
-        )
     )
     await db.commit()
     fx_count_before = await db.scalar(select(func.count(FxRate.id)))
