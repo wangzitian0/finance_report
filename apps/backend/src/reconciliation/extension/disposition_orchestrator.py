@@ -45,7 +45,6 @@ from src.extraction import (
     emit_disposition_trace_records_many,
     ensure_txn_source_document_links,
     get_current_statement_extraction_result,
-    has_approved_statement_on,
     intent_matches_counter_account,
     legacy_entry_txn_ids,
     mark_statement_economic_review_required,
@@ -415,40 +414,6 @@ async def post_named_transfer_legs(
         if pairs:
             await persist_transfer_pairs(db, pairs, base_currency=resolved_base_currency)
     return matches
-
-
-async def post_waiting_legs(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    postings: Sequence[tuple[NamedTransfer, AccountLike]],
-    accepted_by: Literal["user", "system"],
-    base_currency: str,
-    fx_rate_provider: ExchangeRateLookup = get_exchange_rate,
-    fx_rate_error: type[Exception] = PricingError,
-) -> dict[UUID, ReconciliationMatch]:
-    """Post to Processing each row whose named account has an approved statement for the row's day.
-
-    That statement moves the account, so the row does not. Returns the legs by row id. A row without one is posted
-    as usual.
-    """
-    named = [
-        item
-        for item, account in postings
-        if await has_approved_statement_on(db, user_id=user_id, account=account, day=item.transaction.txn_date)
-    ]
-    if not named:
-        return {}
-    legs = await post_named_transfer_legs(
-        db,
-        user_id=user_id,
-        named=named,
-        accepted_by=accepted_by,
-        base_currency=base_currency,
-        fx_rate_provider=fx_rate_provider,
-        fx_rate_error=fx_rate_error,
-    )
-    return {leg.atomic_txn_id: leg for leg in legs}
 
 
 async def _applied_classifications(
@@ -1041,35 +1006,9 @@ async def orchestrate_statement_disposition(
                 review_reasons=normalized_reasons,
             )
 
-    waiting = await post_waiting_legs(
-        db,
-        user_id=user_id,
-        postings=[
-            (
-                NamedTransfer(
-                    transaction=txn,
-                    category=decision.category or decision.intent.value,
-                    score=int((proposal.confidence or 0) * 100),
-                    decided_by_user=proposal.origin is IntentProposalOrigin.MANUAL_ADJUDICATION,
-                ),
-                counter_account,
-            )
-            for txn, proposal, decision, counter_account, _transaction in planned
-            if decision.should_apply
-            and proposal is not None
-            and counter_account is not None
-            and counter_account.id != preloaded_bank_account.id
-        ],
-        accepted_by="system",
-        base_currency=resolved_base_currency,
-        fx_rate_provider=fx_rate_provider,
-        fx_rate_error=fx_rate_error,
-    )
-    legs_posted += len(waiting)
-
     requests: list[StatementEntryRequest] = []
     for txn, proposal, decision, counter_account, _transaction in planned:
-        if decision.status is DispositionStatus.ALREADY_COVERED or txn.id in waiting:
+        if decision.status is DispositionStatus.ALREADY_COVERED:
             continue
         if not decision.should_apply:
             raise RuntimeError("Disposition command reached application without enforce authority")

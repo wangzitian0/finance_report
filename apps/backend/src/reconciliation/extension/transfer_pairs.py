@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, delete, func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -108,7 +108,6 @@ async def persist_transfer_pairs(
             created_at=now,
             updated_at=now,
         )
-        await _delete_broken_pairs(db, (out_disp.id, in_disp.id))
         try:
             async with db.begin_nested():
                 db.add_all(
@@ -147,21 +146,6 @@ def _current_pair_ids() -> Select[tuple[UUID]]:
         .group_by(ReconciliationTransferPairLeg.pair_id)
         .having(func.count() == 2)
     )
-
-
-async def _delete_broken_pairs(db: AsyncSession, disposition_ids: Sequence[UUID]) -> None:
-    """Delete the pairs of these legs whose other leg was superseded: a leg can be in one pair only."""
-    broken = list(
-        await db.scalars(
-            select(ReconciliationTransferPairLeg.pair_id).where(
-                ReconciliationTransferPairLeg.disposition_id.in_(disposition_ids),
-                ReconciliationTransferPairLeg.pair_id.not_in(_current_pair_ids()),
-            )
-        )
-    )
-    if broken:
-        await db.execute(delete(ReconciliationTransferPairLeg).where(ReconciliationTransferPairLeg.pair_id.in_(broken)))
-        await db.execute(delete(ReconciliationTransferPair).where(ReconciliationTransferPair.id.in_(broken)))
 
 
 async def paired_transfer_entry_ids(db: AsyncSession, *, user_id: UUID) -> set[UUID]:

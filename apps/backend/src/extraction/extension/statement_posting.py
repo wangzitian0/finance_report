@@ -1344,32 +1344,6 @@ async def try_auto_post_statement_opening_balance(
     return changed
 
 
-async def has_approved_statement_on(db: AsyncSession, *, user_id: UUID, account: AccountLike, day: date) -> bool:
-    """Whether an approved statement of this cash or card account covers ``day``."""
-    if account.type not in (AccountType.ASSET, AccountType.LIABILITY) or account.is_system:
-        return False
-    if _is_non_cash_securities_account(account):
-        return False
-    primary = await db.scalar(
-        select(StatementSummary.id)
-        .where(
-            StatementSummary.user_id == user_id,
-            StatementSummary.account_id == account.id,
-            StatementSummary.status == BankStatementStatus.APPROVED,
-            StatementSummary.period_start <= day,
-            StatementSummary.period_end >= day,
-        )
-        .limit(1)
-    )
-    if primary is not None:
-        return True
-    # A secondary currency bucket of a multi-currency statement is no statement's primary account.
-    buckets = await _secondary_chain_statements_for_account(
-        db, user_id=user_id, account=account, statuses=(BankStatementStatus.APPROVED,)
-    )
-    return any(s.period_start <= day <= s.period_end for s in buckets if s.period_start and s.period_end)
-
-
 async def try_auto_approve_high_confidence_statement(
     db: AsyncSession,
     statement_id: UUID,
