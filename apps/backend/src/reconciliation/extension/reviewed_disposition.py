@@ -48,6 +48,8 @@ from src.reconciliation.base import (
     ReviewedDispositionLeg,
     ReviewedSplitCommand,
 )
+from src.reconciliation.extension.counterpart import replace_stand_in_bookings
+from src.reconciliation.extension.matching import acquire_matching_run_lock
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 
 # A split leg that moves a balance-sheet account states what moved it on the line, because the transaction as a whole
@@ -234,11 +236,16 @@ async def submit_reviewed_disposition(
     The counter side is one account, or the legs of a split. A row whose entry was voided can be decided again,
     with the same answer or another one.
 
-    Follows the global lock order: StatementSummary -> AtomicTransaction ->
+    A counter side on the user's own account can be money that the account's own row booked before as a stand-in;
+    that booking then gives way to this entry.
+
+    Follows the global lock order: StatementSummary -> matching run -> AtomicTransaction ->
     ReconciliationMatch -> Account (FOR KEY SHARE on Account so concurrent
     postings to one shared counter account never deadlock, #3055).
     """
     await lock_effective_transaction_statements(db, user_id, transaction_id)
+    # The other account's row may change below. A matching run takes its lock and then the rows.
+    await acquire_matching_run_lock(db, user_id=user_id)
     txn = await lock_effective_atomic_transaction(db, user_id, transaction_id)
     if txn is None:
         raise ResourceNotFoundError("Transaction not found")
@@ -360,7 +367,7 @@ async def submit_reviewed_disposition(
     try:
         from src.platform import require_base_currency
 
-        return await create_entry_from_txn(
+        entry = await create_entry_from_txn(
             db,
             txn,
             user_id=user_id,
@@ -375,3 +382,7 @@ async def submit_reviewed_disposition(
         )
     except ValueError as exc:
         raise ReviewedDispositionError(str(exc)) from exc
+    await replace_stand_in_bookings(
+        db, user_id=user_id, entries=[entry], counter_accounts=[counter_account, *split_accounts]
+    )
+    return entry

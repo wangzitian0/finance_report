@@ -62,13 +62,14 @@ from src.ledger import (
 )
 from src.portfolio import find_matching_posted_investment_trade_entry_id, has_matching_posted_investment_trade
 from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
+from src.reconciliation.extension.counterpart import replace_stand_in_bookings
 from src.reconciliation.extension.disposition_orchestrator import (
     NamedTransfer,
     anchor_matched_investment_trades,
     applied_rows_the_policy_accepts,
     post_named_transfer_legs,
 )
-from src.reconciliation.extension.matching import acquire_matching_run_lock, match_rows_with_hand_entries
+from src.reconciliation.extension.matching import acquire_matching_run_lock, match_rows_with_booked_entries
 from src.reconciliation.extension.repository import (
     posted_statement_source_ids,
     rows_awaiting_a_match_decision,
@@ -363,8 +364,8 @@ async def auto_fill_default_statement_dispositions(
     if not unmatched_txns:
         return 0
     base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
-    # Before a row is filled, look for it among the entries the person typed in (the rows are locked by now).
-    matched = await match_rows_with_hand_entries(
+    # Before a row is filled, look for its money in the books (the rows are locked by now).
+    matched = await match_rows_with_booked_entries(
         db, user_id=user_id, transactions=unmatched_txns, currency=base_currency
     )
     # While a row of the statement waits for that decision, nothing is filled: the entry may turn out to be
@@ -575,6 +576,7 @@ async def auto_fill_default_statement_dispositions(
         existing_decisions = await repo.current_decisions(
             scope, [item.trace_bundle[3].lineage for item in planned_items]
         )
+        live = await posted_entry_txn_ids(db, user_id, [item.txn.id for item in planned_items])
         for item in planned_items:
             current_decision = existing_decisions.get(item.trace_bundle[3].lineage)
             if current_decision is not None:
@@ -592,14 +594,12 @@ async def auto_fill_default_statement_dispositions(
                         raise ReviewedDispositionError(
                             "Reviewed disposition is incompatible with the already-recorded decision"
                         )
-                    idempotent_settlements.append((item.txn.id, item.accepted_id, "user"))
-                    continue
+                    # The system voids the entry of a row when a statement is rejected, or when another account's
+                    # entry held the row's money and is gone. The same decision then posts the row again.
+                    if item.txn.id in live:
+                        idempotent_settlements.append((item.txn.id, item.accepted_id, "user"))
+                        continue
             new_items.append(item)
-
-        if idempotent_settlements:
-            existing_idem = await posted_entry_txn_ids(db, user_id, [txn_id for txn_id, _, _ in idempotent_settlements])
-            if len(existing_idem) != len(idempotent_settlements):
-                raise RuntimeError("Recorded reviewed disposition is missing its source journal entry")
 
         if new_items:
             new_txn_ids = [item.txn.id for item in new_items]
@@ -636,7 +636,7 @@ async def auto_fill_default_statement_dispositions(
                 )
                 for item, records in zip(new_items, emitted_bundles, strict=True)
             ]
-            await create_entries_from_txns(
+            entries = await create_entries_from_txns(
                 db,
                 requests,
                 user_id=user_id,
@@ -649,6 +649,12 @@ async def auto_fill_default_statement_dispositions(
                 trace_emitter=dependencies.trace_emitter,
             )
             resolved_count += len(new_items)
+            await replace_stand_in_bookings(
+                db,
+                user_id=user_id,
+                entries=entries,
+                counter_accounts=[item.counter_account for item in new_items],
+            )
 
         if matched_trade_anchors:
             await anchor_matched_investment_trades(

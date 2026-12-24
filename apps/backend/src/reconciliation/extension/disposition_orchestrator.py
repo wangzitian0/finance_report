@@ -87,9 +87,11 @@ from src.portfolio import find_matching_posted_investment_trade_entry_id
 from src.pricing import ExchangeRateLookup, PricingError, get_exchange_rate
 from src.reconciliation.base.processing_summary import ProcessingTransferSummary
 from src.reconciliation.base.repository import ReconciliationRepository
+from src.reconciliation.base.stand_in import is_fallback_account
+from src.reconciliation.extension.counterpart import replace_stand_in_bookings
 from src.reconciliation.extension.matching import (
     accepted_transfer_txn_ids,
-    match_rows_with_hand_entries,
+    match_rows_with_booked_entries,
     sync_reconciliation_matches_journal_entry_links_batch,
 )
 from src.reconciliation.extension.phases.transfer_detection import post_transfer_leg
@@ -529,22 +531,9 @@ def _is_misc_counter_account(account: AccountLike | None) -> bool:
     return account is not None and "misc" in account.name.strip().lower()
 
 
-def _is_generic_fallback_counter_account(account: AccountLike | None) -> bool:
-    if account is None:
-        return False
-    normalized = account.name.strip().casefold()
-    return (
-        normalized == "general expense"
-        or normalized.startswith("general expense (")
-        or normalized == "general income"
-        or normalized.startswith("general income (")
-        or account.code in {"GENERAL-EXPENSE", "GENERAL-INCOME", "UNCLASSIFIED"}
-    )
-
-
 def _is_generic_fallback_proposal(proposal: IntentProposal, counter_account: AccountLike | None) -> bool:
     category = (proposal.category or "").strip().casefold()
-    return category in _GENERIC_FALLBACK_CATEGORIES or _is_generic_fallback_counter_account(counter_account)
+    return category in _GENERIC_FALLBACK_CATEGORIES or is_fallback_account(counter_account)
 
 
 async def anchor_matched_investment_trades(
@@ -692,12 +681,12 @@ async def orchestrate_statement_disposition(
     post_named_transfers: NamedTransferPoster | None = None,
     fx_rate_provider: ExchangeRateLookup = get_exchange_rate,
     fx_rate_error: type[Exception] = PricingError,
-    compare_with_hand_entries: bool = True,
+    compare_with_books: bool = True,
 ) -> StatementPostingOutcome:
     """Reconciliation's unified disposition orchestrator for approved statements.
 
-    ``compare_with_hand_entries`` is False when a row that was booked before is posted again: whether it is a
-    hand-recorded payment was settled when it was first booked.
+    ``compare_with_books`` is False when a row that was booked before is posted again: whether its money was in the
+    books already was settled when it was first booked.
     """
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
@@ -732,10 +721,10 @@ async def orchestrate_statement_disposition(
     await validate_statement_period_unique(db, statement, user_id, preloaded_bank_account.id)
 
     resolved_base_currency = require_base_currency(base_currency)
-    # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.
+    # Before a row is posted, look for its money in the books, whether or not matching ever ran.
     # An accepted match covers its row; a suggestion holds the approval below.
-    if compare_with_hand_entries:
-        await match_rows_with_hand_entries(
+    if compare_with_books:
+        await match_rows_with_booked_entries(
             db, user_id=user_id, transactions=txns_to_post, currency=resolved_base_currency
         )
     transfer_txn_ids = await exclusions_fn(db, txn_ids)
@@ -1039,6 +1028,9 @@ async def orchestrate_statement_disposition(
         fx_rate_provider=fx_rate_provider,
         fx_rate_error=fx_rate_error,
         trace_emitter=trace_emitter,
+    )
+    await replace_stand_in_bookings(
+        db, user_id=user_id, entries=entries, counter_accounts=[request.counter_account for request in requests]
     )
     postings = [(entry, request.txn) for entry, request in zip(entries, requests, strict=True)]
     if postings:

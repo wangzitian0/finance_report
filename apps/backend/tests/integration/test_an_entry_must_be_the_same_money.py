@@ -21,7 +21,7 @@ from src.identity.extension.sql import User
 from src.reconciliation.extension.matching import (
     acquire_matching_run_lock,
     execute_matching,
-    match_rows_with_hand_entries,
+    match_rows_with_booked_entries,
 )
 from src.reconciliation.orm.reconciliation import ReconciliationStatus
 from tests.integration.test_user_case_journeys import _account, _approve, _balances, _bank_csv, _get, _upload
@@ -325,7 +325,11 @@ async def test_a_card_receipt_matches_its_part_of_a_payment_that_also_paid_a_fee
 
 
 async def test_a_suggestion_for_the_smaller_part_of_a_split_can_be_accepted(client: AsyncClient) -> None:
-    books = await _paid_from_dbs_in_parts(client, "3000.00", "2000.00", REPAYS_TWO_CARDS)
+    """The person typed the payment in. No statement posted it, so the card's receipt is matched by score."""
+    books = await _books(client)
+    await _manual_entry(
+        client, books, [("DEBIT", "card", "2000.00"), ("DEBIT", "amex", "1000.00"), ("CREDIT", "dbs", "3000.00")]
+    )
     amex = await _statement_of(client, books["amex"], "0.00", "1000.00", [("2026-05-12", "THANK YOU", "", "1000.00")])
     await _run_matching(client)
 
@@ -456,7 +460,7 @@ async def test_a_row_without_a_known_posting_account_is_not_compared(
     db.add(row)
     await db.commit()
 
-    assert await match_rows_with_hand_entries(db, user_id=test_user.id, transactions=[row], currency="SGD") == []
+    assert await match_rows_with_booked_entries(db, user_id=test_user.id, transactions=[row], currency="SGD") == []
 
 
 async def test_a_category_correction_posts_the_row_again_whatever_was_typed_in_since(client: AsyncClient) -> None:

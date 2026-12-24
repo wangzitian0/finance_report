@@ -220,7 +220,7 @@ def compose_correction_callbacks() -> dict[str, Any]:
     # A correction posts a booked row again, so it does not ask again whether the row is a hand-recorded payment.
     deps = replace(
         compose_statement_posting_dependencies(DispositionMode.ENFORCE),
-        disposition_orchestrator=partial(orchestrate_statement_disposition, compare_with_hand_entries=False),
+        disposition_orchestrator=partial(orchestrate_statement_disposition, compare_with_books=False),
     )
     return {
         "supersede_transfer_legs": lambda db, uid, tid, rsn: supersede_transaction_transfer_legs(

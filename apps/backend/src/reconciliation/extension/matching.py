@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import JournalEntrySourceType
+from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.extraction import (
     AtomicTransactionView,
     get_atomic_transaction_user_ids,
@@ -393,7 +393,7 @@ def _pattern_scores(
     return get_cached_pattern_score
 
 
-async def match_rows_with_hand_entries(
+async def match_rows_with_booked_entries(
     db: AsyncSession,
     *,
     user_id: UUID,
@@ -401,12 +401,14 @@ async def match_rows_with_hand_entries(
     currency: str,
     repository: ReconciliationRepository | None = None,
 ) -> list[ReconciliationMatch]:
-    """Look for rows that are about to be posted among the entries the person typed in.
+    """Look for rows that are about to be posted in the books: their money may be there already.
 
-    The system posts a statement row only after this. It is the matching run's own comparison, limited to these rows
-    and hand-recorded entries, with no model call: an auto-accepted match covers its row, and a suggestion holds the
-    approval. A row that has a match already, a rejected one too, has had its answer. A row is compared only with
-    entries that move the account it will be posted to; a row whose account is not known yet is not compared.
+    The system posts a statement row only after this. It looks at two kinds of entry, with no model call. An entry
+    that the row of another account posted, and that names this row's account, covers the row (the counterpart
+    phase). An entry that the person typed in is compared as the matching run compares it: an auto-accepted match
+    covers its row, and a suggestion holds the approval. A row that has a match already, a rejected one too, has had
+    its answer. A row is compared only with entries that move the account it will be posted to; a row whose account
+    is not known yet is not compared.
     """
     if not transactions:
         return []
@@ -415,11 +417,19 @@ async def match_rows_with_hand_entries(
     window = timedelta(days=config.date_days)
     dates = [txn.txn_date for txn in transactions]
     bounds = {"user_id": user_id, "start_date": min(dates) - window, "end_date": max(dates) + window}
-    if not await repo.list_journal_candidates(**bounds, source_types=HAND_RECORDED):
+    compared = (*HAND_RECORDED, *STATEMENT_SOURCE_TYPES)
+    amounts = {txn.amount for txn in transactions}
+
+    def _may_hold_a_row(entry: JournalEntryLike) -> bool:
+        return entry.source_type in HAND_RECORDED or (
+            entry.source_id is not None and any(line.amount in amounts for line in entry.lines)
+        )
+
+    if not any(_may_hold_a_row(e) for e in await repo.list_journal_candidates(**bounds, source_types=compared)):
         return []
     # A match claims its entry. Take the matching run's lock, then read again, so two claims cannot cross.
     await acquire_matching_run_lock(db, user_id=user_id)
-    entries = await repo.list_journal_candidates(**bounds, source_types=HAND_RECORDED)
+    entries = await repo.list_journal_candidates(**bounds, source_types=compared)
     answered = await repo.transactions_with_a_match([txn.id for txn in transactions])
     account_ids = await statement_account_ids(db, transactions, user_id=user_id)
     rows = [txn for txn in transactions if txn.id in account_ids and txn.id not in answered]
@@ -435,7 +445,22 @@ async def match_rows_with_hand_entries(
         account_ids=account_ids,
         claims=await repo.load_entry_claims(user_id=user_id, entries=entries),
     )
-    matches = await _match_against_books(db, rows, set(), context, repo, user_id)
+    # Imported here so phase modules can import this module's typed helpers without a cycle.
+    from src.reconciliation.extension.phases import run_counterpart_phase
+
+    matched_txn_ids: set[UUID] = set()
+    matches = await run_counterpart_phase(
+        db,
+        transactions=rows,
+        matched_txn_ids=matched_txn_ids,
+        context=context,
+        repository=repo,
+        user_id=user_id,
+    )
+    # Only a hand-recorded entry is compared by score. A statement's own posting of another row is not this row's.
+    hand_recorded = [entry for entry in entries if entry.source_type in HAND_RECORDED]
+    by_hand = replace(context, get_candidates_for_date=_candidates_by_date(hand_recorded, config))
+    matches.extend(await _match_against_books(db, rows, matched_txn_ids, by_hand, repo, user_id))
     await db.flush()
     await sync_reconciliation_matches_journal_entry_links_batch(
         db, matches, user_id=user_id, known_candidates=context.entries_by_id
@@ -444,7 +469,7 @@ async def match_rows_with_hand_entries(
         record_reconciliation_match_outcome(outcome=match.status.value)
     if matches:
         logger.info(
-            "Rows matched to hand-recorded entries before posting",
+            "Rows matched to booked entries before posting",
             user_id=str(user_id),
             rows=len(rows),
             matched=len(matches),
@@ -586,10 +611,20 @@ async def execute_matching(
         claims=claims,
     )
 
-    from src.reconciliation.extension.phases import run_transfer_detection_phase
+    from src.reconciliation.extension.phases import run_counterpart_phase, run_transfer_detection_phase
 
     # Journal evidence is authoritative; keyword-based transfer detection is
     # only a fallback for transactions left without a disposition.
+    matches.extend(
+        await run_counterpart_phase(
+            db,
+            transactions=transactions,
+            matched_txn_ids=matched_txn_ids,
+            context=context,
+            repository=repo,
+            user_id=user_id,
+        )
+    )
     matches.extend(await _match_against_books(db, transactions, matched_txn_ids, context, repo, user_id))
 
     matches.extend(
