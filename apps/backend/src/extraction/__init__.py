@@ -30,7 +30,6 @@ from src.extraction.base.issue_codes import (
     classify_run_failure_code,
     classify_statement_issue_codes,
 )
-from src.extraction.base.events import StatementApproved
 from src.extraction.base.disposition import (
     DispositionCommand,
     DispositionContext,
@@ -476,7 +475,6 @@ __all__ = [
     "brokerage_payload_from_statement",
     "AUTO_ACCEPT_POLICY_VERSION",
     "DispositionTraceInput",
-    "StatementApproved",
     "StatementEntryRequest",
     "active_run_kinds",
     "approve_statement_workflow",

@@ -1,17 +1,11 @@
-"""``platform.base`` — the pure core: the event record + the bus/repo ports.
+"""``platform.base`` — the pure core: domain errors, response schemas and value checks.
 
 No I/O, no ORM, no session: this layer never imports the package's own
-``extension`` layer (the gate enforces it). It holds :class:`DomainEvent` (the
-frozen event record), the :class:`EventBus` *port* + :class:`SubscriberRegistry`
-(pure routing state), and the :class:`OutboxRepository` *port* — the abstract
-contracts the concrete ``extension`` adapters satisfy (dependency inversion).
-Consumer packages (e.g. ``counter``) depend on these ports, never on the
-adapters.
+``extension`` layer (the gate enforces it).
 """
 
 from __future__ import annotations
 
-from src.platform.base.bus import EventBus, EventHandler, SubscriberRegistry
 from src.platform.base.currency import require_base_currency
 from src.platform.base.errors import (
     BadGatewayError,
@@ -31,9 +25,7 @@ from src.platform.base.errors import (
     extract_pg_sqlstate,
     is_unique_violation,
 )
-from src.platform.base.event import DomainEvent
 from src.platform.base.href import validate_internal_action_href
-from src.platform.base.outbox import Outbox, OutboxRepository, OutboxRow
 from src.platform.base.schemas import (
     BaseResponse,
     CurrencyCode,
@@ -54,24 +46,17 @@ __all__ = [
     "ContentTooLargeError",
     "CurrencyCode",
     "DomainError",
-    "DomainEvent",
-    "EventBus",
-    "EventHandler",
     "ForbiddenError",
     "GatewayTimeoutError",
     "InternalServiceError",
     "ListResponse",
     "MoneyAmount",
     "NonNegativeMoneyAmount",
-    "Outbox",
-    "OutboxRepository",
-    "OutboxRow",
     "Percent",
     "PreconditionFailedError",
     "Quantity",
     "ResourceNotFoundError",
     "ServiceUnavailableError",
-    "SubscriberRegistry",
     "TooManyRequestsError",
     "UnauthorizedError",
     "ValidationFailedError",

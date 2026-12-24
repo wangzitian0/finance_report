@@ -1,23 +1,15 @@
-"""``StatementPriceObservation`` — pricing's store for ingested statement prices (#1642).
+"""``StatementPriceObservation`` — the ``statement_price_observations`` table.
 
-The event-fed, id-referenced copy of a statement-extracted unit price
-(boundary ruling 4, #1610): the authoritative document-fact stays in
-``extraction``; pricing keeps its own denormalized row so ``resolve()`` can
-treat statement prices as first-class candidates without ever joining into
-extraction's write model. The table follows the wide-table projection
-contract (``common/meta/migration-standard.md``):
+No code writes the table: the event ingest that was to fill it had no producer
+and is deleted. ``SqlObservationRepository`` still reads it as the statement
+source of ``resolve()``. A later change can drop the table with a migration and
+remove that read.
 
-- **event-fed** — only the ``PriceObserved`` ingest subscriber
-  (``extension/ingest.py``) writes it; rebuildable by replaying events.
-- **idempotent** — ``source_observation_id`` (the extraction fact id, the
-  event's natural dedup key) is UNIQUE, so at-least-once redelivery cannot
-  duplicate a row.
 - **zero FK** — ``user_id``/``source_observation_id`` are plain ids carried
-  as provenance (Decision B, #1416): no shared transaction, no FK into
-  another domain's tables.
+  as provenance (Decision B, #1416).
+- **idempotent** — ``source_observation_id`` is UNIQUE.
 - **bitemporal** — ``as_of`` (which day the price belongs to) vs
-  ``observed_at`` (when extraction learned it); a late backfill is a new row,
-  never a rewrite (Axiom A: append-only, no updates or deletes).
+  ``observed_at`` (when the fact was learned).
 """
 
 from __future__ import annotations
@@ -34,7 +26,7 @@ from src.database import Base
 
 
 class StatementPriceObservation(Base):
-    """One ingested copy of a statement-extracted unit price (append-only)."""
+    """One statement-extracted unit price (append-only)."""
 
     __tablename__ = "statement_price_observations"
     __table_args__ = (
@@ -55,11 +47,11 @@ class StatementPriceObservation(Base):
     value: Mapped[Decimal] = mapped_column(DECIMAL(18, 6), nullable=False)
     currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     as_of: Mapped[date] = mapped_column(Date, nullable=False)
-    #: When extraction learned the fact (the event's ``occurred_at``).
+    #: When extraction learned the fact.
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    #: Provenance + dedup key: the extraction-side fact id the event announced.
+    #: Provenance + dedup key: the extraction-side fact id.
     source_observation_id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    #: When pricing ingested the copy (relay dispatch time, not fact time).
+    #: When the row was written (not the fact time).
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
