@@ -1,6 +1,4 @@
-from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import uuid4
 
 import pytest
 
@@ -8,7 +6,6 @@ from src.audit.money import Currency, CurrencyMismatchError, Money
 from src.audit.money.adopt import balance_check
 from src.extraction.base.validation import validate_balance_per_currency
 from src.extraction.orm.statement_summary import StatementSummary
-from src.reconciliation.extension.fx_transfer import TransferLeg
 
 pytestmark = pytest.mark.no_db
 
@@ -43,13 +40,7 @@ def test_money_adoption_boundaries() -> None:
             ],
         }
     )
-    by_ccy, now = {r["currency"]: r for r in result["per_currency"]}, datetime.now(UTC)
-    leg = TransferLeg(
-        user_id=uuid4(), account_id=uuid4(), direction="OUT", amount=Decimal("100.00"), currency="usd", occurred_at=now
-    )
-    other = TransferLeg(
-        user_id=uuid4(), account_id=uuid4(), direction="IN", amount=Decimal("135.00"), currency="SGD", occurred_at=now
-    )
+    by_ccy = {r["currency"]: r for r in result["per_currency"]}
     stmt = StatementSummary()
     stmt.currency_balances = [
         {"currency": "USD", "opening": "100.00", "closing": "150.00"},
@@ -61,8 +52,6 @@ def test_money_adoption_boundaries() -> None:
         by_ccy["USD"]["expected_closing"],
         by_ccy["SGD"]["expected_closing"],
         by_ccy["BTC"]["expected_closing"],
-        leg.money,
-        leg.money.currency,
         len(balances),
         balances.get("USD").closing,
         hasattr(balances, "amount"),
@@ -72,12 +61,10 @@ def test_money_adoption_boundaries() -> None:
         "150.00",
         "250.00",
         "3.00",
-        Money(Decimal("100.00"), "USD"),
-        Currency("USD"),
         2,
         Money(Decimal("150.00"), "USD"),
         False,
         0,
     )
     with pytest.raises(CurrencyMismatchError):
-        _ = leg.money + other.money
+        _ = Money(Decimal("100.00"), "USD") + Money(Decimal("135.00"), "SGD")

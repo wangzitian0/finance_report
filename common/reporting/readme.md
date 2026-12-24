@@ -8,7 +8,7 @@ Balance sheet, income statement, cash flow, and net worth read posted/reconciled
 
 ## Status
 
-`status="active"`, `tier="CODE-ONLY"`. Core modules: `base/{types,l1_registry,report_package_contract,statement_articulation_verifier}.py` and `extension/{_core,balance_sheet,income_statement,cash_flow,net_worth,lineage,internal_transfer,framework_report,package_document,report_traceability,report_package,reporting_snapshot,reporting_calc}.py` (portfolio market valuation basis moved to `src.portfolio`; three-statement hard articulation verifier `verify_three_statement_articulation` lives in `base/statement_articulation_verifier.py`).
+`status="active"`, `tier="CODE-ONLY"`. Core modules: `base/{types,l1_registry,report_package_contract,statement_articulation_verifier}.py` and `extension/{_core,balance_sheet,income_statement,cash_flow,net_worth,lineage,framework_report,package_document,report_traceability,report_package,reporting_snapshot,reporting_calc}.py` (portfolio market valuation basis moved to `src.portfolio`; three-statement hard articulation verifier `verify_three_statement_articulation` lives in `base/statement_articulation_verifier.py`).
 
 ## SSOT: report calculation rules
 
@@ -84,7 +84,7 @@ def consolidate_amount(amount: Decimal, currency: str, target: str, as_of: date)
 
 ### <a id="internal-transfer-net-worth-neutrality"></a>Internal-transfer net-worth neutrality
 
-- Internal own-account transfers cancel to `-fee` (`classify_internal_transfer`). Reporting loads anchored `fx_conversions` rows plus conservative raw-ledger matches (`discover_fx_conversions`), deduplicates unordered entry pairs, and excludes matched legs from income/expense aggregation while attributing holding-period FX moves to unrealized revaluation.
+- Reports look for no transfers of their own. The ledger decides from the whole book which rows are the two sides of one own transfer (`ledger.settle_open_transfers` and the pairing of legs), and books them so that they touch neither income nor spending. Every report reads those entries.
 
 ### Report integrity across account and source lifecycles
 

@@ -16,7 +16,6 @@ from src.audit import JournalEntrySourceType
 from src.ledger.base.read_models import (
     AccountLike,
     AccountView,
-    AssetJournalLegView,
     DividendJournalLineView,
     JournalEntryView,
     JournalLineEntryPairView,
@@ -703,51 +702,6 @@ async def list_non_void_entry_ids_for_transaction(
     return ordered_ids
 
 
-async def list_asset_journal_legs(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    as_of_date: date,
-    start_date: date | None = None,
-) -> list[AssetJournalLegView]:
-    """Return posted/reconciled ASSET-account journal legs up to ``as_of_date``."""
-    stmt = (
-        select(
-            JournalLine.id,
-            JournalLine.account_id,
-            JournalLine.direction,
-            JournalLine.amount,
-            JournalLine.currency,
-            JournalEntry.entry_date,
-            JournalEntry.id,
-        )
-        .join(Account, JournalLine.account_id == Account.id)
-        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-        .where(
-            Account.user_id == user_id,
-            Account.type == AccountType.ASSET,
-            JournalEntry.user_id == user_id,
-            JournalEntry.status.in_((JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)),
-            JournalEntry.entry_date <= as_of_date,
-        )
-    )
-    if start_date is not None:
-        stmt = stmt.where(JournalEntry.entry_date >= start_date)
-    rows = (await db.execute(stmt)).all()
-    return [
-        AssetJournalLegView(
-            line_id=line_id,
-            account_id=account_id,
-            direction=line_dir,
-            amount=amount,
-            currency=currency,
-            entry_date=entry_date,
-            journal_entry_id=entry_id,
-        )
-        for line_id, account_id, line_dir, amount, currency, entry_date, entry_id in rows
-    ]
-
-
 def posted_statement_source_ids_subquery(
     user_id: UUID,
     *,
@@ -955,7 +909,6 @@ __all__ = [
     "list_active_statement_journal_entry_ids",
     "list_anchored_entries_by_ids",
     "list_anchored_non_void_entries_for_transactions",
-    "list_asset_journal_legs",
     "list_custody_accounts",
     "list_dividend_income_lines",
     "list_journal_entries_by_source_id",

@@ -36,7 +36,7 @@ from src.reconciliation.base.reviewed_disposition import (
     ReviewedSplitCommand,
 )
 from src.reconciliation.base.scoring_engine import detect_transfer_pattern
-from src.reconciliation.base.types import FxConversionFact, ReconciliationStatus
+from src.reconciliation.base.types import ReconciliationStatus
 
 __all__ = [
     "AdjustmentValidationError",
@@ -48,7 +48,6 @@ __all__ = [
     "DEFAULT_CONFIG",
     "EntryClaims",
     "EntryCreationError",
-    "FxConversionFact",
     "InvalidCheckActionError",
     "MAX_COMBINATION_CANDIDATES",
     "MatchNotFoundError",

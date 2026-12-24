@@ -29,7 +29,6 @@ from src.reporting.base.income_statement_calculator import calculate_income_stat
 from src.reporting.base.l1_registry import economic_category_line
 from src.reporting.extension._core import _build_account_lines, _load_accounts, _prefetch_fx_rates
 from src.reporting.extension.balance_sheet import _compute_unrealized_fx_gain_loss
-from src.reporting.extension.internal_transfer import _internal_transfer_adjustment
 from src.audit import DataProvenance
 from src.reporting.extension.reporting_calc import (
     ReportError,
@@ -153,9 +152,6 @@ async def generate_income_statement(
     fx_rates = await _prefetch_fx_rates(
         db, fx_needs, "income statement", fx_warnings=fx_warnings, prefetched_cls=PrefetchedFxRates
     )
-    transfer_adjustment = await _internal_transfer_adjustment(
-        db, user_id, target_currency, end_date, start_date=start_date
-    )
 
     if tags:
         wanted = {t.lower() for t in tags}
@@ -166,7 +162,6 @@ async def generate_income_statement(
         }
     else:
         entries_to_include = set(entries_by_id)
-    entries_to_include -= transfer_adjustment.excluded_entry_ids
 
     provenance_inputs_by_account: dict[UUID, list[DataProvenance | None]] = {}
     for entry_id, lines_and_accounts in entries_by_id.items():
@@ -238,37 +233,9 @@ async def generate_income_statement(
             for lines in (income_lines, expense_lines)
         )
 
-    fee_account_name_by_id = {account.id: account.name for account in accounts}
-    for from_account_id, converted_fee in transfer_adjustment.fee_by_account.items():
-        expense_lines.append(
-            {
-                "account_id": from_account_id,
-                "name": fee_account_name_by_id.get(from_account_id, "Internal transfer fee"),
-                "type": AccountType.EXPENSE,
-                "parent_id": None,
-                "amount": _quantize_money(converted_fee),
-                "provenance": None,
-                "source_currency": target_currency,
-                "allocation_asset_class": None,
-                "allocation_liquidity_class": None,
-                "allocation_source_type": "internal_transfer_fee",
-                **(
-                    {"economic_report_line_id": economic_category_line("FEES", "EXPENSE").value}
-                    if include_economic_categories
-                    else {}
-                ),
-            }
-        )
-
     totals = calculate_income_statement_totals(income_lines, expense_lines)
     income_lines = _fold_and_deduplicate_lines(income_lines, filter_zero=True)
     expense_lines = _fold_and_deduplicate_lines(expense_lines, filter_zero=True)
-
-    if transfer_adjustment.fee_total > 0 and transfer_adjustment.fee_trend_date is not None:
-        fee_period_key = _month_start(min(max(transfer_adjustment.fee_trend_date, start_date), end_date))
-        period_totals.setdefault(fee_period_key, {"income": Decimal("0"), "expense": Decimal("0")})["expense"] += (
-            transfer_adjustment.fee_total
-        )
 
     unrealized_fx_change = await _calculate_unrealized_fx_change(
         db,

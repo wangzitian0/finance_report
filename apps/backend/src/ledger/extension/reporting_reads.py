@@ -60,7 +60,6 @@ def _base_ledger_lines_filter(
     start_inclusive: bool = True,
     as_of_inclusive: bool = True,
     exclude_fx_revaluation: bool = True,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
 ) -> Any:
     """Apply canonical reporting joins and active non-revaluation filters to a JournalLine/Account select."""
     stmt = stmt.join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id).where(
@@ -77,8 +76,6 @@ def _base_ledger_lines_filter(
         stmt = stmt.where(
             JournalEntry.entry_date <= as_of_date if as_of_inclusive else JournalEntry.entry_date < as_of_date
         )
-    if excluded_entry_ids:
-        stmt = stmt.where(JournalEntry.id.not_in(excluded_entry_ids))
     if start_date is not None:
         stmt = stmt.where(
             JournalEntry.entry_date >= start_date if start_inclusive else JournalEntry.entry_date > start_date
@@ -96,7 +93,6 @@ def _ledger_lines_query(
     start_inclusive: bool = True,
     as_of_inclusive: bool = True,
     exclude_fx_revaluation: bool = True,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
     join_account: bool = True,
 ) -> Any:
     """Build a canonical tenant-scoped JournalLine -> (Account) -> JournalEntry select."""
@@ -113,7 +109,6 @@ def _ledger_lines_query(
         start_inclusive=start_inclusive,
         as_of_inclusive=as_of_inclusive,
         exclude_fx_revaluation=exclude_fx_revaluation,
-        excluded_entry_ids=excluded_entry_ids,
     )
 
 
@@ -233,7 +228,6 @@ async def distinct_active_ledger_currencies(
     as_of_date: date,
     *,
     start_date: date | None = None,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
 ) -> set[str]:
     """Return upper-cased distinct journal line currencies for active entries."""
     stmt = _base_ledger_lines_filter(
@@ -242,7 +236,6 @@ async def distinct_active_ledger_currencies(
         account_types,
         as_of_date,
         start_date=start_date,
-        excluded_entry_ids=excluded_entry_ids,
     )
     return {row[0].upper() for row in (await db.execute(stmt)).all() if row[0]}
 
@@ -350,7 +343,6 @@ async def aggregate_net_income_buckets(
     as_of_date: date,
     *,
     start_date: date | None = None,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
 ) -> list[NetIncomeBucketRow]:
     """Aggregate P&L amounts by (currency, account_type, direction)."""
     agg_stmt = _base_ledger_lines_filter(
@@ -364,7 +356,6 @@ async def aggregate_net_income_buckets(
         (AccountType.INCOME, AccountType.EXPENSE),
         as_of_date,
         start_date=start_date,
-        excluded_entry_ids=excluded_entry_ids,
     ).group_by(JournalLine.currency, Account.type, JournalLine.direction)
     return [
         NetIncomeBucketRow(
@@ -448,7 +439,6 @@ async def list_active_ledger_lines_with_accounts(
     as_of_date: date | None = None,
     as_of_inclusive: bool = True,
     exclude_fx_revaluation: bool = True,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
 ) -> list[tuple[JournalLineView, AccountView]]:
     """Return active (JournalLineView, AccountView) pairs for reporting calculations."""
     stmt = _ledger_lines_query(
@@ -461,7 +451,6 @@ async def list_active_ledger_lines_with_accounts(
         as_of_date=as_of_date,
         as_of_inclusive=as_of_inclusive,
         exclude_fx_revaluation=exclude_fx_revaluation,
-        excluded_entry_ids=excluded_entry_ids,
     )
     return [
         (_to_journal_line_view(line), _to_account_view(account)) for line, account in (await db.execute(stmt)).all()
@@ -478,7 +467,6 @@ async def list_active_ledger_lines_with_accounts_and_entries(
     as_of_date: date | None = None,
     as_of_inclusive: bool = True,
     exclude_fx_revaluation: bool = True,
-    excluded_entry_ids: set[UUID] | frozenset[UUID] | None = None,
 ) -> list[tuple[JournalLineView, AccountView, JournalEntryView]]:
     """Return active (JournalLineView, AccountView, JournalEntryView) triples for reporting."""
     stmt = _ledger_lines_query(
@@ -492,7 +480,6 @@ async def list_active_ledger_lines_with_accounts_and_entries(
         as_of_date=as_of_date,
         as_of_inclusive=as_of_inclusive,
         exclude_fx_revaluation=exclude_fx_revaluation,
-        excluded_entry_ids=excluded_entry_ids,
     )
     return [
         (_to_journal_line_view(line), _to_account_view(account), _to_journal_entry_view(entry))

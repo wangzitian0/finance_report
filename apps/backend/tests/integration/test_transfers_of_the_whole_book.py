@@ -197,6 +197,22 @@ async def test_an_exchange_whose_one_side_is_uploaded_again_is_an_exchange(
         assert await _flows(client) == _money("0.00", "680.00", "-680.00")
 
 
+async def test_a_salary_and_a_rent_of_equal_value_are_no_exchange(
+    client: AsyncClient, db: AsyncSession, model_names_rows
+) -> None:
+    """500.00 US dollars are worth the 675.00 of the rent on that day. By hand: 675.00 came in and 675.00 went out."""
+    await _a_dollar_is_worth_1_35(db)
+    model_names_rows({"RENT MARCH": "HOUSING", "ACME PAYROLL": "SALARY"})
+    ocbc = await _account(client, "OCBC Savings", "ASSET")
+    rent = _bank_csv(*MARCH, "1000.00", "325.00", [("2026-03-03", "RENT MARCH", "675.00", "")])
+    await _post(client, "ocbc.csv", rent, "OCBC", ocbc)
+    opened = await client.post("/accounts", json={"name": "Citi Dollars", "type": "ASSET", "currency": "USD"})
+    salary = _bank_csv(*MARCH, "100.00", "600.00", [("2026-03-03", "ACME PAYROLL", "", "500.00")])
+    await _post(client, "citi.csv", salary.replace(b"SGD,", b"USD,"), "Citi", opened.json()["id"])
+
+    assert await _flows(client) == _money("675.00", "675.00", "0.00")
+
+
 @pytest.mark.parametrize("dollars_first", [False, True])
 @pytest.mark.parametrize(("sent_in", "sent", "spent"), [("USD", "500.00", "0.00"), ("SGD", "680.00", "5.00")])
 async def test_two_guessed_sides_meet_in_any_currency(

@@ -102,19 +102,6 @@ class JournalLineView:
 
 
 @dataclass(frozen=True)
-class AssetJournalLegView:
-    """Immutable projection of an active asset-account journal leg."""
-
-    line_id: UUID
-    account_id: UUID
-    direction: Direction
-    amount: Decimal
-    currency: str
-    entry_date: date
-    journal_entry_id: UUID
-
-
-@dataclass(frozen=True)
 class JournalEntryView:
     """Immutable cross-domain snapshot of a ledger journal entry."""
 
@@ -241,7 +228,6 @@ __all__ = [
     "AccountLike",
     "AccountSourceTypeRow",
     "AccountView",
-    "AssetJournalLegView",
     "CashEventRowView",
     "CategoryBreakdownBucketRow",
     "DividendJournalLineView",

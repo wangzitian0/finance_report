@@ -8,9 +8,8 @@
 
 - **`ReconciliationMatch`**: canonical disposition head for an `AtomicTransaction` (`journal_match | transfer_leg | reviewed_unmatched`), enforced to one active non-superseded head by partial unique index.
 - **`ReconciliationTransferPair` / `ReconciliationTransferPairLeg`**: pairs one `OUT` and one `IN` transfer disposition per pair; decision state survives restarts.
-- **`TransferLeg` & `pair_fx_legs` / `discover_fx_conversions`**: pairs cross-currency transfers within rate/date tolerances (`reconciliation/extension/fx_transfer.py`).
 - **`ClassificationRule` / `TransactionClassification` / `AiFeedback` / `CorrectionLog`**: own transaction categorization (`classification_rules`, `transaction_classification`), AI suggestion feedback (`ai_feedback`), and user correction priors (`correction_logs`) in `reconciliation/orm/{classification,ai_feedback,correction}.py` and `reconciliation/extension/{transaction_classification,correction_service,correction_loop}.py`.
-- **`FxConversion`**: cross-currency transfer link table (`fx_conversions`) in `reconciliation/orm/fx_conversion.py`.
+- **`FxConversion`**: the table `fx_conversions` (`reconciliation/orm/fx_conversion.py`). No code reads or writes it; a later release drops it.
 - **Consistency checks / anomaly detection**: diagnostic checks (`duplicate`, `transfer_pair`, `anomaly`) run over matched state without altering match scoring.
 - <a id="recurring-charges"></a>**Recurring charge** (`reconciliation/base/recurring.py`): outflows of one currency whose descriptions are equal once case, punctuation and all-digit words are dropped. It is recurring when the last three months before a charge start 25 to 35 days apart, the charge itself is at most 35 days after the last start, at least two of the three first charges cost the same, and at most one of the three months holds a further charge. A charge above the highest of the three is flagged `RECURRING_PRICE_INCREASE`; a charge less than 25 days after the start of its month is flagged `RECURRING_SECOND_CHARGE`. Both inform and hold nothing back: they are `low`, the severity batch approval ignores, and they reach `GET /reconciliation/transactions/{txn_id}/anomalies` and the anomaly consistency checks. A price rise is ordinary, so no statement waits for one. Not detected: a payee whose price is different every month, one that charges more or less often than monthly, and a description that changes by more than numbers.
 
@@ -89,7 +88,7 @@ Multi-currency statements store `currency_balances` (`[{currency, opening, closi
 
 ### <a id="fx-cross-currency-transfer-pairing"></a>FX / cross-currency transfer pairing
 
-Two `TransferLeg` candidates pair via `pair_fx_legs` / `discover_fx_conversions` iff: same `user_id`, opposite direction (`OUT` vs `IN`), within time window (default 2 days), and implied rate `amount_from / amount_to` within relative tolerance (default `0.5%`) of `pricing.get_exchange_rate`. Unambiguous 1:1 ledger discovery runs conservatively in memory and deduplicates against recorded `fx_conversions`.
+Two transfer legs in two currencies pair when their amounts in the base currency are close and their days are near (`ledger.find_transfer_pairs`, `persist_transfer_pairs`), and the difference between them is booked as the result of the exchange. Rows that are no transfer legs never pair across currencies: equal value on one day is no evidence, as a salary in dollars may be worth the rent. A person or the model names such a row a transfer, and then it is a leg.
 
 ### Stage 2 & Reviewed Disposition
 
@@ -131,4 +130,4 @@ Every multi-row or single-row statement posting and correction path acquires row
 4. `Account` (`FOR KEY SHARE`, allowing concurrent postings against a shared counter account)
 5. The advisory lock `transfer-settlement:<user_id>` (`settle_transfers_of_book`), held until the transaction ends
 
-Key files: `src/reconciliation/base/classification_vocabulary.py`, `src/reconciliation/orm/{classification,ai_feedback,correction,fx_conversion,consistency_check,reconciliation}.py`, `src/reconciliation/extension/{disposition_orchestrator,matching,candidate_policy,entry_reads,consistency_checks,adjustment,fx_transfer,anomaly,review_queue,reviewed_disposition,transaction_classification,correction_service,correction_loop}.py`, `src/routers/{reconciliation,statements}.py`, `apps/frontend/src/components/reconciliation/{Workbench,Stage2ReviewQueue,ReconciliationAdjustmentPanel}.tsx`.
+Key files: `src/reconciliation/base/classification_vocabulary.py`, `src/reconciliation/orm/{classification,ai_feedback,correction,fx_conversion,consistency_check,reconciliation}.py`, `src/reconciliation/extension/{disposition_orchestrator,matching,candidate_policy,entry_reads,consistency_checks,adjustment,transfer_pairs,transfer_settlement,anomaly,review_queue,reviewed_disposition,transaction_classification,correction_service,correction_loop}.py`, `src/routers/{reconciliation,statements}.py`, `apps/frontend/src/components/reconciliation/{Workbench,Stage2ReviewQueue,ReconciliationAdjustmentPanel}.tsx`.

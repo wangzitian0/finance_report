@@ -34,7 +34,6 @@ from src.pricing import (
     PricingError,
     list_current_manual_valuation_facts,
 )
-from src.reporting.extension.internal_transfer import _internal_transfer_adjustment
 from src.reporting.extension.reporting_calc import AnnualizedIncomeTotals, income_bucket, resolve_line_currency
 from src.reporting.base.package_types import (
     AnnualizedIncomeScheduleHolding,
@@ -63,13 +62,6 @@ async def generate_annualized_income_schedule(
     reporting_currency = normalize_currency_code(require_base_currency(currency))
     target_ccy = Currency(reporting_currency)
     start_date = report_date - timedelta(days=365)
-    transfer_adjustment = await _internal_transfer_adjustment(
-        db,
-        user_id,
-        reporting_currency,
-        report_date,
-        start_date=start_date + timedelta(days=1),
-    )
     income_rows = await list_active_ledger_lines_with_accounts(
         db,
         user_id,
@@ -78,7 +70,6 @@ async def generate_annualized_income_schedule(
         start_inclusive=False,
         as_of_date=report_date,
         exclude_fx_revaluation=True,
-        excluded_entry_ids=transfer_adjustment.excluded_entry_ids,
     )
 
     snapshots = (
