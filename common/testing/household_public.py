@@ -1,7 +1,7 @@
 """A second book: the real transactions of a public ledger, on statements that this harness lays out.
 
 The source is the ledger-cli file in which Hack Club kept its books, published under the ODC
-Attribution License. It is fetched at run time, at a pinned commit and checksum, and is never
+Attribution License. It is fetched once, at a pinned commit and checksum, and is never
 part of this repository. It is read as untrusted data by the strict parser below, and no error
 message quotes it.
 
@@ -17,9 +17,7 @@ their own pocket, are stated beside it.
 
 from __future__ import annotations
 
-import hashlib
 import re
-import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -29,6 +27,7 @@ import httpx
 
 from common.testing import household_ledger as truth
 from common.testing.household_client import RunFailed
+from common.testing.pinned_file import fetch
 
 SOURCE_URL = "https://github.com/hackclub/ledger"
 COMMIT = "7826fb0254c211c7d0fa525aff6ec2ba363ca6ff"
@@ -38,7 +37,6 @@ ATTRIBUTION = (
     f"Contains information from the books of Hack Club ({SOURCE_URL}, commit {COMMIT[:7]}), "
     "which is made available under the ODC Attribution License (ODC-By) 1.0"
 )
-ATTEMPTS = 3
 # Four months that hold a move from one bank to another, with its two transfers.
 WINDOW = (date(2016, 9, 1), date(2016, 12, 31))
 # Their account: our key, name, institution and an invented account number.
@@ -87,25 +85,6 @@ class PublicBook:
     ledger: truth.Ledger
     # The ledger's own income and expenses of the window, and the part no bank statement shows.
     own: dict[str, Decimal]
-
-
-def fetch(*, transport: httpx.BaseTransport | None = None, sha256: str = SHA256, pause: float = 2.0) -> str:
-    """The pinned file, or ``RunFailed``: there is no second book without it."""
-    problem = ""
-    with httpx.Client(transport=transport, timeout=30, follow_redirects=True) as client:
-        for attempt in range(ATTEMPTS):
-            if attempt:
-                time.sleep(pause)
-            try:
-                response = client.get(FILE_URL)
-                response.raise_for_status()
-            except httpx.HTTPError as exc:
-                problem = type(exc).__name__
-                continue
-            if (found := hashlib.sha256(response.content).hexdigest()) != sha256:
-                raise RunFailed(f"the public ledger has sha256 {found}, not the pinned {sha256}")
-            return response.content.decode("utf-8")
-    raise RunFailed(f"the public ledger could not be fetched from {FILE_URL}: {problem}")
 
 
 def _refuse(line: int, what: str) -> RunFailed:
@@ -278,4 +257,10 @@ def _statements(rows: Sequence[truth.Row], start: date, end: date) -> list[truth
 
 
 def load() -> PublicBook:
-    return build(parse(fetch()), *WINDOW)
+    try:
+        content = fetch(FILE_URL, SHA256)
+    except ValueError as exc:
+        raise RunFailed(f"the public ledger could not be used: {exc}") from exc
+    except httpx.HTTPError as exc:
+        raise RunFailed(f"the public ledger could not be fetched from {FILE_URL}: {type(exc).__name__}") from exc
+    return build(parse(content.decode("utf-8")), *WINDOW)

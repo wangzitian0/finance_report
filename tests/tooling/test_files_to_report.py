@@ -22,21 +22,44 @@ def _pack(texts: list[str]) -> bytes:
 def test_a_file_is_downloaded_once_and_another_file_at_the_address_is_refused(
     tmp_path,
 ) -> None:
+    """The first answer is an error, as from a busy host: it is asked again."""
     asked: list[str] = []
 
     def serve(request: httpx.Request) -> httpx.Response:
         asked.append(str(request.url))
-        return httpx.Response(200, content=b"the pack")
+        return httpx.Response(429 if len(asked) == 1 else 200, content=b"the pack")
 
     address, web = "https://example.com/pack.pdf", httpx.MockTransport(serve)
     pinned = hashlib.sha256(b"the pack").hexdigest()
-    assert run.fetch(address, pinned, tmp_path, transport=web) == b"the pack"
-    assert run.fetch(address, pinned, tmp_path, transport=web) == b"the pack"
-    assert asked == [address]
+    for _ in range(2):
+        found = run.fetch(address, pinned, tmp_path, transport=web, pause=0)
+        assert found == b"the pack"
+    assert asked == [address, address]
+
+    # What lies in the cache counts by its content, not by its name.
+    (tmp_path / pinned).write_bytes(b"another pack")
+    found = run.fetch(address, pinned, tmp_path, transport=web, pause=0)
+    assert (found, len(asked)) == (b"the pack", 3)
+    assert (tmp_path / pinned).read_bytes() == b"the pack"
+
     with pytest.raises(ValueError, match="not the pinned file"):
         run.fetch(
             address, hashlib.sha256(b"other").hexdigest(), tmp_path, transport=web
         )
+
+    def busy(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return httpx.Response(503)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        run.fetch(
+            address,
+            pinned,
+            tmp_path / "empty",
+            transport=httpx.MockTransport(busy),
+            pause=0,
+        )
+    assert len(asked) == 7
 
 
 def test_the_pages_of_a_statement_give_the_same_file_each_time() -> None:
