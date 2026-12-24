@@ -111,9 +111,9 @@
 Statements of one account often list the same days: two of them list the day on which one ends and the next begins, a quarter repeats its months, and one month is exported twice. `base/shared_days.py` decides from dates, amounts and balances which rows are the same event. It does not read the wording, because two files word a row differently.
 
 - **Two statements show one history** when each adds up, the later one opens with what the earlier one held at that moment, and both list the same amounts on every day that both cover. Two days may differ: a statement may go on, or have been saved, in the middle of its first or last day.
-- An event is then on each of them once, so equal rows of one day are as many events as the statement with the most of them lists. A statement that opens with the closing balance of the earlier one goes on after it: an equal row on that day is another event.
+- An event is then on each of them once, so equal rows of one day are as many events as the statement with the most of them lists. A row that two files word alike is stored once, and is one event on both. A statement that opens with the closing balance of the earlier one goes on after it: an equal row on that day is another event.
 - The books show each event once ([repeated rows](../ledger/readme.md#repeated-rows)). Every change derives this again from the approved statements, so the order of the uploads does not matter and a removed statement leaves its rows to the other one.
-- A statement that disagrees shares nothing. Approval answers `400` for it, and coverage shows an `OVERLAP` or `DUPLICATE` issue when it was booked by the default-category fill.
+- Every currency that both list has to agree. A statement that disagrees shares nothing. Approval answers `400` for it, and coverage shows an `OVERLAP` or `DUPLICATE` issue when it was booked by the default-category fill.
 
 ## Planner Statistics Refresh After Approval
 

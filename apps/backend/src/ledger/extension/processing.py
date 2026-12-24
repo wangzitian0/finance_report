@@ -9,9 +9,9 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, Select, String, and_, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from src.audit import JournalEntrySourceType
 from src.audit.money import Currency, Money, to_money
@@ -69,6 +69,34 @@ _SETTLED_LEG_TAGS = {
     TRANSFER_OPENING_EVENT_TYPE: ("settled_entry_id",),
     REPEATED_ROW_EVENT_TYPE: ("settled_entry_id",),
 }
+
+
+def taken_back_entry_ids(user_id: UUID) -> Select[tuple[str]]:
+    """Select the entries, as text, whose rows another statement lists too and which the books took back."""
+    settlement = aliased(JournalEntry)
+    return (
+        select(JournalLine.tags["settled_entry_id"].astext)
+        .join(settlement, settlement.id == JournalLine.journal_entry_id)
+        .where(
+            settlement.user_id == user_id,
+            active_journal_entry_filter(settlement),
+            JournalLine.event_type == REPEATED_ROW_EVENT_TYPE,
+        )
+    )
+
+
+def is_money_of_a_row_filter(user_id: UUID) -> ColumnElement[bool]:
+    """Leave out what cannot be the money of one more statement row: settlements, and what one of them took back."""
+    line = aliased(JournalLine)
+    return and_(
+        ~exists().where(line.journal_entry_id == JournalEntry.id, line.event_type.in_(_SETTLED_LEG_TAGS)),
+        cast(JournalEntry.id, String).not_in(taken_back_entry_ids(user_id)),
+    )
+
+
+async def is_taken_back_as_a_repeat(db: AsyncSession, *, user_id: UUID, entry_id: UUID) -> bool:
+    """Whether another statement lists the row of the entry too, and the books took the entry back."""
+    return str(entry_id) in set(await db.scalars(taken_back_entry_ids(user_id)))
 
 
 def _is_leg_line() -> ColumnElement[bool]:
@@ -755,7 +783,7 @@ async def settle_fx_transfer_pair(
         for line in existing.lines:
             tags = line.tags if isinstance(line.tags, dict) else {}
             s_out, s_in = tags.get("settled_out_entry_id"), tags.get("settled_in_entry_id")
-            if s_out == out_str and s_in == in_str:
+            if {s_out, s_in} == {out_str, in_str}:
                 return existing
             if s_out in (out_str, in_str) or s_in in (out_str, in_str):
                 raise ValidationError("Transfer leg is already settled in another FX settlement")

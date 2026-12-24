@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from itertools import permutations
 from uuid import UUID, uuid4
 
 import pytest
@@ -24,7 +25,10 @@ def _listing(start: tuple, end: tuple, opening: int, *rows: tuple, closing: int 
 
 def _events(*listings: Listing) -> list[tuple[int, int]]:
     """For each group: how many rows, and how many events."""
-    return sorted((len(group.row_ids), group.events) for group in rows_of_equal_events(listings))
+    return sorted(
+        (len({row_id for row_ids in group.row_ids_by_statement for row_id in row_ids}), group.events)
+        for group in rows_of_equal_events(listings)
+    )
 
 
 MAY = _listing((5, 1), (5, 31), 1000, (5, 8, 100), (5, 31, -5), (5, 31, -5))
@@ -73,6 +77,35 @@ def test_two_payments_of_one_day_that_are_stored_as_one_row_are_not_two_statemen
     evening = _listing((5, 31), (6, 30), 95, (5, 31, -5, row))
 
     assert shared_events(morning, evening) is None
+
+
+@pytest.mark.parametrize("numbers", permutations((1, 2, 3)))
+def test_a_row_that_is_stored_once_is_the_same_event_on_each_statement(numbers: tuple[int, ...]) -> None:
+    """Two payments of one day and amount. The order of the row ids must not decide which rows are one event."""
+    grab, kopi, reworded = (UUID(int=number) for number in numbers)
+    may = _listing((5, 1), (5, 31), 1000, (5, 31, -5, grab), (5, 31, -5, kopi))
+    from_between = _listing((5, 31), (6, 30), 995, (5, 31, -5, kopi), (6, 3, -90))
+    in_other_words = _listing((5, 31), (7, 31), 995, (5, 31, -5, reworded), (6, 3, -90))
+
+    assert _events(may, from_between) == []
+    [group] = [
+        group
+        for group in rows_of_equal_events([may, from_between, in_other_words])
+        if any(kopi in row_ids for row_ids in group.row_ids_by_statement)
+    ]
+    # The second and the third statement list one and the same payment, which is one of the two of the first.
+    assert group.events == 1
+    assert {row_id for row_ids in group.row_ids_by_statement for row_id in row_ids} == {kopi, reworded}
+
+
+def test_two_statements_that_go_on_from_each_other_do_not_join_through_a_third() -> None:
+    """One payment before the first file was saved, and one after it. The third file lists both."""
+    morning = _listing((5, 1), (5, 31), 1000, (5, 31, -5))
+    evening = _listing((5, 31), (6, 30), 995, (5, 31, -5))
+    both = _listing((5, 1), (6, 30), 1000, (5, 31, -5), (5, 31, -5))
+
+    for listings in permutations((morning, evening, both)):
+        assert _events(*listings) == [(4, 2)]
 
 
 def test_a_quarter_joins_the_months_that_share_no_day_with_each_other() -> None:

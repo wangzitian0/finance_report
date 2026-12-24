@@ -26,11 +26,7 @@ from src.ledger import (
     posted_statement_source_ids_subquery,
 )
 from src.reconciliation.base.entry_claims import EntryClaims
-from src.reconciliation.base.repository import (
-    RELEASED_BY_VOID,
-    VOIDED_AS_A_REPEAT,
-    ReconciliationRepository,
-)
+from src.reconciliation.base.repository import RELEASED_BY_VOID, ReconciliationRepository
 from src.reconciliation.orm.reconciliation import (
     DispositionKind,
     ReconciliationMatch,
@@ -80,7 +76,6 @@ async def entries_that_stand_for_rows(db: AsyncSession, txn_ids: Collection[UUID
         select(ReconciliationMatch.atomic_txn_id).where(
             ReconciliationMatch.atomic_txn_id.in_(txn_ids),
             ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
-            ~ReconciliationMatch.score_breakdown.has_key(VOIDED_AS_A_REPEAT),
         )
     )
     return {txn_id: txn_id for txn_id in voided} | {txn_id: entry_id for txn_id, entry_id in matched}

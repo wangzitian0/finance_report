@@ -68,10 +68,22 @@ class TransferSettlement:
 
 @dataclass(frozen=True, slots=True)
 class RepeatedRows:
-    """Statement rows of which some are the same event, and how many entries the books need for all of them."""
+    """Rows, by the statement that lists them, of which some are the same event, and how many events they are."""
 
-    row_ids: tuple[UUID, ...]
-    entries: int
+    row_ids_by_statement: tuple[tuple[UUID, ...], ...]
+    events: int
+
+    @property
+    def row_ids(self) -> tuple[UUID, ...]:
+        """Each row once, those of the first statement first."""
+        return tuple(dict.fromkeys(row_id for row_ids in self.row_ids_by_statement for row_id in row_ids))
+
+    def events_covered(self, covered: Mapping[UUID, UUID]) -> int:
+        """How many events other entries stand for. Rows of several statements may share the entry of one event."""
+        return sum(
+            max(sum(covered.get(row_id) == entry_id for row_id in row_ids) for row_ids in self.row_ids_by_statement)
+            for entry_id in {covered[row_id] for row_id in self.row_ids if row_id in covered}
+        )
 
 
 Periods = Collection[tuple[date, date]]

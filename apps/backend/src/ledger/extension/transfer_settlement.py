@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -42,6 +43,8 @@ from src.ledger.extension.processing import (
     TRANSFER_SETTLEMENT_EVENT_TYPE,
     find_processing_account,
     get_or_create_processing_account,
+    settle_fx_transfer_pair,
+    void_linked_fx_settlement_entries,
 )
 from src.ledger.extension.repository import void_journal_entry
 from src.ledger.orm.account import Account
@@ -58,6 +61,7 @@ logger = get_logger(__name__)
 
 STALE_SETTLEMENT_VOID_REASON = "The statements in the books show another side of this transfer"
 
+_REPEATED_ROW_TAG = "repeated_row_id"
 _LEG_EVENT_TYPES = ("transfer_in", "transfer_out")
 _SETTLEMENT_EVENT_TYPES = (
     TRANSFER_SETTLEMENT_EVENT_TYPE,
@@ -78,7 +82,8 @@ _MEMO = {
 class LegEvidence:
     """What is known of some transfer legs, by the ids of their entries."""
 
-    paired: Collection[UUID] = frozenset()
+    # Each leg that was matched with the other side, and the entry of that side.
+    paired: Mapping[UUID, UUID] = field(default_factory=dict)
     # They name where their money went.
     named: Collection[UUID] = frozenset()
     # The model was not sure that they are transfers.
@@ -147,8 +152,9 @@ async def _entries_that_repeat(
 ) -> dict[UUID, _RowEntry]:
     """The entries of the rows beyond the number of the events. The row whose entry says most about it stays.
 
-    ``covered_rows`` answers for rows without an entry of their own: the entry that a person matched with the row, or
-    the row itself when a person voided its entry. That event is settled, and no other statement books it.
+    ``kept_apart`` are the rows of which a person said that they are events of their own. ``covered_rows`` answers for
+    rows without an entry of their own: the entry that a person matched with the row, or the row itself when a person
+    voided its entry. That event is settled, and no other statement books it.
     """
     row_ids = {row_id for group in groups for row_id in group.row_ids}
     by_row: dict[UUID, list[_RowEntry]] = {}
@@ -159,14 +165,19 @@ async def _entries_that_repeat(
     covered = await covered_rows(row_ids - by_row.keys())
     legs = await evidence_of_legs({entry.entry_id for entries in by_row.values() for entry in entries})
 
-    def doubt(row_id: UUID) -> tuple[int, float]:
+    paired = {row_id for row_id, entries in by_row.items() for entry in entries if entry.entry_id in legs.paired}
+
+    def doubt(row_id: UUID, *, beside_a_pair: bool) -> tuple[int, float]:
         entries = by_row[row_id]
         entry_ids = {entry.entry_id for entry in entries}
-        tags = [line.tags or {} for entry in entries for line in entry.lines]
-        if entry_ids & legs.named or any(NAMED_BY_TAG in of_line for of_line in tags):
+        lines = [line for entry in entries for line in entry.lines]
+        tags = [line.tags or {} for line in lines]
+        is_named = bool(entry_ids & legs.named) or any(NAMED_BY_TAG in of_line for of_line in tags)
+        # A person who calls the row a transfer says no more than the pair does.
+        if is_named and not (beside_a_pair and any(line.event_type in _LEG_EVENT_TYPES for line in lines)):
             # What a person said last counts.
             return 0, -max(entry.booked_at.timestamp() for entry in entries)
-        if entry_ids & legs.paired:
+        if row_id in paired:
             return 1, 0
         is_unnamed = any(entry.account_names & set(general_names) for entry in entries) or any(
             of_line.get("economic_category") in unnamed_categories for of_line in tags
@@ -175,12 +186,13 @@ async def _entries_that_repeat(
 
     repeated: dict[UUID, _RowEntry] = {}
     for group in groups:
-        apart = {row_id for row_id in group.row_ids for entry in by_row.get(row_id, ()) if entry.entry_id in kept_apart}
-        booked = [row_id for row_id in group.row_ids if row_id in by_row and row_id not in apart]
+        booked = [row_id for row_id in group.row_ids if row_id in by_row and row_id not in kept_apart]
         own_entry_ids = {entry.entry_id for row_id in group.row_ids for entry in by_row.get(row_id, ())}
-        elsewhere = {covered[row_id] for row_id in group.row_ids if row_id in covered} - own_entry_ids
-        needed = max(0, group.entries - len(elsewhere))
-        for row_id in sorted(booked, key=doubt)[needed:]:
+        elsewhere = {row_id: entry_id for row_id, entry_id in covered.items() if entry_id not in own_entry_ids}
+        needed = max(0, group.events - group.events_covered(elsewhere))
+        has_a_pair = not paired.isdisjoint(booked)
+        order = partial(doubt, beside_a_pair=has_a_pair)
+        for row_id in sorted(booked, key=order)[needed:]:
             repeated |= {entry.entry_id: entry for entry in by_row[row_id]}
     return repeated
 
@@ -199,7 +211,8 @@ async def _rows(
     base_currency: str,
     statement_account_ids: Collection[UUID],
     unnamed_categories: Collection[str],
-    left_out: Collection[UUID],
+    parted: Collection[UUID],
+    taken_back: Collection[UUID],
     rows_that_came_in: Callable[[set[UUID]], Awaitable[set[UUID]]],
     evidence_of_legs: Callable[[set[UUID]], Awaitable[LegEvidence]],
 ) -> dict[UUID, _Row]:
@@ -263,6 +276,9 @@ async def _rows(
     ]
     leg_ids = {row.id for row in found if row.account_id == processing_id}
     legs = await evidence_of_legs(leg_ids) if leg_ids else LegEvidence()
+    # A leg waits for its other side again when the books took that one back.
+    left_out = {leg_id for leg_id, other_id in legs.paired.items() if other_id not in taken_back}
+    left_out |= {*parted, *taken_back}
     lines_of_entry = Counter(row.id for row in found)
     return {
         row.id: _Row(
@@ -287,7 +303,7 @@ async def _rows(
         )
         for row in found
         # A settlement names an entry, so an entry with two open lines stays as it is.
-        if lines_of_entry[row.id] == 1 and row.id not in legs.paired and row.id not in left_out
+        if lines_of_entry[row.id] == 1 and row.id not in left_out
     }
 
 
@@ -299,12 +315,13 @@ class _Booked:
 
 @dataclass(frozen=True, slots=True)
 class _Refused:
-    """What a person refused by voiding settlements, by the entries of the rows, and the accounts of it."""
+    """What a person refused by voiding settlements, and the accounts of it."""
 
-    # The rows they parted from their other side, those that wait for it, and those that are events of their own.
+    # The entries that they parted from their other side, and those that wait for it.
     parted: set[UUID] = field(default_factory=set)
-    kept_apart: set[UUID] = field(default_factory=set)
     waiting: set[UUID] = field(default_factory=set)
+    # The rows that are events of their own, whatever entry they get later.
+    kept_apart: set[UUID] = field(default_factory=set)
     account_ids: set[UUID] = field(default_factory=set)
 
 
@@ -335,27 +352,10 @@ async def _booked_settlements(db: AsyncSession, user_id: UUID) -> tuple[dict[Tra
             continue
         refused.account_ids.add(account_id)
         if settlement.outcome is TransferOutcome.ALREADY_BOOKED:
-            refused.kept_apart.add(settlement.entry_id)
+            refused.kept_apart.add(UUID(tags[_REPEATED_ROW_TAG]))
         else:
             (refused.waiting if settlement.other_entry_id is None else refused.parted).add(settlement.entry_id)
     return live, refused
-
-
-async def is_taken_back_as_a_repeat(db: AsyncSession, *, user_id: UUID, entry_id: UUID) -> bool:
-    """Whether the books hold the entry as a row that another statement of the account lists too."""
-    return bool(
-        await db.scalar(
-            select(JournalLine.id)
-            .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
-            .where(
-                JournalEntry.user_id == user_id,
-                active_journal_entry_filter(JournalEntry),
-                JournalLine.event_type == REPEATED_ROW_EVENT_TYPE,
-                JournalLine.tags["settled_entry_id"].astext == str(entry_id),
-            )
-            .limit(1)
-        )
-    )
 
 
 def _tags(settlement: TransferSettlement) -> dict[str, str]:
@@ -387,6 +387,7 @@ def _take_back(entry: _RowEntry) -> SystemJournalCommandSpec:
                 "tags": {
                     **(line.tags or {}),
                     **_tags(settlement),
+                    _REPEATED_ROW_TAG: str(entry.row_id),
                     **({TAKEN_BACK_EVENT_TAG: line.event_type} if line.event_type else {}),
                 },
             }
@@ -440,6 +441,34 @@ async def _command(
     )
 
 
+async def _settle_exchanges(
+    db: AsyncSession,
+    user_id: UUID,
+    *,
+    taken_back: Collection[UUID],
+    returned: set[UUID],
+    evidence_of_legs: Callable[[set[UUID]], Awaitable[LegEvidence]],
+    base_currency: str,
+) -> None:
+    """Two matched legs in two currencies book the difference of their values, while both of them stand."""
+    await void_linked_fx_settlement_entries(
+        db,
+        user_id=user_id,
+        voided_entry_ids=list(taken_back),
+        reason=STALE_SETTLEMENT_VOID_REASON,
+        base_currency=base_currency,
+    )
+    pairs = (await evidence_of_legs(returned)).paired if returned else {}
+    for leg_id, other_id in pairs.items():
+        if other_id in taken_back:
+            continue
+        for sent, received in ((leg_id, other_id), (other_id, leg_id)):
+            # It does nothing for a pair the wrong way round, or one that is settled.
+            await settle_fx_transfer_pair(
+                db, user_id=user_id, out_entry_id=sent, in_entry_id=received, base_currency=base_currency
+            )
+
+
 async def settle_open_transfers(
     db: AsyncSession,
     user_id: UUID,
@@ -485,7 +514,8 @@ async def settle_open_transfers(
         base_currency=base,
         statement_account_ids=periods_by_account.keys(),
         unnamed_categories=unnamed_categories,
-        left_out=refused.parted | repeated.keys(),
+        parted=refused.parted,
+        taken_back=repeated.keys(),
         rows_that_came_in=rows_that_came_in,
         evidence_of_legs=evidence_of_legs,
     )
@@ -521,6 +551,14 @@ async def settle_open_transfers(
             processing = processing or await get_or_create_processing_account(db, user_id, currency=base)
             commands.append(await _command(db, user_id, settlement, rows[settlement.entry_id], processing.id, base))
         await submit_system_journal_entries(db, user_id=user_id, commands=commands, base_currency=base)
+    await _settle_exchanges(
+        db,
+        user_id,
+        taken_back=repeated.keys(),
+        returned={old.entry_id for old in stale if old.outcome is TransferOutcome.ALREADY_BOOKED} - repeated.keys(),
+        evidence_of_legs=evidence_of_legs,
+        base_currency=base,
+    )
     if stale or missing:
         logger.info(
             "Transfers settled from the whole book",

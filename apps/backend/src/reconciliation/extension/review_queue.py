@@ -29,10 +29,11 @@ from src.observability import get_logger
 from src.reconciliation.base.errors import (
     AmountMismatchError,
     EntryCreationError,
+    EntryTakenBackError,
     MatchNotFoundError,
     UnresolvedConsistencyChecksError,
 )
-from src.reconciliation.base.repository import RELEASED_BY_VOID, VOIDED_AS_A_REPEAT
+from src.reconciliation.base.repository import RELEASED_BY_VOID
 from src.reconciliation.extension.consistency_checks import has_unresolved_checks
 from src.reconciliation.extension.entry_reads import entry_bank_side_amount
 from src.reconciliation.extension.repository import statement_account_ids
@@ -342,9 +343,18 @@ async def void_entry_releasing_dispositions(
     those matches, and the row that the entry was posted from, are marked ``RELEASED_BY_VOID``: the matching
     run may match them to another entry, but never posts them. A linked FX settlement is voided too.
     Return the reversal entry and the number of released matches.
+
+    An entry that the books took back is refused: its void would change nothing now, and lose the row on the day
+    when the other statement goes.
     """
     from src.ledger import void_journal_entry, void_linked_fx_settlement_entries
 
+    if await is_taken_back_as_a_repeat(db, user_id=user_id, entry_id=entry_id):
+        raise EntryTakenBackError(
+            "Another statement of the account lists this row too, so the books count this entry for nothing. To "
+            "remove the payment, void the entry of the other statement. If they are two payments, void the entry "
+            '"On another statement too".'
+        )
     entry = await get_journal_entry_by_id(db, entry_id)
     matches = list(
         await db.scalars(
@@ -360,12 +370,9 @@ async def void_entry_releasing_dispositions(
     )
     owned_ids = await filter_owned_atomic_transaction_ids(db, user_id, [match.atomic_txn_id for match in matches])
     released = [match for match in matches if match.atomic_txn_id in owned_ids]
-    marks = {RELEASED_BY_VOID: 1.0}
-    if await is_taken_back_as_a_repeat(db, user_id=user_id, entry_id=entry_id):
-        marks[VOIDED_AS_A_REPEAT] = 1.0
     for match in released:
         match.status = ReconciliationStatus.SUPERSEDED
-        match.score_breakdown = {**match.score_breakdown, **marks}
+        match.score_breakdown = {**match.score_breakdown, RELEASED_BY_VOID: 1.0}
         match.version += 1
     # The row that the entry was posted from may have none of these matches (statement approval writes none).
     source_id = entry.source_id if entry is not None else None
@@ -376,7 +383,7 @@ async def void_entry_releasing_dispositions(
                     atomic_txn_id=source_id,
                     journal_entry_ids=[str(entry_id)],
                     status=ReconciliationStatus.SUPERSEDED,
-                    score_breakdown=marks,
+                    score_breakdown={RELEASED_BY_VOID: 1.0},
                 )
             )
     # Matches are written before the entry and its accounts (posting lock order). A refused void raises

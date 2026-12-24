@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from src.extraction import (
     TransactionDirection,
@@ -54,11 +55,12 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
             breakdown["ai_category"].astext == TransactionCategory.TRANSFER.value,
             ReconciliationMatch.match_score < POLICY_VERSIONS[-1].auto_apply_threshold,
         )
+        other_leg, other_entry = aliased(ReconciliationTransferPairLeg), aliased(ReconciliationMatchJournalEntry)
         legs = (
             await db.execute(
                 select(
                     ReconciliationMatchJournalEntry.journal_entry_id,
-                    ReconciliationTransferPair.id.is_not(None).label("is_paired"),
+                    other_entry.journal_entry_id.label("paired_with"),
                     or_(breakdown.has_key("user_category"), breakdown["ai_category"].astext.in_(_NOT_SPENT)).label(
                         "is_named"
                     ),
@@ -76,11 +78,19 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
                         *live_transfer_pair_clauses(),
                     ),
                 )
+                .outerjoin(
+                    other_leg,
+                    and_(
+                        other_leg.pair_id == ReconciliationTransferPair.id,
+                        other_leg.disposition_id != ReconciliationMatch.id,
+                    ),
+                )
+                .outerjoin(other_entry, other_entry.match_id == other_leg.disposition_id)
                 .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(leg_ids), *current_transfer_leg_clauses())
             )
         ).all()
         return LegEvidence(
-            paired={leg.journal_entry_id for leg in legs if leg.is_paired},
+            paired={leg.journal_entry_id: leg.paired_with for leg in legs if leg.paired_with is not None},
             named={leg.journal_entry_id for leg in legs if leg.is_named},
             guessed={leg.journal_entry_id for leg in legs if leg.is_guess},
         )
@@ -98,7 +108,7 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
         rows_that_came_in=came_in,
         evidence_of_legs=evidence,
         repeated_rows=[
-            RepeatedRows(row_ids=group.row_ids, entries=group.events)
+            RepeatedRows(row_ids_by_statement=group.row_ids_by_statement, events=group.events)
             for group in await rows_on_several_statements(db, user_id)
         ],
         covered_rows=covered,

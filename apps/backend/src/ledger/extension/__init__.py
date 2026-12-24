@@ -89,6 +89,7 @@ from src.ledger.extension.processing import (
     find_processing_account,
     find_transfer_pairs,
     get_or_create_processing_account,
+    is_taken_back_as_a_repeat,
     get_processing_balance,
     get_unpaired_transfers,
     list_processing_transfer_legs,
@@ -99,7 +100,6 @@ from src.ledger.extension.processing import (
 from src.ledger.extension.transfer_settlement import (
     LegEvidence,
     RepeatedRows,
-    is_taken_back_as_a_repeat,
     settle_open_transfers,
 )
 from src.ledger.extension.reporting_reads import (

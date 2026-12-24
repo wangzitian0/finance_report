@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import combinations
 from uuid import UUID
 
 from sqlalchemy import func, select, text
@@ -19,6 +20,7 @@ from src.audit import (
 )
 from src.audit.money.currency import normalize_currency_code
 from src.extraction.base.disposition import DispositionMode
+from src.extraction.base.shared_days import last_listing
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
 from src.extraction.base.types import (
     StatementIngestionConfigurationError,
@@ -40,7 +42,7 @@ from src.extraction.extension.reviewed_statement_envelope import get_current_sta
 from src.extraction.extension.read_ports import release_atomic_positions_for_statement
 from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids_batch
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
-from src.extraction.extension.shared_days import last_of_one_history
+from src.extraction.extension.shared_days import listings_of, statements_that_disagree
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
     acquire_user_statement_approval_lock,
@@ -534,12 +536,12 @@ async def validate_statement_period_unique(
             .order_by(StatementSummary.period_start, StatementSummary.id)
         )
     ).scalars()
-    for other_id in overlapping.all():
-        if await last_of_one_history(db, statement.id, other_id, currency) is None:
-            raise ValidationFailedError(
-                "Statement period overlaps an approved statement for this account and currency, and the two do not "
-                "show the same rows and balances for those days. Resolve the duplicate source date range before posting."
-            )
+    others = overlapping.all()
+    if others and await statements_that_disagree(db, user_id, statement.id, others):
+        raise ValidationFailedError(
+            "Statement period overlaps an approved statement for this account and currency, and the two do not "
+            "show the same rows and balances for those days. Resolve the duplicate source date range before posting."
+        )
 
 
 def _signed_line_amount(line: JournalLineLike, *, debit_normal: bool) -> Decimal:
@@ -862,13 +864,24 @@ async def _statements_with_a_gap(
     db: AsyncSession, statements: Sequence[StatementSummary], currency: str
 ) -> list[tuple[StatementSummary, StatementSummary]]:
     """The neighbours in the chain. Statements that list one history have no gap between them."""
+
+    def overlap(last: StatementSummary, statement: StatementSummary) -> bool:
+        return last.period_end is not None and statement.period_start <= last.period_end
+
+    code = normalize_currency_code(currency)
+    listings = (
+        await listings_of(db, statements[0].user_id, [statement.id for statement in statements])
+        if any(overlap(one, other) for one, other in combinations(statements, 2))
+        else {}
+    )
     neighbours = []
     last = statements[0]
     for statement in statements[1:]:
-        if last.period_end is not None and statement.period_start <= last.period_end:
-            goes_on = await last_of_one_history(db, last.id, statement.id, currency)
+        if overlap(last, statement):
+            one, other = (listings.get(each.id, {}).get(code) for each in (last, statement))
+            goes_on = last_listing(one, other) if one is not None and other is not None else None
             if goes_on is not None:
-                last = statement if goes_on == statement.id else last
+                last = statement if goes_on is other else last
                 continue
         neighbours.append((last, statement))
         last = statement

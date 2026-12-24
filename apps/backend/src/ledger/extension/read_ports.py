@@ -731,16 +731,19 @@ async def list_journal_match_candidates(
 ) -> list[JournalEntryView]:
     """Return the entry views that a statement row can match, with lines and line accounts.
 
-    Void entries and void reversals are never candidates. A reconciled entry stays a candidate while a journal match
-    holds it, because a match takes one account side of the entry and the other sides are open. ``source_types`` keeps
-    only entries from those sources; None keeps every source.
+    Void entries, void reversals, settlements and what those took back are never candidates. A reconciled entry stays
+    a candidate while a journal match holds it, because a match takes one account side of the entry and the other
+    sides are open. ``source_types`` keeps only entries from those sources; None keeps every source.
     """
+    from src.ledger.extension.processing import is_money_of_a_row_filter
+
     query = (
         select(JournalEntry)
         .where(JournalEntry.user_id == user_id)
         .where(JournalEntry.entry_date.between(start_date, end_date))
         .where(JournalEntry.status != JournalEntryStatus.VOID)
         .where(not_void_reversal_filter(JournalEntry))
+        .where(is_money_of_a_row_filter(user_id))
         .where(
             or_(
                 JournalEntry.status != JournalEntryStatus.RECONCILED,
