@@ -1,0 +1,81 @@
+"""Settle the transfers of a book again, after something changed what is in it."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from sqlalchemy import and_, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.extraction import TransactionDirection, approved_periods_by_account, get_atomic_transactions_by_ids
+from src.identity import get_effective_base_currency
+from src.ledger import settle_open_transfers
+from src.reconciliation.base.category_table import TransactionCategory
+from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses, live_transfer_pair_clauses
+from src.reconciliation.orm.reconciliation import (
+    ReconciliationMatch,
+    ReconciliationMatchJournalEntry,
+    ReconciliationTransferPair,
+    ReconciliationTransferPairLeg,
+)
+
+#: The categories of a row that shows money but not what it was for.
+_UNNAMED = (TransactionCategory.OTHER_INCOME.value, TransactionCategory.OTHER_EXPENSE.value)
+#: Money that paid a loan or bought an investment is not spent, also when no account in the books shows it.
+_NOT_SPENT = (TransactionCategory.LOAN_PRINCIPAL.value, TransactionCategory.INVESTMENT_TRADE.value)
+
+
+async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_currency: str | None = None) -> int:
+    """Decide where the other side of each transfer is, from every statement in the books.
+
+    Call it last in each operation that posts or voids a row, or that changes which statements are approved.
+    """
+    # Before anything is read: an approval that commits while this one waits is then part of the book.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"transfer-settlement:{user_id}"}
+    )
+
+    async def came_in(transaction_ids: set[UUID]) -> set[UUID]:
+        rows = await get_atomic_transactions_by_ids(db, transaction_ids, user_id=user_id)
+        return {row.id for row in rows.values() if row.direction == TransactionDirection.IN}
+
+    async def paired_and_named(leg_ids: set[UUID]) -> tuple[set[UUID], set[UUID]]:
+        breakdown = ReconciliationMatch.score_breakdown
+        legs = (
+            await db.execute(
+                select(
+                    ReconciliationMatchJournalEntry.journal_entry_id,
+                    ReconciliationTransferPair.id.is_not(None).label("is_paired"),
+                    or_(breakdown.has_key("user_category"), breakdown["ai_category"].astext.in_(_NOT_SPENT)).label(
+                        "is_named"
+                    ),
+                )
+                .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
+                .outerjoin(
+                    ReconciliationTransferPairLeg,
+                    ReconciliationTransferPairLeg.disposition_id == ReconciliationMatch.id,
+                )
+                .outerjoin(
+                    ReconciliationTransferPair,
+                    and_(
+                        ReconciliationTransferPair.id == ReconciliationTransferPairLeg.pair_id,
+                        *live_transfer_pair_clauses(),
+                    ),
+                )
+                .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(leg_ids), *current_transfer_leg_clauses())
+            )
+        ).all()
+        return (
+            {leg.journal_entry_id for leg in legs if leg.is_paired},
+            {leg.journal_entry_id for leg in legs if leg.is_named},
+        )
+
+    return await settle_open_transfers(
+        db,
+        user_id,
+        base_currency=base_currency or await get_effective_base_currency(db, user_id=user_id),
+        periods_by_account=await approved_periods_by_account(db, user_id),
+        unnamed_categories=_UNNAMED,
+        rows_that_came_in=came_in,
+        paired_and_named_legs=paired_and_named,
+    )

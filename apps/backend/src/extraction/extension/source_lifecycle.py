@@ -107,6 +107,7 @@ async def retire_statement(
     from src.extraction.extension.statement_posting import (
         reconcile_statement_custody_chains,
         release_statement_ledger_effects,
+        settle_transfers_after_change,
     )
 
     # A retire releases the rows that only this statement owns, whatever its earlier status (#2888).
@@ -129,6 +130,7 @@ async def retire_statement(
             base_currency=base_currency,
             dependencies=dependencies,
         )
+    await settle_transfers_after_change(db, command.user_id, dependencies=dependencies, base_currency=base_currency)
     await db.flush()
     return statement
 

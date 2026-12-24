@@ -38,7 +38,8 @@ Balance sheet, income statement, cash flow, and net worth read posted/reconciled
   | Income or expense account without a nature, with a category | The activity of the nature that the category table gives the line's category (anchored entry) |
   | Income or expense account without a nature or a placing category, in an entry that sells an asset: cash comes in and an asset counterpart line is credited | The activity of the sold asset lines, Unclassified included (IAS 7.16: disposal proceeds are not operating). Unclassified when the sold assets have different activities |
   | Any other income or expense account without a nature | Operating |
-  | Liability account against `transfer_in`/`transfer_out` cash | Financing |
+  | Liability account against `transfer_in`/`transfer_out`/`transfer_settlement` cash | Financing |
+  | `transfer_in_opening_balance` cash | None: it corrects the opening stock |
   | Anything else | Unclassified, and the report is `unproven` |
 
   The reviewed intent is read from the decision that authorized the posting (`reviewed_intents_by_anchor`). An entry whose lines state different activities is split across them only when all its lines are in one currency and add up to the cash that moved; otherwise all of its cash stays unclassified. A typed entry states its category in the line tag `economic_category`, which the journal form offers on asset and liability lines; it wins over the nature of the account. `event_lineage` holds one record per activity of an entry.

@@ -334,6 +334,7 @@ from src.extraction.extension.uploaded_document_reads import (
 from src.extraction.data import (
     DEFAULT_STALE_AFTER_DAYS,
     StatementCoverageRow,
+    approved_periods_by_account,
     get_account_statement_coverage,
 )
 
@@ -523,6 +524,7 @@ __all__ = [
     "find_other_account_statement_matches",
     "find_statement_review_conflicts",
     "finish_run",
+    "approved_periods_by_account",
     "get_account_statement_coverage",
     "get_active_run",
     "get_known_storage_paths",

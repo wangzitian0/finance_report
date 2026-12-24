@@ -16,6 +16,7 @@ from src.reconciliation import (
     load_transactions_by_ids,
     parse_check_resolution_action,
     resolve_check,
+    settle_transfers_of_book,
     run_all_consistency_checks,
 )
 from src.schemas.reconciliation import (
@@ -96,5 +97,6 @@ async def resolve_consistency_check(check_id: UUID, request: ResolveCheckRequest
     """Resolve a consistency check."""
     db, user_id = ctx.db, ctx.user_id
     check = await resolve_check(db, check_id, parse_check_resolution_action(request.action), user_id, request.note)
+    await settle_transfers_of_book(db, user_id)
     await db.flush()
     return ConsistencyCheckResponse.model_validate(check)

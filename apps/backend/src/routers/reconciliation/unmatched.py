@@ -21,6 +21,7 @@ from src.reconciliation import (
     list_pending_processing_transfers_page,
     list_unmatched_transactions_page,
     load_journal_entry_summary_by_id,
+    settle_transfers_of_book,
     submit_reviewed_disposition,
 )
 from src.schemas.reconciliation import (
@@ -86,14 +87,16 @@ async def submit_unmatched_reviewed_disposition(
             category=payload.category,
             rationale=payload.rationale,
         )
+    base_currency = await ctx.get_base_currency()
     entry = await submit_reviewed_disposition(
         db,
         transaction_id=txn_id,
         user_id=user_id,
         command=command,
         dependencies=compose_reviewed_disposition_dependencies(db),
-        base_currency=await ctx.get_base_currency(),
+        base_currency=base_currency,
     )
+    await settle_transfers_of_book(db, user_id, base_currency=base_currency)
     response = JournalEntrySummary.model_validate(
         await load_journal_entry_summary_by_id(db, entry.id), from_attributes=True
     )

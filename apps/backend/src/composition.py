@@ -23,6 +23,7 @@ from src.extraction import (
     ParseJob,
     StatementIngestionUseCase,
     StatementPostingDependencies,
+    StatementPostingOutcome,
     auto_create_posted_entries_for_statement,
     build_statement_ingestion_use_case,
     extraction_trace_policy_registry,
@@ -48,6 +49,7 @@ from src.reconciliation import (
     orchestrate_statement_disposition,
     post_named_transfers_for_user,
     release_transaction_dispositions,
+    settle_transfers_of_book,
     supersede_transaction_transfer_legs,
     void_released_txn_ids,
 )
@@ -139,6 +141,7 @@ def compose_statement_posting_dependencies(
         ),
         base_currency_resolver=lambda db, uid: get_effective_base_currency(db, user_id=uid),
         disposition_orchestrator=orchestrate_statement_disposition,
+        settle_transfers=lambda db, uid, base: settle_transfers_of_book(db, uid, base_currency=base),
     )
 
 
@@ -222,11 +225,15 @@ def compose_correction_callbacks() -> dict[str, Any]:
         compose_statement_posting_dependencies(DispositionMode.ENFORCE),
         disposition_orchestrator=partial(orchestrate_statement_disposition, compare_with_hand_entries=False),
     )
+
+    async def repost(db: AsyncSession, stmt: Any, uid: UUID, txns: list[Any]) -> StatementPostingOutcome:
+        outcome = await auto_create_posted_entries_for_statement(db, stmt, uid, dependencies=deps, transactions=txns)
+        await settle_transfers_of_book(db, uid)
+        return outcome
+
     return {
         "supersede_transfer_legs": lambda db, uid, tid, rsn: supersede_transaction_transfer_legs(
             db, user_id=uid, transaction_id=tid, reason=rsn
         ),
-        "repost_approved_statement": lambda db, stmt, uid, txns: auto_create_posted_entries_for_statement(
-            db, stmt, uid, dependencies=deps, transactions=txns
-        ),
+        "repost_approved_statement": repost,
     }

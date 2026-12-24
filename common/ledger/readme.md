@@ -112,6 +112,18 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 - **Acquisition**: `_get_or_create_system_equity_account` handles `3199` / `3198` equity accounts; `account_service.find_or_create_account` creates Processing in a short transaction under `account-creation:<user_id>` so concurrent uploads do not collide. Reads (`find_processing_account`) never auto-create it.
 - **Pairing needs the money to agree** (`_calculate_pair_confidence`): legs pair by themselves only when both bank accounts in one currency moved the same amount, or, across currencies, the base equivalents differ by at most `FX_BASE_SPREAD_TOLERANCE` (3%). Settlement books what a pair leaves as exchange gain or loss, so any other difference stays unpaired and in transit.
 - **Unpaired balance**: Non-zero Processing balance flags unpaired in-transit transfers as a report readiness blocker; pairing both `OUT` and `IN` legs returns Processing balance to zero.
+- <a id="transfer-settlement"></a>**Where the other side is, comes from the whole book** (`settle_transfers`, a pure rule in `base/transfer_settlement.py`). One row cannot show whether its money went to an own account; the rows of the other accounts and the days that their statements cover can. The rule looks at transfer legs, at rows that nobody could name (`OTHER_INCOME`, `OTHER_EXPENSE`, and all that is in the General accounts), and at rows whose entry already names another own account. Two rows meet when the same amount leaves one account and reaches another within 7 days.
+
+  | What the book shows | What is added beside the row's entry |
+  |---|---|
+  | An unnamed row meets a leg or another unnamed row | Its income or spending moves to Processing: an own transfer |
+  | A row meets an entry that already moved this money on both accounts | The row's entry is undone: the money is booked once |
+  | A leg meets nothing, and another own account starts within those days | `3199` Opening Balance Equity: that account's first balance already holds the money |
+  | A leg meets nothing, and another own account's statements end within those days | Nothing: it is still in transit |
+  | A leg meets nothing, and every other own account covers those days | General income or expense: the money left the books, or came from outside |
+
+  A leg stays in transit while its own statement is not approved, when a person chose its category, and when its category is a loan or an investment. Rows in a currency other than the base currency are left to exchange-rate pairing.
+- **Settlements are derived, never decided** (`settle_open_transfers`). They are `SYSTEM` entries (`transfer_settlement`, `transfer_in_opening_balance`) beside the row's entry, which stays as posted. Each approval, rejection, removal, correction, void, matching run and pair decision derives them again, voids those that no longer follow and posts the missing ones. The books therefore do not depend on the order of the uploads, and a removed statement leaves nothing to repair. A person can void a settlement. A leg then stays in transit until its other side shows, and two rows that the person parted stay apart.
 
 ## Account starting stock
 
