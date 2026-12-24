@@ -23,6 +23,7 @@ from src.audit import (
 )
 from src.config import settings
 from src.extraction import (
+    has_approved_statement_on,
     ActiveRunExists,
     AtomicTransactionView,
     BankStatementStatus,
@@ -498,6 +499,22 @@ async def auto_fill_default_statement_dispositions(
             accepted_id = (
                 suggestion.classification_id if suggestion and suggestion.booking == "processing_leg" else None
             )
+
+        # A row that names an account with its own statement for that day waits for that statement's row.
+        if (
+            suggestion is not None
+            and counter_account.id != statement.account_id
+            and await has_approved_statement_on(db, user_id=user_id, account=counter_account, day=txn.txn_date)
+        ):
+            named_transfers.append(
+                NamedTransfer(
+                    transaction=txn,
+                    category=category,
+                    score=suggestion.confidence,
+                    decided_by_user=suggestion.corrected,
+                )
+            )
+            continue
 
         candidate_rows.append((txn, intent, counter_account, category, rationale, accepted_id))
 

@@ -33,11 +33,12 @@ from src.extraction import (
     lock_effective_atomic_transaction,
     lock_effective_transaction_statements,
 )
-from src.platform import ResourceNotFoundError
+from src.platform import ResourceNotFoundError, require_base_currency
 from src.ledger import (
     NON_CASH_ASSET_CODES,
     AccountLike,
     JournalEntryLike,
+    get_journal_entry_by_id,
     get_owned_account_or_none,
     lock_anchored_non_void_entry_for_transaction,
     lock_legacy_unproven_source_entry,
@@ -48,6 +49,9 @@ from src.reconciliation.base import (
     ReviewedDispositionLeg,
     ReviewedSplitCommand,
 )
+from src.reconciliation.extension.disposition_orchestrator import NamedTransfer, post_waiting_legs
+from src.reconciliation.extension.matching import acquire_matching_run_lock
+from src.reconciliation.extension.repository import statement_account_ids
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 
 # A split leg that moves a balance-sheet account states what moved it on the line, because the transaction as a whole
@@ -239,14 +243,17 @@ async def submit_reviewed_disposition(
     postings to one shared counter account never deadlock, #3055).
     """
     await lock_effective_transaction_statements(db, user_id, transaction_id)
+    # A transfer leg is matched and paired. The matching run's lock comes before any statement row lock.
+    await acquire_matching_run_lock(db, user_id=user_id)
     txn = await lock_effective_atomic_transaction(db, user_id, transaction_id)
     if txn is None:
         raise ResourceNotFoundError("Transaction not found")
 
     # Rejected history remains evidence, but cannot block an explicit new human
     # decision. Only a current non-rejected match owns the active review workflow.
+    command_digest = _command_digest(command)
     matched_result = await db.execute(
-        select(ReconciliationMatch.id)
+        select(ReconciliationMatch)
         .where(
             ReconciliationMatch.atomic_txn_id == txn.id,
             ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
@@ -255,10 +262,12 @@ async def submit_reviewed_disposition(
         .limit(1)
         .with_for_update()
     )
-    if matched_result.scalar_one_or_none() is not None:
-        raise ReviewedDispositionError("Transaction already has a reconciliation match")
+    if match := matched_result.scalar_one_or_none():
+        # The same command again: its Processing leg is the answer.
+        if match.score_breakdown.get("command_digest") != command_digest:
+            raise ReviewedDispositionError("Transaction already has a reconciliation match")
+        return await get_journal_entry_by_id(db, UUID(match.journal_entry_ids[0]), include_lines=True)
 
-    command_digest = _command_digest(command)
     split_accounts: list[AccountLike] = []
     counter_account: AccountLike | None = None
     if isinstance(command, ReviewedSplitCommand):
@@ -357,9 +366,24 @@ async def submit_reviewed_disposition(
 
     await _ensure_statement_custody_account(db, txn=txn, user_id=user_id)
 
-    try:
-        from src.platform import require_base_currency
+    # A named account with its own statement for that day takes nothing from this row (not for a split).
+    custody = (await statement_account_ids(db, [txn], user_id=user_id)).get(txn.id)
+    if counter_account is not None and counter_account.id != custody:
+        named = NamedTransfer(
+            transaction=txn, category=decision.category or decision.intent.value, score=100, decided_by_user=True
+        )
+        legs = await post_waiting_legs(
+            db,
+            user_id=user_id,
+            postings=[(named, counter_account)],
+            accepted_by="user",
+            base_currency=require_base_currency(base_currency),
+        )
+        if leg := legs.get(txn.id):
+            leg.score_breakdown = {**leg.score_breakdown, "command_digest": command_digest}
+            return await get_journal_entry_by_id(db, UUID(leg.journal_entry_ids[0]), include_lines=True)
 
+    try:
         return await create_entry_from_txn(
             db,
             txn,
