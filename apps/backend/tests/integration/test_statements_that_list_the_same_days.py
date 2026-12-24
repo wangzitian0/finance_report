@@ -17,8 +17,11 @@ from itertools import permutations
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import event
+from sqlalchemy import event, select
 
+from src.extraction.extension.shared_days import listings_of
+from src.extraction.extension.statement_validation import resolve_statement_transactions
+from src.extraction.orm.statement_summary import StatementSummary
 from tests.integration.test_an_entry_must_be_the_same_money import _manual_entry, _run_matching
 from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
@@ -534,3 +537,21 @@ async def test_statements_whose_balances_disagree_are_not_joined(client: AsyncCl
     assert refused.status_code == 400 and "overlaps an approved statement" in refused.text
     assert await _flows(client) == _money("0.00", "100.00", "-100.00")
     assert (await _balances(client))["DBS Savings"] == Decimal("900.00")
+
+
+@pytest.mark.parametrize("alike", [True, False], ids=["worded-alike", "worded-anew"])
+async def test_the_rows_read_for_all_statements_are_those_proved_for_each(
+    client, db, model_names_rows, alike: bool
+) -> None:
+    model_names_rows(CATEGORIES)
+    files = [content.replace(b" REF 7", b"") if alike else content for content in CUTS["from-the-middle-of-may"]]
+    await _upload_all(client, files)
+    statements = list(await db.scalars(select(StatementSummary)))
+
+    listings = await listings_of(db, statements[0].user_id, [statement.id for statement in statements])
+
+    assert len(statements) == 2
+    for statement in statements:
+        proved = {row.id for row in await resolve_statement_transactions(db, statement)}
+        assert {row.row_id for row in listings[statement.id]["SGD"].rows} == proved
+        assert len(proved) == len(listings[statement.id]["SGD"].rows) > 0

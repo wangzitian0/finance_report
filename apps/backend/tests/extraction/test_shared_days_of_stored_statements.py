@@ -1,4 +1,4 @@
-"""Statements are compared as they are stored: every currency of them, and exactly the rows of their reading."""
+"""Statements are compared as they are stored, in every currency of them."""
 
 from __future__ import annotations
 
@@ -6,14 +6,10 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
 
-from src.extraction.extension.shared_days import listings_of, statements_that_disagree
-from src.extraction.extension.statement_validation import resolve_statement_transactions
+from src.extraction.extension.shared_days import statements_that_disagree
 from src.extraction.orm.statement_summary import StatementSummary
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
-from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_statements_that_list_the_same_days import CATEGORIES, CUTS, _upload_all
 
 pytestmark = pytest.mark.uc("UC-15")
 
@@ -62,21 +58,3 @@ async def test_two_statements_agree_only_when_every_currency_of_them_does(
     disagree = await statements_that_disagree(db, test_user.id, second.id, [first.id])
 
     assert disagree == (set() if agrees else {first.id})
-
-
-@pytest.mark.parametrize("alike", [True, False], ids=["worded-alike", "worded-anew"])
-async def test_the_rows_read_for_all_statements_are_those_proved_for_each(
-    client, db, model_names_rows, alike: bool
-) -> None:
-    model_names_rows(CATEGORIES)
-    files = [content.replace(b" REF 7", b"") if alike else content for content in CUTS["from-the-middle-of-may"]]
-    await _upload_all(client, files)
-    statements = list(await db.scalars(select(StatementSummary)))
-
-    listings = await listings_of(db, statements[0].user_id, [statement.id for statement in statements])
-
-    assert len(statements) == 2
-    for statement in statements:
-        proved = {row.id for row in await resolve_statement_transactions(db, statement)}
-        assert {row.row_id for row in listings[statement.id]["SGD"].rows} == proved
-        assert len(proved) == len(listings[statement.id]["SGD"].rows) > 0
