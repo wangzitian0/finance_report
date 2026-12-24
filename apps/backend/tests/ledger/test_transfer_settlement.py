@@ -17,8 +17,17 @@ pytestmark = pytest.mark.no_db
 MAY = [(date(2026, 5, 1), date(2026, 5, 31))]
 
 
-def _row(account: UUID, on: date, amount: str, *, leg: bool = True, named: bool = False, currency: str = "USD"):
-    return MovedMoney(uuid4(), account, on, Decimal(amount), currency, leg, abs(Decimal(amount)), named)
+def _row(
+    account: UUID,
+    on: date,
+    amount: str,
+    *,
+    leg: bool = True,
+    named: bool = False,
+    guess: bool = False,
+    currency: str = "USD",
+):
+    return MovedMoney(uuid4(), account, on, Decimal(amount), currency, leg, abs(Decimal(amount)), named, guess)
 
 
 def _answers(rows, periods):
@@ -56,6 +65,9 @@ def test_a_payment_that_left_the_bank_before_its_statement_is_in_the_opening_bal
     }
 
     assert _answers([paid], periods) == {paid.entry_id: (TransferOutcome.IN_OPENING_BALANCE, date(2026, 9, 17), None)}
+
+    guess = _row(card, date(2026, 9, 16), "60.00", guess=True)
+    assert _answers([guess], periods) == {guess.entry_id: (TransferOutcome.LEFT_THE_BOOKS, guess.on, None)}
 
 
 def test_money_from_an_account_whose_statement_has_ended_is_still_on_its_way():

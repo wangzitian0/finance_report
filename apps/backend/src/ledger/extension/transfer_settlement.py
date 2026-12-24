@@ -70,6 +70,17 @@ _MEMO = {
 
 
 @dataclass(frozen=True, slots=True)
+class LegEvidence:
+    """What is known of some transfer legs, by the ids of their entries."""
+
+    paired: Collection[UUID] = frozenset()
+    # They name where their money went.
+    named: Collection[UUID] = frozenset()
+    # The model was not sure that they are transfers.
+    guessed: Collection[UUID] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
 class _Row:
     money: MovedMoney
     # The statement is the one of a card or a loan.
@@ -98,7 +109,7 @@ async def _rows(
     unnamed_categories: Collection[str],
     parted_entry_ids: Collection[UUID],
     rows_that_came_in: Callable[[set[UUID]], Awaitable[set[UUID]]],
-    paired_and_named_legs: Callable[[set[UUID]], Awaitable[tuple[set[UUID], set[UUID]]]],
+    evidence_of_legs: Callable[[set[UUID]], Awaitable[LegEvidence]],
 ) -> dict[UUID, _Row]:
     own, line, own_account = aliased(JournalLine), aliased(JournalLine), aliased(Account)
     general = [general_account_name(kind, base_currency) for kind in (AccountType.INCOME, AccountType.EXPENSE)]
@@ -159,7 +170,7 @@ async def _rows(
         if not row.names_own_account or (row.direction == Direction.CREDIT) == (row.source_id in came_in)
     ]
     leg_ids = {row.id for row in found if row.account_id == processing_id}
-    paired, named = await paired_and_named_legs(leg_ids) if leg_ids else (set(), set())
+    legs = await evidence_of_legs(leg_ids) if leg_ids else LegEvidence()
     lines_of_entry = Counter(row.id for row in found)
     return {
         row.id: _Row(
@@ -171,7 +182,8 @@ async def _rows(
                 currency=row.own_currency,
                 is_leg=row.account_id == processing_id,
                 in_transit=row.amount,
-                is_named=row.id in named,
+                is_named=row.id in legs.named,
+                is_guess=row.id in legs.guessed,
                 other_account_id=row.account_id if row.names_own_account else None,
             ),
             is_of_a_debt=row.own_account_type == AccountType.LIABILITY,
@@ -183,7 +195,7 @@ async def _rows(
         )
         for row in found
         # A settlement names an entry, so an entry with two open lines stays as it is.
-        if lines_of_entry[row.id] == 1 and row.id not in paired and row.id not in parted_entry_ids
+        if lines_of_entry[row.id] == 1 and row.id not in legs.paired and row.id not in parted_entry_ids
     }
 
 
@@ -292,15 +304,14 @@ async def settle_open_transfers(
     periods_by_account: Mapping[UUID, Periods],
     unnamed_categories: Collection[str],
     rows_that_came_in: Callable[[set[UUID]], Awaitable[set[UUID]]],
-    paired_and_named_legs: Callable[[set[UUID]], Awaitable[tuple[set[UUID], set[UUID]]]],
+    evidence_of_legs: Callable[[set[UUID]], Awaitable[LegEvidence]],
 ) -> set[UUID]:
     """Post and void settlements until they are what the whole book gives.
 
     It returns the accounts whose balance this changed, or that a person changed by voiding a settlement.
 
-    ``rows_that_came_in`` answers which of the given statement rows brought money into their account, and
-    ``paired_and_named_legs`` which of the given legs have a pair, and which name where their money went. The caller
-    lets one derivation run at a time for a user, because two at once would each post what the other one posts.
+    ``rows_that_came_in`` answers which of the given statement rows brought money into their account. The caller lets
+    one derivation run at a time for a user, because two at once would each post what the other one posts.
     """
     await db.flush()
     processing = await find_processing_account(db, user_id)
@@ -316,7 +327,7 @@ async def settle_open_transfers(
         unnamed_categories=unnamed_categories,
         parted_entry_ids=refused.parted,
         rows_that_came_in=rows_that_came_in,
-        paired_and_named_legs=paired_and_named_legs,
+        evidence_of_legs=evidence_of_legs,
     )
     wanted = [
         settlement

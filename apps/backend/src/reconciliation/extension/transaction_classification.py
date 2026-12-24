@@ -1094,13 +1094,7 @@ async def write_answers(
             outcomes.append(outcome(txn, "applied", proposal))
             continue
 
-        # A bare "Deposit" gets anything up to 70 as a transfer. The whole book pairs the row if its other side shows.
-        is_guessed_transfer = (
-            auto_accept
-            and category is TransactionCategory.TRANSFER
-            and proposal.confidence < policy.auto_apply_threshold
-        )
-        if category in NON_PNL_CATEGORIES and not is_guessed_transfer:
+        if category in NON_PNL_CATEGORIES:
             writes_draft = auto_accept or proposal.confidence >= policy.review_threshold
             suspense = auto_accept and category in BALANCE_SHEET_ACCOUNTS
             if writes_draft:
@@ -1113,8 +1107,8 @@ async def write_answers(
             outcomes.append(outcome(txn, "non_pnl", proposal))
             continue
 
-        usable = is_guessed_transfer or category_fits_direction(category, txn.direction)
-        if auto_accept and (is_guessed_transfer or not usable or proposal.confidence < policy.review_threshold):
+        usable = category_fits_direction(category, txn.direction)
+        if auto_accept and (not usable or proposal.confidence < policy.review_threshold):
             account = await _general_account(db, user_id, txn)
             tags = {
                 "category": UNCLASSIFIED,

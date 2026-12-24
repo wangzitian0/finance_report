@@ -9,8 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import TransactionDirection, approved_periods_by_account, get_atomic_transactions_by_ids
 from src.identity import get_effective_base_currency
-from src.ledger import settle_open_transfers
+from src.ledger import LegEvidence, settle_open_transfers
 from src.reconciliation.base.category_table import TransactionCategory
+from src.reconciliation.extension.transaction_classification import POLICY_VERSIONS
 from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses, live_transfer_pair_clauses
 from src.reconciliation.orm.reconciliation import (
     ReconciliationMatch,
@@ -40,8 +41,13 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
         rows = await get_atomic_transactions_by_ids(db, transaction_ids, user_id=user_id)
         return {row.id for row in rows.values() if row.direction == TransactionDirection.IN}
 
-    async def paired_and_named(leg_ids: set[UUID]) -> tuple[set[UUID], set[UUID]]:
+    async def evidence(leg_ids: set[UUID]) -> LegEvidence:
         breakdown = ReconciliationMatch.score_breakdown
+        # The model gives a bare "Deposit" anything up to 70 as a transfer.
+        is_guess = and_(
+            breakdown["ai_category"].astext == TransactionCategory.TRANSFER.value,
+            ReconciliationMatch.match_score < POLICY_VERSIONS[-1].auto_apply_threshold,
+        )
         legs = (
             await db.execute(
                 select(
@@ -50,6 +56,7 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
                     or_(breakdown.has_key("user_category"), breakdown["ai_category"].astext.in_(_NOT_SPENT)).label(
                         "is_named"
                     ),
+                    is_guess.label("is_guess"),
                 )
                 .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
                 .outerjoin(
@@ -66,9 +73,10 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
                 .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(leg_ids), *current_transfer_leg_clauses())
             )
         ).all()
-        return (
-            {leg.journal_entry_id for leg in legs if leg.is_paired},
-            {leg.journal_entry_id for leg in legs if leg.is_named},
+        return LegEvidence(
+            paired={leg.journal_entry_id for leg in legs if leg.is_paired},
+            named={leg.journal_entry_id for leg in legs if leg.is_named},
+            guessed={leg.journal_entry_id for leg in legs if leg.is_guess},
         )
 
     periods = await approved_periods_by_account(db, user_id)
@@ -79,6 +87,6 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
         periods_by_account=periods,
         unnamed_categories=_UNNAMED,
         rows_that_came_in=came_in,
-        paired_and_named_legs=paired_and_named,
+        evidence_of_legs=evidence,
     )
     return touched & periods.keys()

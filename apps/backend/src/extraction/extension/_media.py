@@ -21,6 +21,7 @@ _PDF_BATCH_SIZE_OVERRIDE_CV: ContextVar[int | None] = ContextVar("pdf_batch_size
 
 
 PICTURE_SHARE_OF_A_SCAN = 0.5
+LONG_SIDE_OF_A3 = 1191
 
 
 class _PdfVisionBatchSequence(Sequence[list[dict[str, Any]]]):
@@ -252,7 +253,12 @@ class _MediaMixin:
 
     @staticmethod
     def _is_scan(page: Any) -> bool:
-        """Whether the page is a picture of paper. Its small print loses digits when it is drawn too small."""
+        """Whether the page is a picture of paper. Its small print loses digits when it is drawn too small.
+
+        A photo saved at one point for each pixel is larger than any paper, and has pixels enough at the usual scale.
+        """
+        if max(page.rect.width, page.rect.height) > LONG_SIDE_OF_A3:
+            return False
         pictures = sum(abs(page.rect & image["bbox"]) for image in page.get_image_info())
         return pictures >= PICTURE_SHARE_OF_A_SCAN * abs(page.rect)
 

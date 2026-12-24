@@ -117,9 +117,10 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
   | What the book shows | What is added beside the row's entry |
   |---|---|
   | A row meets a row of another own account | The other side of the entry moves to Processing, unless it is there already. So each account changes only on the days, and by the amounts, that its own statements show, and Processing holds the money in between |
+  | A leg meets nothing, and the model was not sure that it is a transfer | General income or expense, until its other side shows |
   | A leg meets nothing, and the first balance that another account shows after those days belongs to them: its statement starts within the window, or on the day after, or the account has a gap there | `3199` Opening Balance Equity: that balance already holds the money |
   | A leg meets nothing, and another account's last statement ends before those days are over | Nothing: the row may still come |
-  | A leg meets nothing, and neither of the two applies | General income or expense: the money left the books, or came from outside |
+  | A leg meets nothing, and none of these applies | General income or expense: the money left the books, or came from outside |
 
   The window of a leg that sent money is its day and the 7 days after it, and of one that received money the 7 days before it and its day. An account whose first statement starts long after the window says nothing about it. A leg leaves transit only by meeting its other side when a person chose its category, when it paid a loan or an investment, or while its own statement is not approved. Two legs in different currencies whose values in the base currency differ by at most 3% wait for exchange-rate pairing, and so do all other rows in a foreign currency. A row that a person placed on an account keeps that place (its entry's lines carry `named_by`): it takes part only when that account is another own account. What Auto-Fill takes is a default and not such a choice, also when the row is posted again.
 - **Rows of equal amount may meet by chance.** Balances stay right, because each row still moves its own account by its own amount. Income or spending changes: by one amount each when nobody could name either row, and by one amount when a row meets a leg. Naming the row, or voiding the settlement, puts it back.

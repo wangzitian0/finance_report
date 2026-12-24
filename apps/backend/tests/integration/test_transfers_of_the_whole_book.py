@@ -5,12 +5,15 @@ The answer needs every account, so each journey uploads statements that change t
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from decimal import Decimal
 from itertools import permutations
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.pricing.orm.market_data import FxRate
 from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows, _post
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
 from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
@@ -130,6 +133,35 @@ async def test_a_guess_that_a_deposit_is_a_transfer_needs_its_other_side(
 
     by_hand = _money("0.00", "0.00", "0.00") if other_side_shows else _money("323.00", "80.00", "243.00")
     assert await _flows(client) == by_hand
+    assert await _in_transit(client) == Decimal("0.00")
+
+
+@pytest.mark.parametrize("dollars_first", [False, True])
+@pytest.mark.parametrize(("sent_in", "sent", "spent"), [("USD", "500.00", "0.00"), ("SGD", "680.00", "5.00")])
+async def test_two_guessed_sides_meet_in_any_currency(
+    client: AsyncClient, db: AsyncSession, model_names_rows, sent_in: str, sent: str, spent: str, dollars_first: bool
+) -> None:
+    """500.00 US dollars come in, worth 675.00. They left another account as dollars, or as 680.00 at the bank's rate."""
+    days = (date(2026, 1, 1) + timedelta(days=n) for n in range(200))
+    db.add_all(
+        FxRate(base_currency="USD", quote_currency="SGD", rate=Decimal("1.35"), rate_date=day, source="test")
+        for day in days
+    )
+    await db.commit()
+    model_names_rows({"FUNDS OUT": "TRANSFER", "FUNDS IN": "TRANSFER"}, confidence=60)
+    uploads = [
+        ("OCBC", sent_in, "1000.00", f"{Decimal(1000) - Decimal(sent)}", ("2026-03-03", "FUNDS OUT", sent, "")),
+        ("DBS", "USD", "100.00", "600.00", ("2026-03-05", "FUNDS IN", "", "500.00")),
+    ]
+    for bank, currency, opening, closing, row in reversed(uploads) if dollars_first else uploads:
+        opened = await client.post(
+            "/accounts", json={"name": f"{bank} {currency}", "type": "ASSET", "currency": currency}
+        )
+        assert opened.status_code == 201, opened.text
+        export = _bank_csv(*MARCH, opening, closing, [row]).replace(b"SGD,", f"{currency},".encode())
+        await _post(client, f"{bank}.csv", export, bank, opened.json()["id"])
+
+    assert await _flows(client) == _money("0.00", spent, f"{-Decimal(spent)}")
     assert await _in_transit(client) == Decimal("0.00")
 
 

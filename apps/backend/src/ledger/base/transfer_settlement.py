@@ -48,6 +48,8 @@ class MovedMoney:
     in_transit: Decimal
     # Someone said that it is an own transfer, or it paid a loan or an investment. Only its other side settles it.
     is_named: bool = False
+    # The model was not sure that it is a transfer. Only its other side shows that it is one.
+    is_guess: bool = False
     # The own account that the entry itself has on the other side.
     other_account_id: UUID | None = None
 
@@ -167,6 +169,8 @@ def _covers(periods: Periods, day: date) -> bool:
 def _settle_alone(row: MovedMoney, periods_by_account: Mapping[UUID, Periods]) -> TransferSettlement | None:
     if not _covers(periods_by_account.get(row.account_id, ()), row.on):
         return None  # the statement of the row is not in the books yet, so the books cannot answer
+    if row.is_guess:
+        return TransferSettlement(row.entry_id, TransferOutcome.LEFT_THE_BOOKS, row.on)
     # Money arrives on the day it left or later.
     first = row.on if row.amount < 0 else row.on - timedelta(days=TRANSFER_WINDOW_DAYS)
     window = [first + timedelta(days=offset) for offset in range(TRANSFER_WINDOW_DAYS + 1)]

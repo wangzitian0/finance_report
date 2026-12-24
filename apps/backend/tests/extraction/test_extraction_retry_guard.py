@@ -963,7 +963,7 @@ def test_multipage_batching_bounds_wall_clock_and_meta_pages():
     assert seq._cached_batch is not None and len(seq._cached_batch) == 3
 
 
-def _scan(pages: int, *, noise: bool = False) -> bytes:
+def _scan(pages: int, *, noise: bool = False, size: tuple[int, int] = (595, 842)) -> bytes:
     """A PDF whose pages are pictures of paper."""
     import random
 
@@ -972,7 +972,7 @@ def _scan(pages: int, *, noise: bool = False) -> bytes:
     with fitz.open() as doc:
         for number in range(pages):
             pixels = random.Random(number).randbytes(400 * 500 * 3) if noise else bytes([255]) * (400 * 500 * 3)
-            page = doc.new_page()
+            page = doc.new_page(width=size[0], height=size[1])
             page.insert_image(page.rect, pixmap=fitz.Pixmap(fitz.csRGB, 400, 500, pixels, False))
         return doc.tobytes()
 
@@ -996,7 +996,8 @@ def test_a_scanned_page_is_read_sharper_than_a_digital_one():
     service = ExtractionService()
     [[digital_page]] = list(service._render_pdf_pages_as_image_payload_batches(digital))
     [[scanned_page]] = list(service._render_pdf_pages_as_image_payload_batches(_scan(1)))
-    assert (_rendered_width(digital_page), _rendered_width(scanned_page)) == (952, 1488)
+    [[photo]] = list(service._render_pdf_pages_as_image_payload_batches(_scan(1, size=(1500, 2000))))
+    assert [_rendered_width(page) for page in (digital_page, scanned_page, photo)] == [952, 1488, 2400]
 
 
 def test_a_long_noisy_scan_stays_within_the_memory_bound():
