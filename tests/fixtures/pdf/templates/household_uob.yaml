@@ -1,0 +1,34 @@
+# Household benchmark layout of a UOB credit card: amounts owed, payments marked CR, no running
+# balance. Format metadata only; the rows come from common/testing/data/household_book/ledger.yaml.
+source: uob
+
+page:
+  size: A4
+  margins: {top: 72, bottom: 54, left: 54, right: 54}
+
+fonts:
+  header: {family: Helvetica-Bold, size: 14}
+  body: {family: Courier, size: 9}
+  table_header: {family: Courier-Bold, size: 9}
+
+heading: UOB Credit Card Statement
+number_label: Card Number
+currency_label: Currency
+opening_label: Previous Balance
+closing_label: New Balance
+date_format: "%d %b"
+amounts: credit_suffix
+debt: true
+rows_per_page: 24
+notes:
+  - "Credit Limit: SGD 8,000.00"
+  - "Minimum Payment Due: SGD 50.00"
+
+tables:
+  transaction_details:
+    columns:
+      - {name: Post Date, field: date, width: 70, align: left}
+      - {name: Description of Transaction, field: description, width: 300, align: left}
+      - {name: Amount, field: amount, width: 100, align: right}
+    header_style: {background: "#F0E8DD", text_color: "#000000"}
+    row_style: {}

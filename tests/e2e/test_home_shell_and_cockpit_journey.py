@@ -80,6 +80,8 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
         await page.goto(get_url(f"/?currency=SGD&end={entry_day}"), wait_until="domcontentloaded")
     bs_resp = await report_resp.value
     assert bs_resp.status == 200
+    # Read the body now: Chromium drops it once the page navigates, and the steps below may.
+    bs = await bs_resp.json()
     await expect(page.get_by_role("group", name="Report dimensions")).to_be_visible(timeout=15000)
     await expect(page.get_by_role("region", name="Three-statement cockpit")).to_be_visible(timeout=15000)
     period_1m = page.get_by_role("button", name="Period 1M", exact=True)
@@ -90,7 +92,6 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
     assert (await period_inc_resp.value).status == 200
     await expect(period_1m).to_have_attribute("aria-pressed", "true", timeout=10000)
     await expect(page).to_have_url(re.compile(r"[?&]period=1M(?:&|$)"), timeout=10000)
-    bs = await bs_resp.json()
     assets = Decimal(str(bs["total_assets"]))
     liabilities = Decimal(str(bs["total_liabilities"]))
     equity = Decimal(str(bs["total_equity"]))

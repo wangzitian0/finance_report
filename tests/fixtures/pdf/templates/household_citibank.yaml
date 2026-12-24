@@ -1,0 +1,31 @@
+# Household benchmark layout of a Citibank account: one signed amount column.
+# Format metadata only; the rows come from common/testing/data/household_book/ledger.yaml.
+source: citibank
+
+page:
+  size: A4
+  margins: {top: 72, bottom: 54, left: 54, right: 54}
+
+fonts:
+  header: {family: Helvetica-Bold, size: 14}
+  body: {family: Helvetica, size: 9}
+  table_header: {family: Helvetica-Bold, size: 9}
+
+heading: Citibank Account Statement
+number_label: Account
+currency_label: Account Currency
+opening_label: Beginning Balance
+closing_label: Ending Balance
+date_format: "%m/%d/%Y"
+amounts: signed
+rows_per_page: 24
+
+tables:
+  transaction_details:
+    columns:
+      - {name: Date, field: date, width: 70, align: left}
+      - {name: Amount, field: amount, width: 80, align: right}
+      - {name: Description, field: description, width: 240, align: left}
+      - {name: Balance, field: balance, width: 80, align: right}
+    header_style: {background: "#DDE6F0", text_color: "#000000"}
+    row_style: {border: true}

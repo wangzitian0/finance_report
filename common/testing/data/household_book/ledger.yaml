@@ -17,14 +17,25 @@ base_currency: SGD
 # One rate for every day, so that no translation convention can move a figure.
 rates: {USD: "1.35"}
 
+# export: how the household gets the account's statements, a monthly PDF or a CSV export. A PDF
+# prints the account number, which is invented like everything else here.
 accounts:
-  - {key: dbs_current, name: DBS Current, institution: DBS, currency: SGD, opening: "12000.00"}
-  - {key: dbs_savings, name: DBS Savings, institution: DBS, currency: SGD, opening: "8000.00"}
-  - {key: ocbc_savings, name: OCBC Savings, institution: OCBC, currency: SGD, opening: "3000.00"}
-  - {key: citi_usd, name: Citibank USD, institution: Citibank, currency: USD, opening: "2000.00"}
-  - {key: uob_card, name: UOB Credit Card, institution: UOB, currency: SGD, opening: "-600.00", card: true}
+  - {key: dbs_current, name: DBS Current, institution: DBS, currency: SGD, opening: "12000.00",
+     export: pdf, number: "012-804417-5"}
+  - {key: dbs_savings, name: DBS Savings, institution: DBS, currency: SGD, opening: "8000.00",
+     export: pdf, number: "012-559082-3"}
+  - {key: ocbc_savings, name: OCBC Savings, institution: OCBC, currency: SGD, opening: "3000.00",
+     export: pdf, number: "501-77213-006"}
+  - {key: citi_usd, name: Citibank USD, institution: Citibank, currency: USD, opening: "2000.00",
+     export: pdf, number: "8800-2041-66"}
+  - {key: uob_card, name: UOB Credit Card, institution: UOB, currency: SGD, opening: "-600.00", card: true,
+     export: pdf, number: "0000-0000-0000-5731"}
   # Used only to pay people by PayNow, so no row of it has a category a reader could name.
-  - {key: sc_paynow, name: Standard Chartered PayNow, institution: Standard Chartered, currency: SGD, opening: "900.00"}
+  - {key: sc_paynow, name: Standard Chartered PayNow, institution: Standard Chartered, currency: SGD, opening: "900.00",
+     export: csv}
+  # A broker. Its statements list holdings and no rows: the account is worth what the latest one says.
+  - {key: moomoo, name: Moomoo, institution: Moomoo, currency: USD, opening: "0.00", brokerage: true,
+     export: pdf, number: "1180-0054-9021"}
 
 # Accounts of the household whose statements nobody uploads. Money sent to one is not an expense:
 # it stays on the balance sheet as money in transit until the statement of that account arrives.
@@ -145,6 +156,15 @@ events:
     category: INTEREST
     rows: [{account: dbs_savings, date: 2026-03-31, amount: "4.45", text: INTEREST CREDIT}]
 
+  # Money that looks like a transfer and is none: the same amount as an own-account transfer, on
+  # the same day or the next, on an account that the transfer does not touch.
+  - id: bonus
+    category: SALARY
+    rows: [{account: dbs_savings, date: 2026-02-26, amount: "1000.00", text: COMMISSION NOVA FREIGHT PTE LTD}]
+  - id: refund
+    category: REFUND
+    rows: [{account: ocbc_savings, date: 2026-02-06, amount: "500.00", text: REFUND CEDARPOINT TRAVEL}]
+
   # Household spending from the savings account.
   - id: grocer-01
     category: GROCERIES
@@ -241,5 +261,41 @@ statements:
     to: 2026-02-28
     holder: M TEO
     reworded: {tutor: PAYNOW-OUT HUI LING REF 20260201}
+  # The broker's month-end holdings. The invented symbols name no traded security.
+  - id: moomoo-2026-01
+    account: moomoo
+    from: 2026-01-01
+    to: 2026-01-31
+    holder: TEO KAI MARLOW
+    positions:
+      - {symbol: QZFUND, quantity: "10", price: "52.40", market_value: "524.00", cost_basis: "500.00"}
+      - {symbol: QZBOND, quantity: "5", price: "101.20", market_value: "506.00", cost_basis: "500.00"}
+  - id: moomoo-2026-02
+    account: moomoo
+    from: 2026-02-01
+    to: 2026-02-28
+    holder: TEO KAI MARLOW
+    positions:
+      - {symbol: QZFUND, quantity: "10", price: "55.00", market_value: "550.00", cost_basis: "500.00"}
+      - {symbol: QZBOND, quantity: "5", price: "100.80", market_value: "504.00", cost_basis: "500.00"}
+  - id: moomoo-2026-03
+    account: moomoo
+    from: 2026-03-01
+    to: 2026-03-31
+    holder: TEO KAI MARLOW
+    positions:
+      - {symbol: QZFUND, quantity: "10", price: "53.60", market_value: "536.00", cost_basis: "500.00"}
+      - {symbol: QZBOND, quantity: "5", price: "102.00", market_value: "510.00", cost_basis: "500.00"}
   # A later "recent activity" export of an account whose months are already uploaded.
-  - {id: ocbc-savings-recent, account: ocbc_savings, from: 2026-02-09, to: 2026-03-10, holder: T K MARLOW}
+  - {id: ocbc-savings-recent, account: ocbc_savings, from: 2026-02-09, to: 2026-03-10, holder: T K MARLOW,
+     format: csv}
+
+# What the user does once every statement is in, in this order. The truth after these steps is the
+# ledger without the voided event and with the corrected category; the other two change nothing.
+actions:
+  - {do: upload_again, statement: uob-credit-card-2026-01}
+  - {do: delete_and_upload_again, statement: citibank-usd-2026-02}
+  # The shoes went back to the shop, and the household does not count the purchase.
+  - {do: void_entry, event: shoes}
+  # The dinner was on a trip.
+  - {do: correct_category, event: dinner-02, category: TRAVEL}

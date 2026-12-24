@@ -1,0 +1,32 @@
+# Household benchmark layout of an OCBC account: balances above and below one table.
+# Format metadata only; the rows come from common/testing/data/household_book/ledger.yaml.
+source: ocbc
+
+page:
+  size: A4
+  margins: {top: 72, bottom: 54, left: 54, right: 54}
+
+fonts:
+  header: {family: Times-Bold, size: 14}
+  body: {family: Times-Roman, size: 9}
+  table_header: {family: Times-Bold, size: 9}
+
+heading: OCBC Statement of Account
+number_label: Account Number
+currency_label: Statement Currency
+opening_label: Balance B/F
+closing_label: Balance C/F
+date_format: "%d %b %Y"
+amounts: two_columns
+rows_per_page: 24
+
+tables:
+  transaction_details:
+    columns:
+      - {name: Transaction Date, field: date, width: 80, align: left}
+      - {name: Transaction Details, field: description, width: 190, align: left}
+      - {name: Debit, field: out, width: 68, align: right}
+      - {name: Credit, field: in, width: 68, align: right}
+      - {name: Balance, field: balance, width: 72, align: right}
+    header_style: {background: "#E8E8E8", text_color: "#000000"}
+    row_style: {}

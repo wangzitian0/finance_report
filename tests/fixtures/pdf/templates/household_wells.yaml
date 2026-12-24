@@ -1,0 +1,32 @@
+# Household benchmark layout of a Wells Fargo account: deposits and withdrawals columns.
+# Format metadata only; the rows come from a public ledger fetched at run time.
+source: wells_fargo
+
+page:
+  size: Letter
+  margins: {top: 72, bottom: 54, left: 54, right: 54}
+
+fonts:
+  header: {family: Helvetica-Bold, size: 14}
+  body: {family: Helvetica, size: 9}
+  table_header: {family: Helvetica-Bold, size: 9}
+
+heading: Wells Fargo Statement of Account
+number_label: Account Number
+currency_label: Currency
+opening_label: Beginning Balance
+closing_label: Ending Balance
+date_format: "%m/%d/%Y"
+amounts: columns
+rows_per_page: 20
+
+tables:
+  transaction_details:
+    columns:
+      - {name: Date, field: date, width: 65, align: left}
+      - {name: Description, field: description, width: 190, align: left}
+      - {name: Deposits, field: in, width: 75, align: right}
+      - {name: Withdrawals, field: out, width: 75, align: right}
+      - {name: Ending Daily Balance, field: balance, width: 90, align: right}
+    header_style: {background: "#F4E3B2", text_color: "#000000"}
+    row_style: {border: true}

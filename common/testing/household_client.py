@@ -14,9 +14,7 @@ offers it.
 from __future__ import annotations
 
 import asyncio
-import json
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -30,7 +28,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -38,180 +35,32 @@ from urllib.parse import urlsplit, urlunsplit
 import asyncpg
 import httpx
 
-from common.testing.household_ledger import Ledger, Statement, render_statement
+from common.testing import household_pdf
+from common.testing.household_coverage import Measure
+from common.testing.household_ledger import (
+    CORRECT_CATEGORY,
+    PDF,
+    REPLACE_STATEMENT,
+    UPLOAD_AGAIN,
+    VOID_ENTRY,
+    Action,
+    Ledger,
+    Row,
+    Statement,
+    render_statement,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "apps" / "backend"
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report"
-STUB_CONFIDENCE = 95
-CLASSIFY_PROMPT = "Classify each personal-finance transaction"
-NATURE_PROMPT = "Say what each account of one person holds"
-_INDEX_LINE = re.compile(r'^\s*\{.*"index"\s*:\s*\d+.*\}\s*$')
 WAIT_SECONDS = 90.0
+# What a new user's reports are in; a book in another currency sets its own.
+DEFAULT_BASE_CURRENCY = "SGD"
 
 
 class RunFailed(RuntimeError):
     """The measurement could not be made. It is not a difference from the truth."""
-
-
-# --- The model, answered from the ledger ------------------------------------------------------
-
-
-RowKey = tuple[str, str, Decimal, str, str]
-
-
-def _row_key(day: str, direction: str, amount: Decimal, currency: str, text: str) -> RowKey:
-    return day, direction.upper(), amount, currency, text
-
-
-def _statement_answers(ledger: Ledger, statement: Statement) -> dict[RowKey, str | None]:
-    """The answer to each row one statement prints; None for a row the model gives no answer for."""
-    currency = ledger.accounts[statement.account].currency
-    answers: dict[RowKey, str | None] = {}
-    for row, text in ledger.listed(statement):
-        direction = "IN" if row.amount > 0 else "OUT"
-        key = _row_key(row.day.isoformat(), direction, abs(row.amount), currency, text)
-        answers[key] = None if row.unanswered else row.category
-    return answers
-
-
-class ModelStub:
-    """An OpenAI-compatible server that names the category the ledger states for each row."""
-
-    def __init__(self, ledger: Ledger) -> None:
-        self.statements = {s.id: _statement_answers(ledger, s) for s in ledger.statements}
-        self.answers: dict[RowKey, str | None] = {}
-        for answers in self.statements.values():
-            self.answers.update(answers)
-        self.calls: Counter[str] = Counter()
-        self.answered: set[RowKey] = set()
-        self.unknown_rows: list[dict[str, Any]] = []
-        self.errors: list[str] = []
-        self._server: ThreadingHTTPServer | None = None
-
-    def begin(self) -> None:
-        """Forget what the previous upload order asked."""
-        self.answered.clear()
-        self.unknown_rows.clear()
-        self.errors.clear()
-
-    def check(self, statement_ids: Sequence[str]) -> dict[str, int]:
-        """Fail unless every row of these statements that the ledger answers got its answer.
-
-        The product reads a failed or empty model answer as "no suggestion" and goes on, so the
-        books would look like a measurement of the product while they measure the stub.
-        """
-        if self.errors:
-            raise RunFailed(f"the model stub failed {len(self.errors)} times: {self.errors[:3]}")
-        if self.unknown_rows:
-            raise RunFailed(f"the stub did not know the rows the product asked about: {self.unknown_rows[:3]}")
-        rows: dict[RowKey, str | None] = {}
-        for statement_id in statement_ids:
-            rows.update(self.statements[statement_id])
-        expected = {key for key, answer in rows.items() if answer is not None}
-        silent = sorted(expected - self.answered)
-        if not expected or silent:
-            raise RunFailed(
-                f"the model stub answered {len(expected) - len(silent)} of the {len(expected)} rows "
-                f"the ledger answers; without an answer: {silent[:3]}"
-            )
-        return {
-            "rows the ledger answers": len(expected),
-            "answered by the stub": len(expected) - len(silent),
-            "left without an answer by design": len(rows) - len(expected),
-        }
-
-    def reply(self, prompt: str) -> str | None:
-        """The answer to one prompt, or None for a prompt that the ledger can not answer."""
-        rows = [json.loads(line) for line in prompt.splitlines() if _INDEX_LINE.match(line)]
-        if CLASSIFY_PROMPT in prompt:
-            self.calls["classify"] += 1
-            proposals = []
-            for row in rows:
-                key = _row_key(
-                    row["date"], row["direction"], Decimal(row["amount"]), row["currency"], row["description"]
-                )
-                if key not in self.answers:
-                    self.unknown_rows.append(row)
-                elif self.answers[key] is not None:
-                    self.answered.add(key)
-                    proposals.append(
-                        {
-                            "index": row["index"],
-                            "category": self.answers[key],
-                            "confidence": STUB_CONFIDENCE,
-                            "reason": "stated by the truth ledger",
-                        }
-                    )
-            return json.dumps(proposals)
-        if NATURE_PROMPT in prompt:
-            self.calls["account nature"] += 1
-            return json.dumps([{"index": row["index"], "nature": None} for row in rows])
-        self.calls["unanswered: " + " ".join(prompt.split())[:60]] += 1
-        return None
-
-    def start(self) -> str:
-        stub = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-                return
-
-            def _send(self, status: int, body: bytes, content_type: str) -> None:
-                self.send_response(status)
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_POST(self) -> None:  # noqa: N802
-                try:
-                    self._answer()
-                except Exception as exc:  # noqa: BLE001 - recorded, so that the run fails
-                    stub.errors.append(f"{type(exc).__name__}: {exc}")
-                    self._send(500, b'{"error": "the stub failed"}', "application/json")
-
-            def _answer(self) -> None:
-                request = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-                parts = []
-                for message in request.get("messages", []):
-                    content = message.get("content")
-                    if isinstance(content, str):
-                        parts.append(content)
-                    else:
-                        parts += [str(item.get("text") or "") for item in content or [] if isinstance(item, dict)]
-                content = stub.reply("\n".join(parts))
-                if content is None:
-                    self._send(400, b'{"error": "the stub has no answer"}', "application/json")
-                    return
-                head = {"id": "chatcmpl-stub", "created": 0, "model": str(request.get("model") or "stub")}
-                usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
-                if not request.get("stream"):
-                    message = {"role": "assistant", "content": content}
-                    body = {
-                        **head,
-                        "object": "chat.completion",
-                        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
-                        "usage": usage,
-                    }
-                    self._send(200, json.dumps(body).encode(), "application/json")
-                    return
-                chunk = {**head, "object": "chat.completion.chunk"}
-                first = {"index": 0, "delta": {"role": "assistant", "content": content}, "finish_reason": None}
-                last = {"index": 0, "delta": {}, "finish_reason": "stop"}
-                frames = [{**chunk, "choices": [first]}, {**chunk, "choices": [last], "usage": usage}]
-                stream = "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames) + "data: [DONE]\n\n"
-                self._send(200, stream.encode(), "text/event-stream")
-
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
-        return f"http://127.0.0.1:{self._server.server_address[1]}/v1"
-
-    def stop(self) -> None:
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
 
 
 # --- The server -------------------------------------------------------------------------------
@@ -243,6 +92,9 @@ async def _execute(url: str, statement: str, rows: Sequence[tuple[Any, ...]] | N
             await connection.executemany(statement, rows)
     finally:
         await connection.close()
+
+
+_STARTING = threading.Lock()
 
 
 async def _seed_rates(url: str, ledger: Ledger) -> None:
@@ -285,38 +137,45 @@ def _server_environment(database_url: str, model_url: str) -> dict[str, str]:
 
 
 @contextmanager
-def running_backend(ledger: Ledger, model_url: str) -> Iterator[str]:
-    """A migrated database of its own and a backend on it; both are gone afterwards."""
-    name = f"household_book_{os.getpid()}"
+def running_backend(ledger: Ledger, model_url: str, measure: Measure | None = None) -> Iterator[str]:
+    """A migrated database of its own and a backend on it; both are gone afterwards.
+
+    With ``measure`` the backend runs under coverage, and what it executed is saved when it stops.
+    """
+    name = f"household_book_{os.getpid()}_{uuid.uuid4().hex[:8]}"
     app_url, run_url, admin_url = _database_urls(os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL), name)
-    asyncio.run(_execute(admin_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-    asyncio.run(_execute(admin_url, f'CREATE DATABASE "{name}"'))
     env = _server_environment(app_url, model_url)
     server: subprocess.Popen[bytes] | None = None
     with tempfile.TemporaryDirectory() as scratch:
         log = Path(scratch) / "backend.log"
         try:
-            migrated = subprocess.run(
-                [sys.executable, "-m", "alembic", "upgrade", "head"],
-                cwd=BACKEND,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            if migrated.returncode:
-                raise RunFailed(f"the database migration failed:\n{migrated.stderr[-3000:]}")
-            asyncio.run(_seed_rates(run_url, ledger))
-            port = _free_port()
-            with log.open("wb") as sink:
-                server = subprocess.Popen(
-                    [sys.executable, "-m", "uvicorn", "src.main:app", "--host", "127.0.0.1", "--port", str(port)],
+            # One backend at a time until it answers: two could otherwise pick the same free port,
+            # and one book would then talk to the other's backend.
+            with _STARTING:
+                asyncio.run(_execute(admin_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+                asyncio.run(_execute(admin_url, f'CREATE DATABASE "{name}"'))
+                migrated = subprocess.run(
+                    [sys.executable, "-m", "alembic", "upgrade", "head"],
                     cwd=BACKEND,
                     env=env,
-                    stdout=sink,
-                    stderr=subprocess.STDOUT,
+                    capture_output=True,
+                    text=True,
                 )
-            url = f"http://127.0.0.1:{port}"
-            _wait_until_healthy(url, server, log)
+                if migrated.returncode:
+                    raise RunFailed(f"the database migration failed:\n{migrated.stderr[-3000:]}")
+                asyncio.run(_seed_rates(run_url, ledger))
+                port = _free_port()
+                with log.open("wb") as sink:
+                    python = measure.command(sys.executable) if measure else [sys.executable]
+                    server = subprocess.Popen(
+                        [*python, "-m", "uvicorn", "src.main:app", "--host", "127.0.0.1", "--port", str(port)],
+                        cwd=BACKEND,
+                        env=env,
+                        stdout=sink,
+                        stderr=subprocess.STDOUT,
+                    )
+                url = f"http://127.0.0.1:{port}"
+                _wait_until_healthy(url, server, log)
             yield url
         except BaseException:
             if log.exists():
@@ -359,6 +218,15 @@ class StatementOutcome:
     problem: str = ""
 
 
+@dataclass(frozen=True)
+class UserStep:
+    """One thing the user did after the statements were in, and whether the product let them."""
+
+    step: str
+    done: bool
+    note: str = ""
+
+
 @dataclass
 class Books:
     """Everything one upload order left behind, as the public API reports it."""
@@ -375,6 +243,17 @@ class Books:
     cash_flow: dict[str, Any] = field(default_factory=dict)
     unmatched_rows: int = 0
     pending_matches: int = 0
+    # The books after the user's steps, and the steps.
+    after: Books | None = None
+    user_steps_taken: list[UserStep] = field(default_factory=list)
+
+
+def statement_file(ledger: Ledger, statement: Statement) -> tuple[str, bytes, str]:
+    """The file the household uploads for one statement: its name, bytes and media type."""
+    if statement.format == PDF:
+        content = household_pdf.render(household_pdf.document(ledger, statement))
+        return statement.filename, content, "application/pdf"
+    return statement.filename, render_statement(ledger, statement), "text/csv"
 
 
 def _ok(response: httpx.Response, action: str) -> Any:
@@ -397,6 +276,8 @@ class _Household:
         self.account_ids: dict[str, str] = {}
         # Statement id of the product -> the household account the statement is of.
         self.sources: dict[str, str] = {}
+        # Statement id of the ledger -> the product's id of its latest upload.
+        self.uploads: dict[str, str] = {}
 
     def get(self, path: str, **params: Any) -> Any:
         return _ok(self.client.get(path, params=params or None), f"GET {path}")
@@ -467,26 +348,34 @@ class _Household:
         _ok(self.client.post(f"{base}/conflict-resolutions", json={}), "POST conflict-resolutions")
         return ""
 
-    def put(self, source: Statement) -> None:
-        outcome = StatementOutcome(source.id)
-        self.books.statements.append(outcome)
+    def upload(self, source: Statement) -> httpx.Response:
         institution = self.ledger.accounts[source.account].institution
-        uploaded = self.client.post(
+        return self.client.post(
             "/statements",
-            files={"file": (source.filename, render_statement(self.ledger, source), "text/csv")},
+            files={"file": statement_file(self.ledger, source)},
             data={"institution": institution},
         )
+
+    def put(self, source: Statement) -> StatementOutcome:
+        """Upload one statement and review it until it is approved or the product refuses."""
+        return self.take(source, self.upload(source))
+
+    def take(self, source: Statement, uploaded: httpx.Response) -> StatementOutcome:
+        outcome = StatementOutcome(source.id)
         if uploaded.status_code != 202:
             outcome.problem = f"upload {_problem(uploaded)}"
-            return
+            return outcome
         outcome.uploaded = True
         statement_id = uploaded.json()["id"]
         self.sources[statement_id] = source.account
+        self.uploads[source.id] = statement_id
         statement = self.settle(statement_id)
         if statement["status"] == "rejected":
             outcome.problem = f"parse rejected: {statement.get('validation_error')}"
-            return
+            return outcome
         outcome.parsed = True
+        if self.ledger.accounts[source.account].brokerage:
+            return self.import_holdings(source, statement_id, outcome)
         if statement["status"] != "approved":
             outcome.problem = self.approve(source, statement_id)
             statement = self.settle(statement_id)
@@ -496,6 +385,96 @@ class _Household:
         if outcome.approved and statement.get("account_id"):
             self.books.held.setdefault(statement["account_id"], set()).add(source.account)
             self.account_ids.setdefault(source.account, statement["account_id"])
+        return outcome
+
+    def import_holdings(self, source: Statement, statement_id: str, outcome: StatementOutcome) -> StatementOutcome:
+        """A broker's statement is not approved: the page's "Import positions" button books it."""
+        imported = self.client.post("/portfolio/brokerage-imports", json={"statement_id": statement_id})
+        if not imported.is_success:
+            outcome.problem = f"import of positions {_problem(imported)}"
+            return outcome
+        outcome.approved = True
+        account_id = imported.json()["account_id"]
+        self.books.held.setdefault(account_id, set()).add(source.account)
+        self.account_ids.setdefault(source.account, account_id)
+        return outcome
+
+    # --- What the user does once every statement is in ----------------------------------------
+
+    def act(self, action: Action) -> UserStep:
+        name = f"{action.kind} {action.statement or action.event}"
+        steps = {
+            UPLOAD_AGAIN: self.upload_again,
+            REPLACE_STATEMENT: self.replace_statement,
+            VOID_ENTRY: self.void_entry,
+            CORRECT_CATEGORY: self.correct_category,
+        }
+        done, note = steps[action.kind](action)
+        return UserStep(name, done, note)
+
+    def _statement(self, statement_id: str) -> Statement:
+        return next(s for s in self.ledger.statements if s.id == statement_id)
+
+    def upload_again(self, action: Action) -> tuple[bool, str]:
+        source = self._statement(action.statement)
+        uploaded = self.upload(source)
+        if uploaded.status_code == 409:
+            return True, "refused: 409"
+        outcome = self.take(source, uploaded)
+        return outcome.uploaded, f"accepted as a new upload; {outcome.problem or 'approved'}"
+
+    def replace_statement(self, action: Action) -> tuple[bool, str]:
+        source = self._statement(action.statement)
+        statement_id = self.uploads.get(source.id)
+        if statement_id is None:
+            return False, "the statement was never uploaded"
+        deleted = self.client.delete(f"/statements/{statement_id}")
+        if not deleted.is_success:
+            return False, f"delete {_problem(deleted)}"
+        outcome = self.put(source)
+        return outcome.approved, outcome.problem
+
+    def _rows(self, event: str) -> tuple[Row, set[str]]:
+        """The row of an income or expense, and every description a statement prints for it."""
+        row = next(r for r in self.ledger.rows if r.event == event)
+        texts = {s.reworded.get(event, row.text) for s in self.ledger.statements if s.account == row.account}
+        return row, texts
+
+    def void_entry(self, action: Action) -> tuple[bool, str]:
+        row, texts = self._rows(action.event)
+        found = [
+            entry
+            for entry in self.pages("/journal-entries")
+            if entry["status"] in ("posted", "reconciled")
+            and entry["memo"] in texts
+            and entry["entry_date"] == row.day.isoformat()
+            and any(Decimal(line["amount"]) == abs(row.amount) for line in entry["lines"])
+        ]
+        if not found:
+            return False, "no entry books the row"
+        voided = self.client.post(f"/journal-entries/{found[0]['id']}/voidings", json={"reason": "Not ours."})
+        if not voided.is_success:
+            return False, f"void {_problem(voided)}"
+        return True, "" if len(found) == 1 else f"{len(found)} entries book the row; one voided"
+
+    def correct_category(self, action: Action) -> tuple[bool, str]:
+        row, texts = self._rows(action.event)
+        for source in self.ledger.statements:
+            statement_id = self.uploads.get(source.id)
+            if statement_id is None or source.account != row.account:
+                continue
+            for txn in self.get(f"/statements/{statement_id}").get("transactions", []):
+                if (
+                    txn["txn_date"] == row.day.isoformat()
+                    and txn["description"] in texts
+                    and Decimal(txn["amount"]) == abs(row.amount)
+                ):
+                    body = {"transaction_id": txn["id"], "corrected_category": action.category}
+                    corrected = self.client.post("/statements/corrections", json=body)
+                    if not corrected.is_success:
+                        return False, f"correction {_problem(corrected)}"
+                    return True, ""
+        return False, "no uploaded statement holds the row"
 
     def approve(self, source: Statement, statement_id: str) -> str:
         """Approve as the review page does. An empty answer means the request succeeded."""
@@ -578,11 +557,21 @@ class _Household:
         books.pending_matches = self.get("/reconciliation/pending")["total"]
 
 
-def keep_books(url: str, ledger: Ledger, order: Sequence[str], user: Mapping[str, str], *, by_hand: bool) -> Books:
+def keep_books(
+    url: str,
+    ledger: Ledger,
+    order: Sequence[str],
+    user: Mapping[str, str],
+    *,
+    by_hand: bool,
+    actions: bool = False,
+) -> Books:
     """Register one user, upload and approve every statement in ``order``, then read the books.
 
     Without ``by_hand`` every choice is the one the page starts with. With it, the user makes an
     account for each account of an institution that holds several, and picks it at each review.
+    With ``actions`` the user then takes the ledger's steps, and the books are read again into
+    ``Books.after``.
     """
     statements = {s.id: s for s in ledger.statements}
     books = Books(order=list(order))
@@ -590,8 +579,18 @@ def keep_books(url: str, ledger: Ledger, order: Sequence[str], user: Mapping[str
         registered = client.post("/auth/register", json=dict(user))
         token = _ok(registered, "POST /auth/register")["access_token"]
         client.headers["Authorization"] = f"Bearer {token}"
+        if ledger.base_currency != DEFAULT_BASE_CURRENCY:
+            setting = client.put("/users/me/settings/base-currency", json={"base_currency": ledger.base_currency})
+            _ok(setting, "PUT /users/me/settings/base-currency")
         household = _Household(client, ledger, books, by_hand)
         for statement_id in order:
-            household.put(statements[statement_id])
+            books.statements.append(household.put(statements[statement_id]))
         household.read()
+        if actions:
+            after = Books(order=books.order, statements=books.statements, steps=Counter(books.steps))
+            after.held = {account: set(held) for account, held in books.held.items()}
+            household.books = after
+            after.user_steps_taken = [household.act(action) for action in ledger.actions]
+            household.read()
+            books.after = after
     return books
