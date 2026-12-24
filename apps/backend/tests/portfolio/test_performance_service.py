@@ -16,12 +16,12 @@ from src.portfolio import (
     InvestmentTransactionType,
     XIRRCalculationError,
     calculate_dividend_yield,
-    calculate_money_weighted_return,
     calculate_time_weighted_return,
     calculate_xirr,
 )
 from src.portfolio.orm.portfolio import DividendIncome, InvestmentTransaction
 import src.portfolio.extension.performance as performance_module
+from src.portfolio.extension.performance_report import build_investment_performance_report_schedule
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 
 
@@ -133,8 +133,6 @@ async def test_returns_with_empty_and_realistic_data(db: AsyncSession, test_user
     with pytest.raises(InsufficientDataError):
         await calculate_xirr(db, test_user.id, base_currency="SGD")
     with pytest.raises(InsufficientDataError):
-        await calculate_money_weighted_return(db, test_user.id, base_currency="SGD")
-    with pytest.raises(InsufficientDataError):
         await calculate_time_weighted_return(db, test_user.id, today - timedelta(days=30), today, base_currency="SGD")
     with pytest.raises(InsufficientDataError):
         await calculate_time_weighted_return(db, test_user.id, today, today, base_currency="SGD")
@@ -162,16 +160,13 @@ async def test_returns_with_portfolio_transactions(db: AsyncSession, test_user, 
     xirr = await calculate_xirr(db, test_user.id, base_currency="SGD")
     past_xirr = await calculate_xirr(db, test_user.id, as_of_date=today - timedelta(days=45), base_currency="SGD")
     twr = await calculate_time_weighted_return(db, test_user.id, today - timedelta(days=59), today, base_currency="SGD")
-    mwr = await calculate_money_weighted_return(db, test_user.id, base_currency="SGD")
     assert (
         isinstance(xirr, Decimal),
         xirr < 0,
         isinstance(past_xirr, Decimal),
         isinstance(twr, Decimal),
         Decimal("-100") <= twr <= Decimal("1000"),
-        isinstance(mwr, Decimal),
-        mwr < 0,
-    ) == (True, True, True, True, True, True, True)
+    ) == (True, True, True, True, True)
 
 
 @pytest.mark.uc("UC-39")
@@ -184,8 +179,14 @@ async def test_xirr_and_mwr_single_year_match(db: AsyncSession, test_user, inves
         _atom(test_user.id, date.today(), "XIRR10", Decimal("11000.00"), "port_xirr_snapshot"),
     )
     xirr = await calculate_xirr(db, test_user.id, base_currency="SGD")
-    mwr = await calculate_money_weighted_return(db, test_user.id, base_currency="SGD")
-    assert (abs(xirr - Decimal("10.00")) <= Decimal("0.01"), mwr == xirr) == (True, True)
+    schedule = await build_investment_performance_report_schedule(
+        db, test_user.id, period_start=start, period_end=date.today(), as_of_date=date.today(), currency="SGD"
+    )
+    assert (
+        abs(xirr - Decimal("10.00")) <= Decimal("0.01"),
+        schedule.money_weighted_return == schedule.xirr,
+        abs(schedule.money_weighted_return - Decimal("10.00")) <= Decimal("0.01"),
+    ) == (True, True, True)
 
 
 @pytest.mark.uc("UC-39")
@@ -386,7 +387,6 @@ async def test_xirr_rejects_same_sign_zero_horizon_and_decimal_overflow_cleanly(
 async def test_xirr_prechecks_single_sign_and_subday_horizon_without_error_logs(
     db: AsyncSession, test_user, investment_account
 ):
-    from src.portfolio.extension.performance_report import build_investment_performance_report_schedule
     from tests._support.log_capture import capture_structured_logs
 
     today = date.today()

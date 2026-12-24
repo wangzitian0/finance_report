@@ -19,7 +19,6 @@ from src.audit import (
 )
 from src.audit.money.currency import normalize_currency_code
 from src.extraction.base.disposition import DispositionMode
-from src.extraction.base.events import StatementApproved
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
 from src.extraction.base.types import (
     StatementIngestionConfigurationError,
@@ -83,7 +82,7 @@ from src.ledger import (
     void_linked_fx_settlement_entries,
 )
 from src.observability import get_logger
-from src.platform import ConflictError, OutboxEventBus, ValidationFailedError, require_base_currency
+from src.platform import ConflictError, ValidationFailedError, require_base_currency
 from src.pricing import ExchangeRateLookup
 
 logger = get_logger(__name__)
@@ -256,7 +255,7 @@ async def auto_create_posted_entries_for_statement(
     preloaded_bank_account: AccountLike | None = None,
     base_currency: str | None = None,
 ) -> StatementPostingOutcome:
-    """Publish ``StatementApproved`` after Stage 1 validation and delegate economic disposition."""
+    """Delegate the economic disposition of an approved statement to the composed orchestrator."""
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
     if not transactions:
@@ -265,17 +264,6 @@ async def auto_create_posted_entries_for_statement(
 
     resolved_base_currency = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies
-    )
-    OutboxEventBus(db, source_pkg="extraction").publish(
-        StatementApproved.create(
-            statement_id=statement.id,
-            user_id=user_id,
-            account_id=statement.account_id,
-            currency=statement.currency,
-            period_start=statement.period_start,
-            period_end=statement.period_end,
-            transaction_ids=tuple(txn.id for txn in transactions),
-        )
     )
     if dependencies.disposition_orchestrator is None:
         raise StatementIngestionConfigurationError("Missing statement disposition_orchestrator dependency")

@@ -9,12 +9,6 @@ the crawler sources is ``SqlObservationRepository``'s job
 Presentation classification (``liquidity_class``, notes, reminders) is an
 asset-lifecycle/UI concern pricing does not own — callers supply it; pricing
 only persists the observation fact and its versioning.
-
-Both also publish ``PriceObserved`` through the platform outbox, in the same
-``db`` session as the write (the ``counter.record_increment`` pattern): the
-outbox row is enqueued, never dispatched, here — the caller's own commit is
-what makes the event atomic with the state change, and the relay delivers it
-post-commit.
 """
 
 from __future__ import annotations
@@ -38,8 +32,7 @@ from src.ledger import (
     get_owned_account_or_none,
     submit_balanced_posting_command,
 )
-from src.platform import OutboxEventBus, ValidationFailedError, require_base_currency
-from src.pricing.base.events import ManualValuationRecorded, PriceObserved
+from src.platform import ValidationFailedError, require_base_currency
 from src.pricing.base.manual_valuation import (
     VALUATION_RESERVE_ACCOUNT_NAME,
     ManualValuationBasis,
@@ -54,31 +47,21 @@ from src.pricing.extension.valuation_contribution import (
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data_override import MarketDataOverride, PriceSource
 
-#: The ``source_pkg`` tag every pricing event carries in the shared outbox.
-SOURCE_PKG = "pricing"
 _EVIDENCE_SHA256_RE = re.compile(r"\[evidence_sha256:([0-9a-f]{64})\]")
 
 
-def extract_evidence_sha256(notes: str | None) -> str | None:
-    """Parse an attached appraisal SHA-256 hex digest from manual valuation notes."""
-    if not notes:
-        return None
-    match = _EVIDENCE_SHA256_RE.search(notes)
-    return match.group(1) if match else None
-
-
-def _attach_evidence_sha256(notes: str | None, evidence_sha256: str | None) -> tuple[str | None, str | None]:
+def _attach_evidence_sha256(notes: str | None, evidence_sha256: str | None) -> str | None:
     if evidence_sha256 is None:
-        return notes, extract_evidence_sha256(notes)
+        return notes
     normalized = evidence_sha256.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", normalized):
         raise ValidationFailedError("evidence_sha256 must be a 64-character lowercase SHA-256 hex digest")
     tag = f"[evidence_sha256:{normalized}]"
     cleaned = (notes or "").strip()
     if tag in cleaned:
-        return cleaned, normalized
+        return cleaned
     merged = f"{cleaned} {tag}".strip() if cleaned else tag
-    return merged, normalized
+    return merged
 
 
 async def _post_manual_valuation_delta(
@@ -188,7 +171,7 @@ async def record_manual_valuation(
     index valid at every statement boundary (never two current heads at once).
     """
     normalized_currency = normalize_currency_code(currency)
-    merged_notes, normalized_sha256 = _attach_evidence_sha256(notes, evidence_sha256)
+    merged_notes = _attach_evidence_sha256(notes, evidence_sha256)
     head = (
         await db.execute(
             select(ManualValuationSnapshot)
@@ -230,35 +213,6 @@ async def record_manual_valuation(
     await db.refresh(snapshot)
 
     subject = PriceableSubject.component(component_type)
-    bus = OutboxEventBus(db, source_pkg=SOURCE_PKG)
-    bus.publish(
-        PriceObserved.create(
-            observation_id=snapshot.id,
-            subject=subject,
-            as_of=snapshot.as_of_date,
-            source=ObservationSource.MANUAL,
-            value=snapshot.value,
-            currency=snapshot.currency,
-            user_id=user_id,
-            occurred_at=snapshot.created_at,
-        )
-    )
-    bus.publish(
-        ManualValuationRecorded.create(
-            snapshot_id=snapshot.id,
-            user_id=user_id,
-            component_type=component_type.value if hasattr(component_type, "value") else str(component_type),
-            liquidity_class=liquidity_class.value if hasattr(liquidity_class, "value") else str(liquidity_class),
-            as_of=snapshot.as_of_date,
-            value=snapshot.value,
-            previous_value=previous_value,
-            currency=snapshot.currency,
-            source=source,
-            evidence_sha256=normalized_sha256,
-            occurred_at=snapshot.created_at,
-        )
-    )
-
     if target_account_id is not None:
         await _post_manual_valuation_delta(
             db,
@@ -320,20 +274,6 @@ async def record_override(
     await db.refresh(override)
 
     subject = PriceableSubject.security(asset_identifier)
-    bus = OutboxEventBus(db, source_pkg=SOURCE_PKG)
-    bus.publish(
-        PriceObserved.create(
-            observation_id=override.id,
-            subject=subject,
-            as_of=override.price_date,
-            source=ObservationSource.OVERRIDE,
-            value=override.price,
-            currency=override.currency,
-            user_id=user_id,
-            occurred_at=override.created_at,
-        )
-    )
-
     observation = PriceObservation(
         id=override.id,
         subject=subject,

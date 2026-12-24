@@ -60,7 +60,6 @@ async def test_lifespan_loads_the_model_client_before_the_app_serves(monkeypatch
 
     load = AsyncMock(return_value=True)
     monkeypatch.setattr(Bootloader, "validate", AsyncMock())
-    monkeypatch.setattr(main_module, "BACKGROUND_JOBS", ())
     monkeypatch.setattr(main_module, "load_model_client", load, raising=False)
 
     async with main_module.lifespan(main_module.app):

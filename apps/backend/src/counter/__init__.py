@@ -1,39 +1,12 @@
-"""``counter`` — per-(user, key) tallies (platform package).
+"""``counter`` — storage only: the ``counter_tally`` table that a migration created.
 
-Layers (see common/meta/migration-standard.md): ``base`` (pure types/ops + the
-store port) and ``extension`` (the ORM adapter + async outbox boundary). The
-published language below (``__all__``) must equal ``contract.interface``.
+No code reads or writes the table. The model stays registered so that the schema
+in ``Base.metadata`` matches the database. See ``common/counter/readme.md``.
 """
 
 from __future__ import annotations
 
-from src.counter.base import (
-    Count,
-    CounterError,
-    CounterKey,
-    CounterRepository,
-    Incremented,
-    InvalidCounterKeyError,
-    NegativeCountError,
-    get_count,
-    increment,
-)
-from src.counter.extension import read_count, record_increment
-
-__all__ = [
-    "Count",
-    "CounterError",
-    "CounterKey",
-    "CounterRepository",
-    "Incremented",
-    "InvalidCounterKeyError",
-    "NegativeCountError",
-    "get_count",
-    "increment",
-    "read_count",
-    "record_increment",
-    "register_orm",
-]
+__all__ = ["register_orm"]
 
 
 def register_orm() -> None:

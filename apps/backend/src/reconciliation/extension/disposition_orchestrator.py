@@ -66,7 +66,6 @@ from src.reconciliation.extension.transaction_classification import (
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import (
     AccountLike,
-    BalancedPostingCommand,
     JournalEntryLike,
     ProcessingCurrencyConflictError,
     TransferAccountCurrencyMismatchError,
@@ -81,16 +80,13 @@ from src.ledger import (
     list_processing_transfer_legs,
     list_processing_transfer_legs_page,
     mark_journal_entry_reconciled,
-    submit_balanced_posting_command,
 )
 from src.observability import get_logger
 from src.platform import ValidationFailedError, require_base_currency
 from src.portfolio import find_matching_posted_investment_trade_entry_id
 from src.pricing import ExchangeRateLookup, PricingError, get_exchange_rate
-from src.reconciliation.base.errors import AdjustmentValidationError
 from src.reconciliation.base.processing_summary import ProcessingTransferSummary
 from src.reconciliation.base.repository import ReconciliationRepository
-from src.reconciliation.base.transfer_fx_verifier import verify_split_conservation
 from src.reconciliation.extension.matching import (
     accepted_transfer_txn_ids,
     match_rows_with_hand_entries,
@@ -124,16 +120,6 @@ class NamedTransfer:
     def __post_init__(self) -> None:
         if not 0 <= self.score <= 100:
             raise ValueError("score must be between 0 and 100")
-
-
-@dataclass(frozen=True, slots=True)
-class SplitDispositionLeg:
-    """One non-bank split leg (e.g. gross salary, tax, CPF, loan principal, or interest)."""
-
-    role: str
-    account: AccountLike
-    amount: Decimal
-    direction: Literal["DEBIT", "CREDIT"]
 
 
 async def _paired_transfer_scope(
@@ -428,70 +414,6 @@ async def post_named_transfer_legs(
         if pairs:
             await persist_transfer_pairs(db, pairs, base_currency=resolved_base_currency)
     return matches
-
-
-async def submit_split_disposition(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    transaction: AtomicTransactionView,
-    bank_account: AccountLike,
-    base_currency: str,
-    memo: str,
-    legs: Sequence[SplitDispositionLeg],
-    fx_rate: Decimal | None = None,
-) -> JournalEntryLike:
-    """Validate V2 split conservation and post a multi-account split via BalancedPostingCommand."""
-    if bank_account.user_id != user_id:
-        raise AdjustmentValidationError("Bank account does not belong to user")
-    direction_str: Literal["IN", "OUT"] = "IN" if transaction.direction.value == "IN" else "OUT"
-    verdict = verify_split_conservation(
-        bank_amount=to_money(transaction.amount),
-        bank_direction=direction_str,
-        split_legs=[(leg.role, to_money(leg.amount), leg.direction) for leg in legs],
-    )
-    if not verdict.conserved:
-        raise AdjustmentValidationError(
-            f"Split disposition is unbalanced ({verdict.reason_code}): {verdict.discrepancy}"
-        )
-
-    bank_direction: Literal["DEBIT", "CREDIT"] = "DEBIT" if direction_str == "IN" else "CREDIT"
-    resolved_base = require_base_currency(base_currency)
-    lines_data: list[dict[str, object]] = [
-        {
-            "account_id": bank_account.id,
-            "direction": bank_direction,
-            "amount": to_money(transaction.amount),
-            "currency": bank_account.currency,
-            "fx_rate": fx_rate if bank_account.currency != resolved_base else None,
-            "event_type": "split_bank_leg",
-        }
-    ]
-    for leg in legs:
-        if leg.account.user_id != user_id:
-            raise AdjustmentValidationError(f"Split leg account {leg.role} does not belong to user")
-        lines_data.append(
-            {
-                "account_id": leg.account.id,
-                "direction": leg.direction,
-                "amount": to_money(leg.amount),
-                "currency": leg.account.currency,
-                "fx_rate": fx_rate if leg.account.currency != resolved_base else None,
-                "event_type": f"split_{leg.role}",
-            }
-        )
-
-    command = BalancedPostingCommand.from_mappings(
-        entry_date=transaction.txn_date,
-        memo=memo,
-        lines_data=lines_data,
-        base_currency=resolved_base,
-        source_type=JournalEntrySourceType.USER_CONFIRMED,
-        operation="split-disposition",
-        source_id=transaction.id,
-        post_immediately=True,
-    )
-    return await submit_balanced_posting_command(db, user_id=user_id, command=command)
 
 
 async def _applied_classifications(

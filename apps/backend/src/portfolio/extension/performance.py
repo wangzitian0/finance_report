@@ -1,4 +1,6 @@
-"""Portfolio performance metrics service - XIRR, TWR, MWR calculations.
+"""Portfolio performance metrics service - XIRR, TWR and dividend yield.
+
+The report's money-weighted return is the XIRR value (``performance_report.py``).
 
 Moved from ``services/performance.py`` (#1643, standard-preserving move):
 the error classes now live in ``base/errors.py`` and FX conversion goes
@@ -13,7 +15,6 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.ratio import Ratio
-from src.extraction import AtomicPositionFact, list_latest_atomic_positions_by_asset_broker
 from src.observability import get_logger
 from src.platform import require_base_currency
 from src.portfolio.base.errors import InsufficientDataError, XIRRCalculationError
@@ -21,40 +22,6 @@ from src.portfolio.orm.portfolio import DividendIncome, InvestmentTransaction, I
 from src.pricing import convert_amount
 
 logger = get_logger(__name__)
-
-
-async def batch_latest_atomic_positions(
-    db: AsyncSession,
-    user_id: UUID,
-    asset_identifiers: list[str],
-    as_of_date: date,
-) -> dict[tuple[str, str | None], AtomicPositionFact]:
-    """
-    Batch-fetch the latest AtomicPosition for each (asset_identifier, broker) pair.
-
-    Uses a window function (ROW_NUMBER) to find the most recent snapshot per
-    (asset, broker), avoiding the N+1 pattern of querying one asset at a time.
-    Partitioning by asset_identifier alone would collapse two different
-    brokers' snapshots of the same ticker into one, silently dropping one
-    broker's contribution to the caller's total (mirrors the partition key
-    holdings.py:_get_snapshot_holdings already uses).
-
-    Args:
-        db: Database session
-        user_id: User ID
-        asset_identifiers: Asset identifiers to fetch (deduplicated internally)
-        as_of_date: Fetch snapshots on or before this date
-
-    Returns:
-        dict mapping (asset_identifier, broker) -> latest AtomicPositionFact
-    """
-    rows = await list_latest_atomic_positions_by_asset_broker(
-        db,
-        user_id,
-        asset_identifiers=asset_identifiers,
-        as_of_date=as_of_date,
-    )
-    return {(row.asset_identifier, row.broker): row for row in rows}
 
 
 async def calculate_xirr(
@@ -339,35 +306,6 @@ async def calculate_time_weighted_return(
     gain = end_value - start_value - net_cash_flow
     twr_ratio = Ratio.fraction(gain, start_value)
     return twr_ratio.to_percent()
-
-
-async def calculate_money_weighted_return(
-    db: AsyncSession,
-    user_id: UUID,
-    as_of_date: date | None = None,
-    *,
-    base_currency: str | None = None,
-) -> Decimal:
-    """
-    Calculate Money-Weighted Return (MWR) for portfolio.
-
-    MWR is the internal rate of return (IRR) of all cash flows.
-    This is an alias for XIRR - they are the same calculation.
-
-    Args:
-        db: Database session
-        user_id: User ID
-        as_of_date: Calculate as of this date (default: today)
-
-    Returns:
-        Decimal: Annualized return as percentage (e.g., 15.5 for 15.5%)
-
-    Raises:
-        InsufficientDataError: Need at least one cash flow and one position
-        XIRRCalculationError: Calculation failed to converge
-    """
-    # MWR = XIRR (they are the same concept)
-    return await calculate_xirr(db, user_id, as_of_date, base_currency=base_currency)
 
 
 async def calculate_dividend_yield(

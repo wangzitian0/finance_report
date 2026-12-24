@@ -201,57 +201,21 @@ async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeyp
     )
 
 
-async def test_lifespan_starts_and_stops_all_background_jobs_and_run_once(monkeypatch) -> None:
-    import asyncio
+async def test_run_background_job_once_dispatches_by_cli_name_and_rejects_unknown(monkeypatch) -> None:
     from src import main as main_module
-    from src.boot import Bootloader
-    from src.runtime import BACKGROUND_JOBS
-
-    started: list[str] = []
-    cancelled: list[str] = []
-
-    def _make_fake_loop(job_name: str):
-        async def _loop(stop_event: asyncio.Event) -> None:
-            started.append(job_name)
-            try:
-                await stop_event.wait()
-            except asyncio.CancelledError:
-                cancelled.append(job_name)
-                raise
-
-        return _loop
-
-    in_process_jobs = [job for job in BACKGROUND_JOBS if job.scheduler == "in_process"]
-    monkeypatch.setattr(Bootloader, "validate", AsyncMock())
-    monkeypatch.setattr(
-        main_module,
-        "BACKGROUND_JOB_LOOPS",
-        {job.name: _make_fake_loop(job.name) for job in in_process_jobs},
-    )
-
-    async with main_module.lifespan(main_module.app):
-        await asyncio.sleep(0.01)
-        assert sorted(started) == sorted(job.name for job in in_process_jobs)
-
-    assert sorted(cancelled) == sorted(job.name for job in in_process_jobs)
-
-    once_calls: list[str] = []
 
     async def _fake_once() -> dict[str, int]:
-        once_calls.append("outbox-drain")
-        return {"published": 2}
+        return {"deleted": 2}
 
-    monkeypatch.setitem(main_module.BACKGROUND_JOB_ONCE, "outbox_relay", _fake_once)
-    res = await main_module.run_background_job_once("outbox-drain")
-    assert (once_calls, res) == (["outbox-drain"], {"job": "outbox_relay", "cli_name": "outbox-drain", "published": 2})
+    monkeypatch.setitem(main_module.BACKGROUND_JOB_ONCE, "storage_sweep", _fake_once)
+    res = await main_module.run_background_job_once("storage-sweep")
+    assert res == {"job": "storage_sweep", "cli_name": "storage-sweep", "deleted": 2}
 
     with pytest.raises(ValueError, match="Unknown background job"):
         await main_module.run_background_job_once("no-such-job")
 
 
-async def test_background_job_once_handlers_execute_real_wrappers(db_engine, monkeypatch) -> None:
-    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
+async def test_background_job_once_handlers_execute_real_wrappers(monkeypatch) -> None:
     from src import main as main_module
 
     recorded_failures: list[str] = []
@@ -263,9 +227,6 @@ async def test_background_job_once_handlers_execute_real_wrappers(db_engine, mon
         "record_market_data_sync_failure",
         lambda *, reason: recorded_failures.append(reason),
     )
-
-    maker = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
-    monkeypatch.setattr(main_module, "async_session_maker", maker)
 
     assert await main_module.run_background_job_once("parsing-reap") == {
         "job": "parsing_supervisor",
@@ -281,11 +242,6 @@ async def test_background_job_once_handlers_execute_real_wrappers(db_engine, mon
         "job": "storage_sweep",
         "cli_name": "storage-sweep",
         "deleted": 2,
-    }
-    assert await main_module.run_background_job_once("outbox-drain") == {
-        "job": "outbox_relay",
-        "cli_name": "outbox-drain",
-        "published": 0,
     }
 
     monkeypatch.setattr(main_module, "run_daily_market_data_sync", AsyncMock(side_effect=RuntimeError("sync boom")))
@@ -431,7 +387,6 @@ async def test_lifespan_loads_the_workflow_client_before_the_first_request(monke
     monkeypatch.setattr(main_module, "importlib", loader)
     monkeypatch.setattr(main_module.Bootloader, "validate", AsyncMock(return_value=True))
     monkeypatch.setattr(main_module, "load_model_client", AsyncMock())
-    monkeypatch.setattr(main_module, "BACKGROUND_JOBS", ())
 
     async with main_module.lifespan(main_module.app):
         loader.import_module.assert_called_once_with("prefect.client.orchestration")

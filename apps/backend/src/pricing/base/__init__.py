@@ -1,7 +1,7 @@
 """``pricing.base`` — the pure core: subject identity, the append-only observation, resolution.
 
 No ORM, no network I/O, no crawler — importing this never touches a database.
-The concrete storage adapter and the crawler/manual/FX/extraction-ingest
+The concrete storage adapter and the crawler/manual/FX
 domain services (``extension/``, see ``common/pricing/readme.md``)
 build against the ``ObservationRepository`` port declared here.
 """
@@ -15,7 +15,6 @@ from src.pricing.base.errors import (
     NoObservationError,
     PricingError,
 )
-from src.pricing.base.events import ManualValuationRecorded, PriceObserved
 from src.pricing.base.observation import (
     Authority,
     MarketDataOverrideFact,
@@ -33,13 +32,11 @@ __all__ = [
     "Authority",
     "InvalidObservationError",
     "InvalidSubjectError",
-    "ManualValuationRecorded",
     "MarketDataOverrideFact",
     "NoObservationError",
     "ObservationRepository",
     "ObservationSource",
     "PriceObservation",
-    "PriceObserved",
     "PriceSource",
     "PriceableSubject",
     "PricingError",

@@ -48,11 +48,6 @@ _COUNTER_SPECS: tuple[tuple[str, str, str], ...] = (
         "Non-retired statements and classification runs counted by confidence tier.",
     ),
     (
-        "outbox_dead_letter",
-        "finance.outbox.dead_letter",
-        "Outbox events moved to failed dead-letter state after exhausting retries.",
-    ),
-    (
         "market_data_sync_failure",
         "finance.market_data.sync_failure",
         "Scheduled or manual market-data synchronization failures.",
@@ -302,11 +297,6 @@ def record_llm_call_failure(*, call_site: str, kind: str) -> None:
 def record_rate_limit_rejected(*, scope: str) -> None:
     if (counter := _instruments.get("rate_limit_rejected")) is not None:
         _add_counter("rate_limit_rejected", counter, {"scope": scope})
-
-
-def record_outbox_dead_letter(*, event_type: str, source_pkg: str) -> None:
-    if (counter := _instruments.get("outbox_dead_letter")) is not None:
-        _add_counter("outbox_dead_letter", counter, {"event_type": event_type, "source_pkg": source_pkg})
 
 
 def record_market_data_sync_failure(*, reason: str) -> None:

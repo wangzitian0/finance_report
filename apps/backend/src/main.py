@@ -6,8 +6,8 @@ import importlib
 import logging
 import os
 import traceback
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,7 +26,7 @@ from src.advisor import register_fx_pairs_read
 from src.boot import Bootloader, BootMode
 from src.composition import market_data_scopes, observed_fx_pairs
 from src.config import LOCAL_TIERS, build_env_manifest, settings
-from src.database import async_session_maker, engine, get_db, get_test_session_maker
+from src.database import engine, get_db, get_test_session_maker
 from src.extraction import (
     get_known_storage_paths,
     reap_stale_parsing_runs,
@@ -43,23 +43,17 @@ from src.observability import (
     log_security_warning,
     mark_fastapi_instrumentation_active,
     record_market_data_sync_failure,
-    record_outbox_dead_letter,
     record_rate_limit_rejected,
     safe_error_message,
 )
 from src.platform import (
     BaseAppException,
-    OutboxRelay,
     RateLimitConfig,
     RateLimiter,
-    SubscriberRegistry,
     extract_pg_sqlstate,
     get_client_ip,
 )
-from src.pricing import (
-    run_daily_market_data_sync,
-    subscribe_price_ingest,
-)
+from src.pricing import run_daily_market_data_sync
 from src.routers import (
     accounts,
     auth,
@@ -75,7 +69,6 @@ from src.routers import (
 from src.routers.reconciliation import router as reconciliation_router
 from src.runtime import (
     ADVISORY_DEPENDENCIES,
-    BACKGROUND_JOBS,
     BACKGROUND_JOBS_BY_CLI,
     resolve_tier_or_production,
     sweep_orphaned_storage_objects,
@@ -85,29 +78,6 @@ from src.schemas.errors import COMMON_ERROR_RESPONSES, ErrorCode, error_code_for
 logger = get_logger(__name__)
 
 register_fx_pairs_read(observed_fx_pairs)
-
-outbox_subscribers = SubscriberRegistry()
-subscribe_price_ingest(outbox_subscribers, session_factory=async_session_maker)
-outbox_relay = OutboxRelay(
-    outbox_subscribers,
-    on_dead_letter=lambda event_type, source_pkg: record_outbox_dead_letter(
-        event_type=event_type,
-        source_pkg=source_pkg,
-    ),
-)
-OUTBOX_RELAY_POLL_SECONDS = 5.0
-
-
-async def run_outbox_relay(stop_event: asyncio.Event) -> None:
-    """Drain committed outbox rows periodically until shutdown."""
-    while not stop_event.is_set():
-        try:
-            async with async_session_maker() as session, session.begin():
-                await outbox_relay.run_once(session)
-        except Exception:  # noqa: BLE001 - top-level background relay loop survives per-tick crashes
-            logger.exception("Outbox relay pass failed")
-        with suppress(TimeoutError):
-            await asyncio.wait_for(stop_event.wait(), timeout=OUTBOX_RELAY_POLL_SECONDS)
 
 
 async def _run_parsing_reap_once() -> dict[str, int]:
@@ -128,21 +98,10 @@ async def _run_storage_sweep_once() -> dict[str, int]:
     return {"deleted": deleted}
 
 
-async def _run_outbox_drain_once() -> dict[str, int]:
-    async with async_session_maker() as session, session.begin():
-        published = await outbox_relay.run_once(session)
-    return {"published": published}
-
-
-BACKGROUND_JOB_LOOPS: dict[str, Callable[[asyncio.Event], Coroutine[Any, Any, None]]] = {
-    "outbox_relay": run_outbox_relay,
-}
-
 BACKGROUND_JOB_ONCE: dict[str, Callable[[], Awaitable[dict[str, int]]]] = {
     "parsing_supervisor": _run_parsing_reap_once,
     "market_data_scheduler": _run_market_data_sync_once,
     "storage_sweep": _run_storage_sweep_once,
-    "outbox_relay": _run_outbox_drain_once,
 }
 
 
@@ -201,7 +160,7 @@ APP_VERSION = _resolve_app_version()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Application lifespan - init DB and background workers on startup."""
+    """Application lifespan - check the dependencies and load the clients on startup."""
     _ = app
     await Bootloader.validate(mode=BootMode.CRITICAL)
     # The import of the provider client runs here, before the first request (#3358).
@@ -209,21 +168,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The workflow check imports the Prefect client: about 450 modules, 4.9 s on Staging, where the image has no
     # compiled bytecode. On the first `/health` it held the event loop, and each check of that answer timed out.
     importlib.import_module("prefect.client.orchestration")
-    stop_event = asyncio.Event()
-    tasks: list[asyncio.Task[None]] = [
-        asyncio.create_task(BACKGROUND_JOB_LOOPS[job.name](stop_event))
-        for job in BACKGROUND_JOBS
-        if job.scheduler == "in_process"
-    ]
     log_observability_startup(logger)
     logger.info("Application started", version=APP_VERSION)
     yield
-    stop_event.set()
-    for task in tasks:
-        task.cancel()
-    for task in tasks:
-        with suppress(asyncio.CancelledError):
-            await task
     logger.info("Application shutting down")
 
 

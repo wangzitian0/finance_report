@@ -4,11 +4,8 @@ Real here: ``resolve()`` (implementation-pure — no I/O — but
 ``KIND_LAYER`` places every ``DOMAIN_SERVICE`` in ``extension/`` with no
 exception, so it lives here despite touching no database),
 ``SqlObservationRepository`` (the read adapter over the 4 legacy
-tables + the ingest store), the two user-scoped write recorders
-(``record_manual_valuation``/``record_override``), the ``extraction``
-``PriceObserved``-ingest subscriber (``extension/ingest.py`` —
-``ingest_statement_price`` + the ``subscribe_price_ingest`` wiring the app
-composition root calls, #1642), the full FX lookup surface absorbed from
+tables + ``statement_price_observations``), the two user-scoped write recorders
+(``record_manual_valuation``/``record_override``), the full FX lookup surface absorbed from
 ``services/fx.py`` (#1610 P2 — ``get_exchange_rate`` + the ``convert_*``
 pair + ``get_average_rate`` with the ``fx_warnings`` side-channel and
 average-rate windows, plus ``PrefetchedFxRates``; see ``extension/fx.py``),
@@ -16,7 +13,7 @@ the manual-valuation balance-sheet line builder
 (``build_manual_valuation_lines``, absorbed from
 ``services/reporting/manual_valuation.py``), the crawler sync
 (``extension/market_data/`` — ``sync_fx_rates``/``sync_stock_prices``/
-``ensure_market_data_fresh``/``get_market_data_status``/
+``get_market_data_status``/
 ``resolve_missing_fx_rate``; the many crawler-internal names in that
 subpackage's own ``__all__`` stay package-internal and are deliberately NOT
 flattened here, the same way ``reconciliation.extension.phases`` never
@@ -39,7 +36,6 @@ from src.pricing.extension.fx import (
     get_exchange_rate_series,
     list_available_fx_currencies,
 )
-from src.pricing.extension.ingest import ingest_statement_price, subscribe_price_ingest
 from src.pricing.extension.manual import record_manual_valuation, record_override
 from src.pricing.extension.market_data import (
     MARKET_DATA_QUANTITY_UNIT,
@@ -51,7 +47,6 @@ from src.pricing.extension.market_data import (
     PlannedFreshnessSync,
     PlannedMarketSync,
     PlannedScopeSync,
-    ensure_market_data_fresh,
     fetch_planned_freshness,
     fetch_planned_fx_sync,
     fetch_planned_stock_sync,
@@ -109,7 +104,6 @@ __all__ = [
     "SqlObservationRepository",
     "convert_amount",
     "convert_money",
-    "ensure_market_data_fresh",
     "fetch_planned_freshness",
     "fetch_planned_fx_sync",
     "fetch_planned_stock_sync",
@@ -119,7 +113,6 @@ __all__ = [
     "get_latest_synced_stock_price",
     "get_manual_override_price_on_date",
     "get_market_data_status",
-    "ingest_statement_price",
     "list_available_fx_currencies",
     "list_current_manual_valuation_facts",
     "list_latest_synced_stock_prices",
@@ -143,7 +136,6 @@ __all__ = [
     "resolve_missing_fx_rate",
     "run_daily_market_data_sync",
     "pricing_trace_policy_registry",
-    "subscribe_price_ingest",
     "sync_fx_rates",
     "sync_stock_prices",
 ]

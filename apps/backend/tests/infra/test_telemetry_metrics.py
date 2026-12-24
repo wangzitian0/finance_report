@@ -360,7 +360,7 @@ async def test_low_confidence_proportion_unit_stage_emissions_and_counter_primin
     meter = _enable_otel(monkeypatch)
     assert meter.histogram_units["finance.correction_loop.low_confidence_proportion"] == "1"
 
-    # 2. Verify all 12 counters route through _add_counter zero-priming.
+    # 2. Verify all 11 counters route through _add_counter zero-priming.
     meter = _enable_otel(monkeypatch)
     monkeypatch.setattr(telemetry_metrics, "flush_otel_metrics", lambda **_kw: None)
     telemetry_metrics.enable_series_priming(True)
@@ -372,7 +372,6 @@ async def test_low_confidence_proportion_unit_stage_emissions_and_counter_primin
     telemetry_metrics.record_async_parse_failure(error_type="RuntimeError")
     telemetry_metrics.record_financial_invariant_violation(kind="balance_mismatch", institution_class="bank")
     telemetry_metrics.record_confidence_tier(tier="high", stage="extraction", count=2)
-    telemetry_metrics.record_outbox_dead_letter(event_type="ev", source_pkg="ledger")
     telemetry_metrics.record_market_data_sync_failure(reason="timeout")
     telemetry_metrics.record_storage_sweep_failure(stage="delete")
     telemetry_metrics.record_core_loop_degraded(stage="chat_suggestions", reason="TimeoutError")

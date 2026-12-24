@@ -1,6 +1,5 @@
 """Pure assurance value objects and ports."""
 
-from src.audit.base.terminal_audit import TerminalAuditSpec
 from src.audit.base.trace import (
     TRACE_SCHEMA_VERSION,
     TraceAuthorityProfile,
@@ -18,12 +17,10 @@ from src.audit.base.trace import (
     TraceScopeKind,
     TraceTargetClass,
     VersionedTraceRef,
-    current_heads,
 )
 from src.audit.base.trace_repository import TraceDecisionHead
 
 __all__ = [
-    "TerminalAuditSpec",
     "TRACE_SCHEMA_VERSION",
     "TraceAuthorityProfile",
     "TraceCausality",
@@ -41,5 +38,4 @@ __all__ = [
     "TraceScopeKind",
     "TraceTargetClass",
     "VersionedTraceRef",
-    "current_heads",
 ]

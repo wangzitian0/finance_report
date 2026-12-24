@@ -468,6 +468,13 @@ async def test_persist_stock_price_and_upsert_sync_state_concurrency(
     assert (ok_db.flushes, state.last_success_at, state.last_success_date) == (2, obs_now, date(2026, 1, 6))
 
 
+async def _refresh(db: AsyncSession, **scopes):
+    """Plan, fetch and persist in one call, as the report refresh does in three."""
+    plan = await market_data.plan_market_data_freshness(db, **scopes)
+    fetched = await market_data.fetch_planned_freshness(plan)
+    return await market_data.persist_fetched_freshness(db, plan, fetched)
+
+
 async def test_market_data_freshness_sync_backfill_and_same_currency_skip(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -532,10 +539,8 @@ async def test_market_data_freshness_sync_backfill_and_same_currency_skip(
         )[1],
     )
     fx_pairs, syms = await observed_fx_pairs(db, test_user.id), await active_stock_symbols(db, test_user.id)
-    first = await market_data.ensure_market_data_fresh(
-        db, fx_pairs=fx_pairs, stock_symbols=syms, end_date=date(2026, 1, 6), now=fresh_at
-    )
-    second = await market_data.ensure_market_data_fresh(
+    first = await _refresh(db, fx_pairs=fx_pairs, stock_symbols=syms, end_date=date(2026, 1, 6), now=fresh_at)
+    second = await _refresh(
         db, fx_pairs=fx_pairs, stock_symbols=syms, end_date=date(2026, 1, 6), now=fresh_at + timedelta(hours=1)
     )
     ranges.clear()
@@ -547,7 +552,7 @@ async def test_market_data_freshness_sync_backfill_and_same_currency_skip(
             _coro(_make_stock_series(sym, [e], price=Decimal("150.000000"))),
         )[1],
     )
-    backfill = await market_data.ensure_market_data_fresh(
+    backfill = await _refresh(
         db,
         fx_pairs=fx_pairs,
         stock_symbols=["IBM"],
@@ -559,9 +564,7 @@ async def test_market_data_freshness_sync_backfill_and_same_currency_skip(
         "sync_fx_rates",
         lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("same-currency scope should not sync")),
     )
-    same_ccy = await market_data.ensure_market_data_fresh(
-        db, fx_pairs=["SGD/SGD"], stock_symbols=[], end_date=date(2026, 1, 5)
-    )
+    same_ccy = await _refresh(db, fx_pairs=["SGD/SGD"], stock_symbols=[], end_date=date(2026, 1, 5))
     assert (
         first.triggered,
         first.fx.requested > 0,

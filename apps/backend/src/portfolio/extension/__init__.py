@@ -36,7 +36,6 @@ from src.portfolio.extension.discovery import active_stock_symbols, position_cur
 from src.portfolio.extension.holdings import PortfolioService, portfolio_service
 from src.portfolio.extension.performance import (
     calculate_dividend_yield,
-    calculate_money_weighted_return,
     calculate_time_weighted_return,
     calculate_xirr,
 )
@@ -70,7 +69,6 @@ __all__ = [
     "build_investment_performance_report_schedule",
     "build_portfolio_market_adjustment_lines",
     "calculate_dividend_yield",
-    "calculate_money_weighted_return",
     "calculate_time_weighted_return",
     "calculate_xirr",
     "find_matching_posted_investment_trade_entry_id",

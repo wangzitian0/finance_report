@@ -3,7 +3,7 @@
 Queries the 4 legacy tables during the transition (``FxRate`` / ``StockPrice``
 for the global crawler sources; ``MarketDataOverride`` / ``ManualValuationSnapshot``
 for the user-scoped manual sources) plus pricing's own
-``statement_price_observations`` (the event-fed ingest store, #1642) and
+``statement_price_observations`` (which no code writes) and
 translates each row into a ``PriceObservation``, so ``resolve()`` sees one
 uniform candidate list regardless of which table a fact actually lives in
 today. The unification into one physical table is later, package-internal

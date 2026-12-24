@@ -1,11 +1,5 @@
-"""TraceRecord codecs and persistence adapters."""
+"""TraceRecord emission and persistence adapters."""
 
-from src.audit.extension.terminal_audit import (
-    TERMINAL_AUDIT_POLICY_VERSION,
-    TerminalAuditVerifier,
-)
-from src.audit.extension.trace_adapters import TraceJUnitAdapter
-from src.audit.extension.trace_codec import TraceRecordCodec
 from src.audit.extension.trace_emitter import TraceEmitter
 
 try:
@@ -30,12 +24,8 @@ except ModuleNotFoundError as exc:
     trace_decision_projection = None  # type: ignore[assignment]
 
 __all__ = [
-    "TERMINAL_AUDIT_POLICY_VERSION",
-    "TerminalAuditVerifier",
     "SqlTraceRecordRepository",
     "TraceEmitter",
-    "TraceJUnitAdapter",
-    "TraceRecordCodec",
     "TraceRecordPersistenceError",
     "current_authoritative_trace_decision_projection",
     "current_authoritative_trace_decisions",

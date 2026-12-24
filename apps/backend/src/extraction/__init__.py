@@ -30,7 +30,6 @@ from src.extraction.base.issue_codes import (
     classify_run_failure_code,
     classify_statement_issue_codes,
 )
-from src.extraction.base.events import StatementApproved
 from src.extraction.base.disposition import (
     DispositionCommand,
     DispositionContext,
@@ -289,7 +288,6 @@ from src.extraction.extension.statement_runs import (
 from src.extraction.extension.statement_brokerage import (
     PreparedStatementBrokerageImport,
     execute_statement_brokerage_import,
-    import_statement_brokerage_positions,
     log_brokerage_import_failure,
     prepare_statement_brokerage_import,
 )
@@ -476,7 +474,6 @@ __all__ = [
     "brokerage_payload_from_statement",
     "AUTO_ACCEPT_POLICY_VERSION",
     "DispositionTraceInput",
-    "StatementApproved",
     "StatementEntryRequest",
     "active_run_kinds",
     "approve_statement_workflow",
@@ -536,7 +533,6 @@ __all__ = [
     "get_statement_event_sources",
     "has_duplicate_statement_hash",
     "PreparedStatementBrokerageImport",
-    "import_statement_brokerage_positions",
     "execute_statement_brokerage_import",
     "log_brokerage_import_failure",
     "prepare_statement_brokerage_import",
