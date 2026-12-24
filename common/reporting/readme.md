@@ -35,7 +35,9 @@ Balance sheet, income statement, cash flow, and net worth read posted/reconciled
   | Equity account a person holds, without a nature | Financing: owner capital is the only nature a person can give it |
   | Asset account without a nature, anchored entry | Investing for a reviewed intent `investment_purchase`/`investment_sale` or category `INVESTMENT_TRADE`; Operating for category `SETTLEMENT` |
   | Liability account without a nature, anchored entry | Financing for a reviewed intent `loan_principal`/`card_repayment` or category `LOAN_PRINCIPAL`/`CARD_REPAYMENT`; Operating for category `SETTLEMENT` |
-  | Income or expense account without a nature | The activity of the nature that the category table gives the line's category (anchored entry); else Operating |
+  | Income or expense account without a nature, with a category | The activity of the nature that the category table gives the line's category (anchored entry) |
+  | Income or expense account without a nature or a placing category, in an entry that sells an asset: cash comes in and an asset counterpart line is credited | The activity of the sold asset lines, Unclassified included (IAS 7.16: disposal proceeds are not operating). Unclassified when the sold assets have different activities |
+  | Any other income or expense account without a nature | Operating |
   | Liability account against `transfer_in`/`transfer_out` cash | Financing |
   | Anything else | Unclassified, and the report is `unproven` |
 
