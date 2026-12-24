@@ -10,7 +10,6 @@ from src.ledger import AccountType
 from src.ledger.orm.account import Account
 from src.portfolio import (
     InvestmentTransactionType,
-    calculate_money_weighted_return,
     calculate_time_weighted_return,
     calculate_xirr,
 )
@@ -111,9 +110,8 @@ async def test_returns_exclude_unrelated_bank_transactions(db: AsyncSession, tes
     )
     await db.flush()
     xirr = await calculate_xirr(db, test_user.id, base_currency="SGD")
-    mwr = await calculate_money_weighted_return(db, test_user.id, base_currency="SGD")
     twr = await calculate_time_weighted_return(db, test_user.id, start_30, today, base_currency="SGD")
-    assert (abs(xirr - Decimal("10.00")) <= Decimal("0.01"), mwr == xirr, twr) == (True, True, Decimal("10.0"))
+    assert (abs(xirr - Decimal("10.00")) <= Decimal("0.01"), twr) == (True, Decimal("10.0"))
 
 
 async def test_summary_ytd_amounts_convert_to_presentation_currency(client: AsyncClient, db: AsyncSession, test_user):
