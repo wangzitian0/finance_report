@@ -152,8 +152,6 @@ class ClassificationPolicy(BaseModel):
     model_version: str
     auto_apply_threshold: int = 85
     review_threshold: int = 60
-    # Below it, a transfer is a guess. For two real packs the model gave each row that names an account 70 or more.
-    transfer_threshold: int = 70
 
 
 POLICY_VERSIONS: tuple[ClassificationPolicy, ...] = (
@@ -1096,8 +1094,11 @@ async def write_answers(
             outcomes.append(outcome(txn, "applied", proposal))
             continue
 
+        # A bare "Deposit" gets anything up to 70 as a transfer. The whole book pairs the row if its other side shows.
         is_guessed_transfer = (
-            auto_accept and category in PROCESSING_LEG_CATEGORIES and proposal.confidence < policy.transfer_threshold
+            auto_accept
+            and category is TransactionCategory.TRANSFER
+            and proposal.confidence < policy.auto_apply_threshold
         )
         if category in NON_PNL_CATEGORIES and not is_guessed_transfer:
             writes_draft = auto_accept or proposal.confidence >= policy.review_threshold

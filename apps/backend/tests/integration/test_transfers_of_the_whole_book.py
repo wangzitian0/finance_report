@@ -119,7 +119,7 @@ async def test_a_guess_that_a_deposit_is_a_transfer_needs_its_other_side(
     client: AsyncClient, model_names_rows, other_side_shows: bool
 ) -> None:
     """The row says only "deposit". Another account starts the day before, so its first balance could hold the money."""
-    model_names_rows({"DEPOSIT": "TRANSFER", "WITHDRAWAL": "TRANSFER"}, confidence=60)
+    model_names_rows({"DEPOSIT": "TRANSFER", "WITHDRAWAL": "TRANSFER"}, confidence=80)
     dbs = await _account(client, "DBS Savings", "ASSET")
     ocbc = await _account(client, "OCBC Savings", "ASSET")
     sent = [("2026-03-02", "WITHDRAWAL", "323.00" if other_side_shows else "80.00", "")]
