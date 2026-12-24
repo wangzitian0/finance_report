@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -351,6 +352,38 @@ def _append_bank_csv_rows(
     return period_start, period_end
 
 
+# "Account Details For:", "Account Number", "A/C No.", "Card No", "账号". Not a balance, a type or a payee's account.
+_ACCOUNT_LABEL = re.compile(
+    r"^\W*(?:(?:bank|your|card)\s+)?(?:(?:account|acct|a/c|card)\s*(?:number|no\b|num\b|#|details\b)|[账帐][号户]|卡号)",
+    re.IGNORECASE,
+)
+_ACCOUNT_COLUMNS = frozenset({"account number", "account no", "account #", "bank account", "card number", "card no"})
+_ACCOUNT_NUMBER = re.compile(r"(?<![\w.])[\dx*•]+(?:[ -][\dx*•]+)*(?![\w]|\.\d)", re.IGNORECASE)
+_DAY = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{4}")
+
+
+def _number_in(text: str) -> str | None:
+    """The last four digits of the last account number that the text shows, which may be masked."""
+    found = [re.sub(r"[ -]", "", number) for number in _ACCOUNT_NUMBER.findall(_DAY.sub("/", text))]
+    return next((number[-4:] for number in reversed(found) if re.fullmatch(r"\d{4}", number[-4:])), None)
+
+
+def _stated_account_last4(preamble: str, headers: list[str], rows: list[dict[str, Any]]) -> str | None:
+    """The account that the file says it is of, in a line above its table or in a column. ``None``: none, or several."""
+    stated: set[str] = set()
+    for cells in csv.reader(io.StringIO(preamble)):
+        filled = [cell.strip() for cell in cells if cell.strip()]
+        for position, cell in enumerate(filled):
+            if (label := _ACCOUNT_LABEL.match(cell)) and (
+                number := _number_in(cell[label.end() :]) or _number_in(" ".join(filled[position + 1 : position + 2]))
+            ):
+                stated.add(number)
+    for header in headers:
+        if header.lower().strip(" .:") in _ACCOUNT_COLUMNS or header.strip() in ("账号", "卡号"):
+            stated |= {number for row in rows if (number := _number_in(str(row.get(header) or "")))}
+    return stated.pop() if len(stated) == 1 else None
+
+
 def _strip_csv_preamble(text: str) -> str:
     lines = text.splitlines(keepends=True)
     candidate_headers = (
@@ -387,7 +420,8 @@ class _CsvMixin:
         else:
             text = file_content.lstrip("\ufeff")
 
-        text = _strip_csv_preamble(text)
+        table = _strip_csv_preamble(text)
+        preamble, text = text[: len(text) - len(table)], table
         pii_matches = detect_pii(text)
         if pii_matches:
             logger.warning(
@@ -526,6 +560,8 @@ class _CsvMixin:
         )
 
         source_facts: dict[str, Any] = {}
+        if account_last4 := _stated_account_last4(preamble, headers, rows):
+            source_facts["account_last4"] = account_last4
         if source_currency is not None:
             source_facts["currency"] = source_currency
         if source_period_start is not None:

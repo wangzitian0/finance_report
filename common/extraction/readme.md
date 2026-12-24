@@ -115,6 +115,18 @@ Statements of one account often list the same days: two of them list the day on 
 - The books show each event once ([repeated rows](../ledger/readme.md#repeated-rows)). Every change derives this again from the approved statements, so the order of the uploads does not matter and a removed statement leaves its rows to the other one.
 - Every currency that both list has to agree. A statement that disagrees shares nothing. Every approval answers `400` for it, with default categories or without. Coverage shows an `OVERLAP` or `DUPLICATE` issue for one that was approved before this rule.
 
+## <a id="no-account-number"></a>Files Without an Account Number
+
+An export often names its account above the table ("Account Details For:", "Account No.", "账号") or in a column of its own. `_stated_account_last4` reads that number, and the file is then bound like a PDF that prints one. A payee's account, a balance and a date are no account number, and a file that names several accounts states none.
+
+Other exports do not say which account of a bank they are of. With the default "create the account", `base/account_of_history.py` names it from the history of the accounts that the institution already has in the same currency and of the same kind:
+
+- **Goes on with an account:** the statement opens with the balance that another one closes with, closes with the balance that another one opens with, or shows [one history](#shared-days) with it. A balance of 0.00 proves nothing, because every new account opens with it.
+- **Another account:** both cover the same days and add up, and still show other balances and mostly other amounts. It gets a new account, `<institution> 2`. When most amounts are equal, one of the files is wrong or prints another kind of date: it stays with the account and approval answers `400`, because a second account would show the whole balance twice.
+- **Not known,** for example after months that are missing: the only possible account takes it, and the [gap entry](../ledger/readme.md) shows the difference. With several possible accounts approval answers `400` `custody_account_required` and the person chooses.
+- Statements that still wait for approval count as evidence, so a pile of files lands in the same accounts whatever the order of the approvals.
+- One account may have files with a number and files without. A file whose number is new takes over the account of the files without one when it certainly goes on with it. A file without a number is bound to the only numbered account of the institution, unless its history says that it is of another account.
+
 ## Planner Statistics Refresh After Approval
 
 - After committing an approval, `approve_statement_workflow` schedules non-blocking background `ANALYZE` on ledger/extraction/reconciliation tables (`timeout` guarded, skipped in `testing` / non-Postgres).

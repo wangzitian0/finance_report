@@ -1,6 +1,7 @@
 """Resolve exact bank custody independently of a mutable account display name."""
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -508,7 +509,13 @@ async def resolve_bank_custody(
     account_id: UUID | None = None,
     create_if_missing: bool = True,
     account_type: AccountType = AccountType.ASSET,
+    account_that_goes_on: Callable[[], Awaitable[UUID | None]] | None = None,
 ) -> BankCustodyAllocation:
+    """The account that the number names, bound to it.
+
+    ``account_that_goes_on`` finds the account of earlier files without a number that this statement goes on with. A
+    second account would show the balance twice.
+    """
     currency = normalize_currency_code(currency)
     if not institution or not account_last4 or not currency:
         raise ExtractionError("Bank custody requires exact institution, account suffix, and currency")
@@ -569,6 +576,8 @@ async def resolve_bank_custody(
             only_codes=_CUSTODY_ACCOUNT_CODES,
             exclude_account_ids=select(BankCustodyBinding.account_id).where(BankCustodyBinding.user_id == user_id),
         )
+        if account is None and account_that_goes_on is not None and (unnumbered := await account_that_goes_on()):
+            account = await validate_custody_account(db, user_id=user_id, account_id=unnumbered, currency=currency)
         if account is None:
             created = True
             # In the caller's transaction: a rolled back source leaves no account behind.

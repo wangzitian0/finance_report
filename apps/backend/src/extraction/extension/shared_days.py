@@ -1,4 +1,4 @@
-"""Read the statements of an account as ``base/shared_days`` compares them."""
+"""Read the statements of a user as ``base/shared_days`` and ``base/account_of_history`` compare them."""
 
 from __future__ import annotations
 
@@ -7,11 +7,12 @@ from collections.abc import Collection, Mapping, Sequence
 from itertools import combinations
 from uuid import UUID
 
-from sqlalchemy import exists, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from src.audit.money.currency import normalize_currency_code
+from src.extraction.base.account_of_history import AnotherAccount, account_of_history, accounts_that_go_on
 from src.extraction.base.shared_days import (
     ListedRow,
     Listing,
@@ -24,6 +25,7 @@ from src.extraction.extension.source_document_links import (
     atomic_txn_matches_any_document,
     list_atomic_txn_source_document_ids_batch,
 )
+from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdentity
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
@@ -196,3 +198,97 @@ async def statements_of_one_history(db: AsyncSession, user_id: UUID) -> set[froz
         for one, other in combinations(listings, 2)
         if _agree(one, other)
     }
+
+
+async def account_ids_with_statements(db: AsyncSession, user_id: UUID, account_ids: Collection[UUID]) -> set[UUID]:
+    """Those of the accounts that hold a statement."""
+    found = await db.scalars(
+        select(StatementSummary.account_id)
+        .where(
+            StatementSummary.user_id == user_id,
+            StatementSummary.status.in_((BankStatementStatus.PARSED, BankStatementStatus.APPROVED)),
+            StatementSummary.account_id.in_(account_ids),
+        )
+        .distinct()
+    )
+    return set(found.all())
+
+
+async def _held_and_waiting(
+    db: AsyncSession, *, user_id: UUID, institution: str, currency: str, except_id: UUID | None = None
+) -> tuple[dict[UUID, list[Listing]], list[Listing]]:
+    """What the statements of an institution show: by account, and of those that no account holds yet."""
+    of_institution = [
+        (statement_id, account_id)
+        for statement_id, account_id in await db.execute(
+            select(StatementSummary.id, StatementSummary.account_id)
+            .where(
+                StatementSummary.user_id == user_id,
+                StatementSummary.institution == institution,
+                or_(
+                    and_(
+                        StatementSummary.status.in_((BankStatementStatus.PARSED, BankStatementStatus.APPROVED)),
+                        StatementSummary.account_id.is_not(None),
+                    ),
+                    and_(
+                        StatementSummary.status == BankStatementStatus.PARSED, StatementSummary.account_last4.is_(None)
+                    ),
+                ),
+            )
+            .order_by(StatementSummary.period_start, StatementSummary.id)
+        )
+        if statement_id != except_id
+    ]
+    listings = await listings_of(db, user_id, [statement_id for statement_id, _ in of_institution])
+    held: dict[UUID, list[Listing]] = defaultdict(list)
+    waiting: list[Listing] = []
+    for statement_id, account_id in of_institution:
+        listing = listings[statement_id].get(currency)
+        if account_id is None:
+            waiting += [listing] if listing else []
+        else:
+            # An account whose statements show no balances stays possible.
+            held[account_id] += [listing] if listing else []
+    return held, waiting
+
+
+async def account_it_goes_on_with(
+    db: AsyncSession, statement: StatementSummary, account_ids: Collection[UUID]
+) -> UUID | AnotherAccount | None:
+    """Of the accounts of its institution, the one that a statement without an account number belongs to.
+
+    ``None``: no statement of the institution is on one of the accounts, or this one states no balances.
+    """
+    currency = normalize_currency_code(statement.currency or "")
+    listing = (await listings_of(db, statement.user_id, [statement.id]))[statement.id].get(currency)
+    if listing is None or not statement.institution:
+        return None
+    held, waiting = await _held_and_waiting(
+        db,
+        user_id=statement.user_id,
+        institution=statement.institution,
+        currency=currency,
+        except_id=statement.id,
+    )
+    held = {account_id: listings for account_id, listings in held.items() if account_id in account_ids}
+    return account_of_history(listing, held, waiting) if held else None
+
+
+async def is_of_another_account(
+    db: AsyncSession, *, user_id: UUID, institution: str, currency: str, account_id: UUID, listing: Listing
+) -> bool:
+    """Whether a file without an account number cannot be of this account, though it is the only one with a number."""
+    held, _ = await _held_and_waiting(db, user_id=user_id, institution=institution, currency=currency)
+    return account_of_history(listing, {account_id: held.get(account_id, ())}) is AnotherAccount.NEW
+
+
+async def unnumbered_account_that_goes_on(
+    db: AsyncSession, *, user_id: UUID, institution: str, currency: str, listing: Listing
+) -> UUID | None:
+    """The account of files without a number that a file with one is certainly of. It is known by the number then."""
+    held, _ = await _held_and_waiting(db, user_id=user_id, institution=institution, currency=currency)
+    numbered = await db.scalars(select(BankCustodyBinding.account_id).where(BankCustodyBinding.user_id == user_id))
+    for account_id in numbered.all():
+        held.pop(account_id, None)
+    going_on = accounts_that_go_on(listing, held)
+    return going_on[0] if len(going_on) == 1 else None

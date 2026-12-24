@@ -58,14 +58,20 @@ def _net(keys: Counter[_Key]) -> Decimal:
     return sum((amount * count for (_, amount), count in keys.items()), Decimal("0"))
 
 
-def _agree(one: Decimal, other: Decimal) -> bool:
+def agree(one: Decimal, other: Decimal | int) -> bool:
     return abs(one - other) <= STATEMENT_BALANCE_TOLERANCE
 
 
-def _is_whole(listing: Listing) -> bool:
-    return _agree(listing.opening + _net(_keys(listing.rows)), listing.closing) and all(
+def is_whole(listing: Listing) -> bool:
+    return agree(listing.opening + _net(_keys(listing.rows)), listing.closing) and all(
         listing.start <= row.on <= listing.end for row in listing.rows
     )
+
+
+def rows_on_days_of_both(one: Listing, other: Listing) -> tuple[Counter[_Key], Counter[_Key]]:
+    start, end = max(one.start, other.start), min(one.end, other.end)
+    of_one, of_other = (_keys([row for row in listing.rows if start <= row.on <= end]) for listing in (one, other))
+    return of_one, of_other
 
 
 def shared_events(first: Listing, second: Listing) -> Counter[_Key] | None:
@@ -77,14 +83,12 @@ def shared_events(first: Listing, second: Listing) -> Counter[_Key] | None:
     early, late = sorted((first, second), key=lambda listing: (listing.start, listing.end, str(listing.statement_id)))
     if late.start > early.end:
         return Counter()
-    if not (_is_whole(early) and _is_whole(late)):
+    if not (is_whole(early) and is_whole(late)):
         return None
-    end = min(early.end, late.end)
-    of_early = _keys([row for row in early.rows if late.start <= row.on <= end])
-    of_late = _keys([row for row in late.rows if row.on <= end])
+    of_early, of_late = rows_on_days_of_both(early, late)
     both = of_early & of_late
     before = early.opening + _net(_keys([row for row in early.rows if row.on < late.start]))
-    if _agree(late.opening, early.closing) and not (both and _agree(late.opening, before)):
+    if agree(late.opening, early.closing) and not (both and agree(late.opening, before)):
         # It goes on where the earlier one stops, so an equal row on that day is another event. The books cannot show
         # that when the two are stored as one row.
         stored_once = {row.row_id for row in early.rows} & {row.row_id for row in late.rows}
@@ -92,8 +96,8 @@ def shared_events(first: Listing, second: Listing) -> Counter[_Key] | None:
     # What only the earlier one lists came before the later one begins, or after that one was saved.
     only_early = of_early - both
     came_before = Counter({key: count for key, count in only_early.items() if key[0] == late.start})
-    if not _agree(late.opening, before + _net(came_before)):
-        if not _agree(late.opening, before):
+    if not agree(late.opening, before + _net(came_before)):
+        if not agree(late.opening, before):
             return None
         came_before = Counter()
     ends_first = {day for day, _ in only_early - came_before}

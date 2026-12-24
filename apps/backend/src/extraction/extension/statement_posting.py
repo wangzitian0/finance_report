@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from itertools import combinations
+from itertools import combinations, count
 from uuid import UUID
 
 from sqlalchemy import func, select, text
@@ -19,6 +19,7 @@ from src.audit import (
     TraceEmitter,
 )
 from src.audit.money.currency import normalize_currency_code
+from src.extraction.base.account_of_history import AnotherAccount
 from src.extraction.base.disposition import DispositionMode
 from src.extraction.base.shared_days import last_listing
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
@@ -42,7 +43,12 @@ from src.extraction.extension.reviewed_statement_envelope import get_current_sta
 from src.extraction.extension.read_ports import release_atomic_positions_for_statement
 from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids_batch
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
-from src.extraction.extension.shared_days import listings_of, statements_that_disagree
+from src.extraction.extension.shared_days import (
+    account_ids_with_statements,
+    account_it_goes_on_with,
+    listings_of,
+    statements_that_disagree,
+)
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
     acquire_user_statement_approval_lock,
@@ -487,6 +493,12 @@ async def create_statement_account_from_confirmation(
         )
     if is_securities_account and not statement.account_last4:
         institution = f"{institution} Cash"
+    elif not statement.account_last4:
+        found, institution = await _account_without_a_number(db, statement, user_id, institution, custody_account_type)
+        if found is not None:
+            statement.account_id = found.id
+            await db.flush()
+            return found
 
     created = await get_or_create_custody_account(
         db,
@@ -500,6 +512,29 @@ async def create_statement_account_from_confirmation(
     statement.account_id = created.id
     await db.flush()
     return created
+
+
+async def _account_without_a_number(
+    db: AsyncSession, statement: StatementSummary, user_id: UUID, institution: str, account_type: AccountType
+) -> tuple[AccountLike | None, str]:
+    """The account whose history the statement goes on with, or the name for a new account of the institution."""
+    accounts = {
+        account.id: account
+        for account in await list_user_accounts(db, user_id, account_types=(account_type,))
+        if account.is_active and not _is_non_cash_securities_account(account)
+    }
+    of_history = await account_it_goes_on_with(db, statement, accounts.keys())
+    if of_history is AnotherAccount.NOT_KNOWN:
+        raise ValidationFailedError(
+            f"The file does not state its account number, and it may be of more than one of your {institution} "
+            "accounts. Choose the account before posting.",
+            error_id="custody_account_required",
+        )
+    if of_history is AnotherAccount.NEW:
+        taken = {accounts[account_id].name for account_id in await account_ids_with_statements(db, user_id, accounts)}
+        names = (institution if number == 1 else f"{institution} {number}" for number in count(1))
+        return None, next(name for name in names if name not in taken)
+    return (accounts[of_history] if of_history is not None else None), institution
 
 
 async def validate_statement_period_unique(

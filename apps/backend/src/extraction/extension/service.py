@@ -9,7 +9,7 @@ from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from infra2_sdk.llm import DecodingSpec
 from infra2_sdk.telemetry import bind_log_context
@@ -60,6 +60,7 @@ from src.extraction.base.result import (
     StatementEvidenceType,
     StatementExtractionResult,
 )
+from src.extraction.base.shared_days import ListedRow, Listing
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
 from src.extraction.base.types import DocumentSource, ExtractedTransactionRow, RunHints
 from src.extraction.base.validation import (
@@ -106,6 +107,7 @@ from src.extraction.extension.custody_binding import (
 from src.extraction.extension.deduplication import DeduplicationService, _decimal_key, dual_write_layer2
 from src.extraction.extension.prompts.statement import PROMPT_FILE_TYPES, get_parsing_prompt, parsing_hints_block
 from src.extraction.extension.result_contract import build_statement_extraction_result, statement_evidence_type
+from src.extraction.extension.shared_days import is_of_another_account, unnumbered_account_that_goes_on
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
@@ -576,6 +578,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 (not balance_evaluable or (is_valid and per_currency_invalid_note is None))
                 and (caliber_verdict is None or caliber_verdict.agreed)
             )
+            listing = self._listing_of_reading(statement, extracted, raw_statement_currency)
             account_id, sanitized_account_last4, bank_allocation = await self._resolve_bank_account_binding(
                 db=db,
                 user_id=user_id,
@@ -586,6 +589,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 is_brokerage_payload=is_position_snapshot,
                 account_type=custody_account_type,
                 allow_create=allow_auto_create_custody,
+                listing=listing,
             )
             statement.account_id = account_id
             statement.account_last4 = sanitized_account_last4
@@ -849,6 +853,28 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             logger.exception("Failed to parse document")
             raise ExtractionError(f"Failed to parse document: {e}") from e
 
+    def _listing_of_reading(
+        self, statement: StatementSummary, extracted: dict[str, Any], raw_statement_currency: str | None
+    ) -> Listing | None:
+        """What the file shows of its account, as ``base/account_of_history`` compares it. ``None``: not all of it."""
+        start, end, opening, closing = (
+            statement.period_start,
+            statement.period_end,
+            statement.opening_balance,
+            statement.closing_balance,
+        )
+        if start is None or end is None or opening is None or closing is None:
+            return None
+        rows = []
+        for txn in extracted.get("transactions") or []:
+            on, amount = _tolerant_parse_date(str(txn.get("date"))), self._safe_decimal(txn.get("amount"))
+            if on is None or amount is None:
+                return None
+            if resolve_ingest_currency(txn.get("currency"), raw_statement_currency).code == statement.currency:
+                amount, direction = normalize_amount_direction(amount, txn.get("direction"))
+                rows.append(ListedRow(uuid4(), on, amount if direction == "IN" else -amount))
+        return Listing(uuid4(), start, end, opening, closing, tuple(rows))
+
     async def _resolve_bank_account_binding(
         self,
         *,
@@ -861,12 +887,19 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         is_brokerage_payload: bool,
         account_type: AccountType = AccountType.ASSET,
         allow_create: bool = True,
+        listing: Listing | None = None,
     ) -> tuple[UUID | None, str | None, BankCustodyAllocation | None]:
         bank_allocation = None
         if db is not None and account_id is not None and not is_brokerage_payload:
             await validate_custody_account(db, user_id=user_id, account_id=account_id, currency=statement_currency)
         if db is not None and not is_brokerage_payload and institution and statement_currency:
             if sanitized_account_last4:
+
+                async def account_that_goes_on() -> UUID | None:
+                    return listing and await unnumbered_account_that_goes_on(
+                        db, user_id=user_id, institution=institution, currency=statement_currency, listing=listing
+                    )
+
                 try:
                     bank_allocation = await resolve_bank_custody(
                         db,
@@ -877,6 +910,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         account_id=account_id,
                         create_if_missing=allow_create,
                         account_type=account_type,
+                        account_that_goes_on=account_that_goes_on,
                     )
                     account_id = bank_allocation.account.id
                 except CustodyBindingNotEstablishedError:
@@ -899,7 +933,17 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     .scalars()
                     .all()
                 )
-                if len(bindings) == 1:
+                if len(bindings) == 1 and not (
+                    listing
+                    and await is_of_another_account(
+                        db,
+                        user_id=user_id,
+                        institution=institution,
+                        currency=statement_currency,
+                        account_id=bindings[0].account_id,
+                        listing=listing,
+                    )
+                ):
                     await validate_custody_account(
                         db, user_id=user_id, account_id=bindings[0].account_id, currency=statement_currency
                     )
