@@ -321,6 +321,49 @@ jobs:
             --dist load \
             --junit-xml=test-results/backend-integration.xml
 
+      # One household, one set of books (common/testing/readme.md). A report, not a gate: a
+      # difference from the truth passes, and a run that measures nothing fails the job.
+      - name: Fetch the household book of main
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          apps/backend/.venv/bin/python -m common.testing.board_baseline \
+            --repo "$GITHUB_REPOSITORY" --current-run "$GITHUB_RUN_ID" \
+            --artifact household-book --member household_book.json \
+            --out-dir "$RUNNER_TEMP/household-book-main" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Measure one household, one set of books
+        timeout-minutes: 6
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/finance_report_test
+          S3_ENDPOINT: http://127.0.0.1:9000
+          S3_ACCESS_KEY: minio
+          S3_SECRET_KEY: minio_local_secret
+          S3_BUCKET: statements
+        shell: bash
+        run: |
+          previous=()
+          if [ -f "$RUNNER_TEMP/household-book-main/household_book.json" ]; then
+            previous=(--previous "$RUNNER_TEMP/household-book-main/household_book.json")
+          fi
+          apps/backend/.venv/bin/python -m common.testing.household_book \
+            --json "$RUNNER_TEMP/household-book/household_book.json" \
+            --markdown "$RUNNER_TEMP/household-book/household_book.md" \
+            "${previous[@]}"
+          cat "$RUNNER_TEMP/household-book/household_book.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the household book
+        uses: actions/upload-artifact@v7
+        with:
+          name: household-book
+          path: ${{ runner.temp }}/household-book/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
       - name: Upload integration coverage artifact
         if: ${{ always() && github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v7

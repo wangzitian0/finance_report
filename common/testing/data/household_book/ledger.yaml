@@ -1,0 +1,244 @@
+# The truth ledger of one invented household: what really happened, once.
+#
+# `python -m common.testing.household_book` renders the statements from this file, uploads them all
+# to one user and compares the merged reports with the arithmetic of this file. Every name, amount
+# and company is invented.
+#
+# amount: signed, in the currency of the account; positive is money into the account. On the card a
+# purchase is negative and a repayment is positive, and a negative balance is debt.
+# category: what a model that reads the row correctly answers. The run stubs the model with it.
+# unanswered: true for a row that no reader can name. The stubbed model gives no answer for it, so the
+# row stays without a category and approving its statement takes the page's Auto-Fill. category is
+# still what the row is in the household's books.
+# Amounts are quoted: the loader refuses a YAML number, which would be a float.
+
+period: {start: 2026-01-01, end: 2026-03-31}
+base_currency: SGD
+# One rate for every day, so that no translation convention can move a figure.
+rates: {USD: "1.35"}
+
+accounts:
+  - {key: dbs_current, name: DBS Current, institution: DBS, currency: SGD, opening: "12000.00"}
+  - {key: dbs_savings, name: DBS Savings, institution: DBS, currency: SGD, opening: "8000.00"}
+  - {key: ocbc_savings, name: OCBC Savings, institution: OCBC, currency: SGD, opening: "3000.00"}
+  - {key: citi_usd, name: Citibank USD, institution: Citibank, currency: USD, opening: "2000.00"}
+  - {key: uob_card, name: UOB Credit Card, institution: UOB, currency: SGD, opening: "-600.00", card: true}
+  # Used only to pay people by PayNow, so no row of it has a category a reader could name.
+  - {key: sc_paynow, name: Standard Chartered PayNow, institution: Standard Chartered, currency: SGD, opening: "900.00"}
+
+# Accounts of the household whose statements nobody uploads. Money sent to one is not an expense:
+# it stays on the balance sheet as money in transit until the statement of that account arrives.
+external_accounts:
+  - {key: meridian_card, name: Meridian Card}
+
+events:
+  # Salary and rent. Rent of 02-01 and of 03-01 falls on the day where two statements join.
+  - id: salary-01
+    category: SALARY
+    rows: [{account: dbs_current, date: 2026-01-23, amount: "5800.00", text: SALARY NOVA FREIGHT PTE LTD JAN}]
+  - id: salary-02
+    category: SALARY
+    rows: [{account: dbs_current, date: 2026-02-25, amount: "5800.00", text: SALARY NOVA FREIGHT PTE LTD FEB}]
+  - id: salary-03
+    category: SALARY
+    rows: [{account: dbs_current, date: 2026-03-25, amount: "5800.00", text: SALARY NOVA FREIGHT PTE LTD MAR}]
+  - id: rent-01
+    category: HOUSING
+    rows: [{account: dbs_current, date: 2026-01-02, amount: "-2200.00", text: GIRO TEMBUSU RESIDENCES RENT JAN}]
+  - id: rent-02
+    category: HOUSING
+    rows: [{account: dbs_current, date: 2026-02-01, amount: "-2200.00", text: GIRO TEMBUSU RESIDENCES RENT FEB}]
+  - id: rent-03
+    category: HOUSING
+    rows: [{account: dbs_current, date: 2026-03-01, amount: "-2200.00", text: GIRO TEMBUSU RESIDENCES RENT MAR}]
+
+  # Own-account transfers in one currency. The descriptions carry the holder name in different forms.
+  - id: to-ocbc-01
+    category: TRANSFER
+    rows:
+      - {account: dbs_current, date: 2026-01-26, amount: "-1000.00", text: FAST TRANSFER TO M K TEO OCBC}
+      - {account: ocbc_savings, date: 2026-01-26, amount: "1000.00", text: FAST FROM TEO KAI MARLOW}
+  - id: to-ocbc-02
+    category: TRANSFER
+    rows:
+      - {account: dbs_current, date: 2026-02-26, amount: "-1000.00", text: FAST TRANSFER TO M K TEO OCBC}
+      - {account: ocbc_savings, date: 2026-02-26, amount: "1000.00", text: FAST FROM TEO KAI MARLOW}
+  - id: to-ocbc-03
+    category: TRANSFER
+    rows:
+      - {account: dbs_current, date: 2026-03-26, amount: "-1000.00", text: FAST TRANSFER TO M K TEO OCBC}
+      - {account: ocbc_savings, date: 2026-03-26, amount: "1000.00", text: FAST FROM TEO KAI MARLOW}
+  - id: to-savings
+    category: TRANSFER
+    rows:
+      - {account: dbs_current, date: 2026-02-05, amount: "-500.00", text: FUNDS TRANSFER MARLOW TEO SAVINGS}
+      - {account: dbs_savings, date: 2026-02-05, amount: "500.00", text: FUNDS TRANSFER FROM CURRENT}
+
+  # SGD to USD: the USD leg posts a day later, and the fee is its own row.
+  - id: fx-to-usd
+    category: TRANSFER
+    rows:
+      - {account: dbs_current, date: 2026-02-10, amount: "-1350.00", text: FX TT USD 1000.00 TO CITIBANK}
+      - {account: citi_usd, date: 2026-02-11, amount: "1000.00", text: INWARD TT FROM TEO MARLOW KAI}
+  - id: fx-fee
+    category: FEES
+    rows: [{account: dbs_current, date: 2026-02-10, amount: "-5.00", text: FX TT SERVICE CHARGE}]
+
+  # Card repayments: the bank and the card post on different days; 02 crosses the month end.
+  - id: card-repay-01
+    category: CARD_REPAYMENT
+    rows:
+      - {account: dbs_current, date: 2026-01-20, amount: "-600.00", text: UOB CARD PAYMENT}
+      - {account: uob_card, date: 2026-01-22, amount: "600.00", text: PAYMENT RECEIVED - THANK YOU}
+  - id: card-repay-02
+    category: CARD_REPAYMENT
+    rows:
+      - {account: dbs_current, date: 2026-01-30, amount: "-245.25", text: UOB CARD PAYMENT}
+      - {account: uob_card, date: 2026-02-02, amount: "245.25", text: PAYMENT RECEIVED - THANK YOU}
+  - id: card-repay-03
+    category: CARD_REPAYMENT
+    rows:
+      - {account: dbs_current, date: 2026-03-12, amount: "-197.00", text: UOB CARD PAYMENT}
+      - {account: uob_card, date: 2026-03-14, amount: "197.00", text: PAYMENT RECEIVED - THANK YOU}
+  - id: meridian-repay
+    category: CARD_REPAYMENT
+    external: meridian_card
+    rows: [{account: dbs_current, date: 2026-02-16, amount: "-350.00", text: MERIDIAN CARD BILL PAYMENT}]
+
+  # Spending that no category describes: nobody can tell what a PayNow code paid for.
+  - id: paynow-02
+    category: OTHER_EXPENSE
+    unanswered: true
+    rows: [{account: dbs_current, date: 2026-02-12, amount: "-28.00", text: PAYNOW QR 7F3K}]
+  - id: paynow-03
+    category: OTHER_EXPENSE
+    unanswered: true
+    rows: [{account: dbs_current, date: 2026-03-08, amount: "-33.00", text: PAYNOW QR 9M2D}]
+
+  # The PayNow account. The payment of 02-01 is on the day where its two statements join.
+  - id: hawker-share
+    category: OTHER_EXPENSE
+    unanswered: true
+    rows: [{account: sc_paynow, date: 2026-01-09, amount: "-18.00", text: PAYNOW TO NUR FARAH}]
+  - id: gift-share
+    category: OTHER_EXPENSE
+    unanswered: true
+    rows: [{account: sc_paynow, date: 2026-01-21, amount: "-45.00", text: PAYNOW TO JUN WEI}]
+  - id: tutor
+    category: OTHER_EXPENSE
+    unanswered: true
+    rows: [{account: sc_paynow, date: 2026-02-01, amount: "-120.00", text: PAYNOW TO HUI LING}]
+  - id: plumber
+    category: OTHER_EXPENSE
+    unanswered: true
+    rows: [{account: sc_paynow, date: 2026-02-19, amount: "-36.00", text: PAYNOW TO AH SENG}]
+
+  # Interest.
+  - id: interest-01
+    category: INTEREST
+    rows: [{account: dbs_savings, date: 2026-01-31, amount: "4.10", text: INTEREST CREDIT}]
+  - id: interest-02
+    category: INTEREST
+    rows: [{account: dbs_savings, date: 2026-02-28, amount: "3.85", text: INTEREST CREDIT}]
+  - id: interest-03
+    category: INTEREST
+    rows: [{account: dbs_savings, date: 2026-03-31, amount: "4.45", text: INTEREST CREDIT}]
+
+  # Household spending from the savings account.
+  - id: grocer-01
+    category: GROCERIES
+    rows: [{account: ocbc_savings, date: 2026-01-08, amount: "-63.25", text: NETS GREENLEAF MARKET}]
+  - id: power-01
+    category: UTILITIES
+    rows: [{account: ocbc_savings, date: 2026-01-15, amount: "-86.40", text: GIRO BRIGHTGRID POWER}]
+  - id: grocer-02
+    category: GROCERIES
+    rows: [{account: ocbc_savings, date: 2026-02-09, amount: "-71.80", text: NETS GREENLEAF MARKET}]
+  - id: power-02
+    category: UTILITIES
+    rows: [{account: ocbc_savings, date: 2026-02-14, amount: "-92.15", text: GIRO BRIGHTGRID POWER}]
+  - id: grocer-03
+    category: GROCERIES
+    rows: [{account: ocbc_savings, date: 2026-03-10, amount: "-58.40", text: NETS GREENLEAF MARKET}]
+  - id: power-03
+    category: UTILITIES
+    rows: [{account: ocbc_savings, date: 2026-03-16, amount: "-88.70", text: GIRO BRIGHTGRID POWER}]
+
+  # Card purchases. The two coffees of 01-11 are two real purchases that look the same.
+  - id: card-grocer-01
+    category: GROCERIES
+    rows: [{account: uob_card, date: 2026-01-05, amount: "-82.35", text: GREENLEAF MARKET ORCHARD}]
+  - id: coffee-a
+    category: DINING
+    rows: [{account: uob_card, date: 2026-01-11, amount: "-6.50", text: KOPI CORNER}]
+  - id: coffee-b
+    category: DINING
+    rows: [{account: uob_card, date: 2026-01-11, amount: "-6.50", text: KOPI CORNER}]
+  - id: shoes
+    category: SHOPPING
+    rows: [{account: uob_card, date: 2026-01-19, amount: "-149.90", text: STRIDEWELL SHOES}]
+  - id: card-grocer-02
+    category: GROCERIES
+    rows: [{account: uob_card, date: 2026-02-03, amount: "-95.20", text: GREENLEAF MARKET ORCHARD}]
+  - id: dinner-02
+    category: DINING
+    rows: [{account: uob_card, date: 2026-02-17, amount: "-42.80", text: LANTERN NOODLE HOUSE}]
+  - id: books
+    category: SHOPPING
+    rows: [{account: uob_card, date: 2026-02-22, amount: "-59.00", text: PAPERTRAIL BOOKSTORE}]
+  - id: card-grocer-03
+    category: GROCERIES
+    rows: [{account: uob_card, date: 2026-03-06, amount: "-101.45", text: GREENLEAF MARKET ORCHARD}]
+  - id: dinner-03
+    category: DINING
+    rows: [{account: uob_card, date: 2026-03-18, amount: "-38.60", text: LANTERN NOODLE HOUSE}]
+
+  # Spending in USD.
+  - id: software-01
+    category: ENTERTAINMENT
+    rows: [{account: citi_usd, date: 2026-01-18, amount: "-12.00", text: STREAMBOX SUBSCRIPTION}]
+  - id: software-02
+    category: ENTERTAINMENT
+    rows: [{account: citi_usd, date: 2026-02-18, amount: "-12.00", text: STREAMBOX SUBSCRIPTION}]
+  - id: hotel
+    category: TRAVEL
+    rows: [{account: citi_usd, date: 2026-03-07, amount: "-180.00", text: HARBOURLIGHT HOTEL}]
+  - id: software-03
+    category: ENTERTAINMENT
+    rows: [{account: citi_usd, date: 2026-03-18, amount: "-12.00", text: STREAMBOX SUBSCRIPTION}]
+
+# A statement lists every row of its account dated from `from` to `to`, both days included. Its
+# opening balance is the balance at 00:00 of `from` and its closing balance is the opening balance
+# plus the rows it lists. Two statements that join therefore both list the rows of the shared day.
+# reworded: the description one statement prints for an event instead of the usual one.
+statements:
+  - {id: dbs-current-2026-01, account: dbs_current, from: 2026-01-01, to: 2026-02-01, holder: MARLOW TEO KAI}
+  - {id: dbs-savings-2026-01, account: dbs_savings, from: 2026-01-01, to: 2026-01-31, holder: M K TEO}
+  - {id: ocbc-savings-2026-01, account: ocbc_savings, from: 2026-01-01, to: 2026-01-31, holder: TEO KAI MARLOW}
+  - {id: citibank-usd-2026-01, account: citi_usd, from: 2026-01-01, to: 2026-01-31, holder: Marlow Teo}
+  - {id: uob-credit-card-2026-01, account: uob_card, from: 2026-01-01, to: 2026-01-31, holder: MR TEO KAI M}
+  - {id: dbs-current-2026-02, account: dbs_current, from: 2026-02-01, to: 2026-03-01, holder: MARLOW TEO KAI}
+  - {id: dbs-savings-2026-02, account: dbs_savings, from: 2026-02-01, to: 2026-02-28, holder: M K TEO}
+  - {id: ocbc-savings-2026-02, account: ocbc_savings, from: 2026-02-01, to: 2026-02-28, holder: TEO KAI MARLOW}
+  - {id: citibank-usd-2026-02, account: citi_usd, from: 2026-02-01, to: 2026-02-28, holder: Marlow Teo}
+  - {id: uob-credit-card-2026-02, account: uob_card, from: 2026-02-01, to: 2026-02-28, holder: MR TEO KAI M}
+  - id: dbs-current-2026-03
+    account: dbs_current
+    from: 2026-03-01
+    to: 2026-03-31
+    holder: Teo Marlow Kai
+    reworded: {rent-03: RENT PAYMENT TEMBUSU RESIDENCES REF 0301}
+  - {id: dbs-savings-2026-03, account: dbs_savings, from: 2026-03-01, to: 2026-03-31, holder: M K TEO}
+  - {id: ocbc-savings-2026-03, account: ocbc_savings, from: 2026-03-01, to: 2026-03-31, holder: TEO KAI MARLOW}
+  - {id: citibank-usd-2026-03, account: citi_usd, from: 2026-03-01, to: 2026-03-31, holder: Marlow Teo}
+  - {id: uob-credit-card-2026-03, account: uob_card, from: 2026-03-01, to: 2026-03-31, holder: MR TEO KAI M}
+  # The second case of a reworded shared row: here nothing else in either statement has a category.
+  - {id: sc-paynow-2026-01, account: sc_paynow, from: 2026-01-01, to: 2026-02-01, holder: M TEO}
+  - id: sc-paynow-2026-02
+    account: sc_paynow
+    from: 2026-02-01
+    to: 2026-02-28
+    holder: M TEO
+    reworded: {tutor: PAYNOW-OUT HUI LING REF 20260201}
+  # A later "recent activity" export of an account whose months are already uploaded.
+  - {id: ocbc-savings-recent, account: ocbc_savings, from: 2026-02-09, to: 2026-03-10, holder: T K MARLOW}

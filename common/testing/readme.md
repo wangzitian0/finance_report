@@ -74,6 +74,27 @@ Static contract and toolchain gates run at lint/tooling speed (`python -m common
 
 `trusted_year.py` provides a small deterministic multi-source scenario and independent `Decimal` oracle (`scenario_id`, `oracle_kind`).
 
+## <a id="household-book"></a>One household, one set of books
+
+Are the merged reports of all of a household's statements right? `python -m common.testing.household_book` measures it. It renders the statements of one invented household from its truth ledger (`data/household_book/ledger.yaml`), uploads all of them to **one** user over the HTTP API of a real backend, approves them as the statement review page does, and compares the merged month-end balance sheets, the income statement, the cash flow and the per-account balances with the ledger's own arithmetic (`household_ledger.py`, which imports nothing of the product). It does so in the declared and in a shuffled upload order.
+
+**What the ledger covers.** Six accounts over three months: two DBS SGD accounts, an OCBC SGD account, a Citibank USD account, a UOB credit card and a PayNow-only account. Salary, rent, groceries, utilities, interest, card purchases (two of them identical on one day), spending in USD, own-account transfers in one currency (one between two accounts of one bank), an SGD to USD conversion with a fee and a USD leg that posts a day later, card repayments that the bank and the card post on different days (one across a month end), a repayment to a card whose statement is not uploaded, the holder's name in several forms, statements that join on a shared day (the shared row worded the same, or differently), an overlapping "recent activity" export, and payments that no reader can name.
+
+**Expected treatments it declares.**
+
+- A statement lists the rows of both its first and last day. Its opening balance is the balance at 00:00 of the first day and its closing balance adds the rows it lists, so a row on a shared day appears in two statements and happened once.
+- Money that left one account and has not reached another that the books know is `money in transit`, on the balance sheet: between the two posting dates of a transfer or repayment, and for as long as the other account's statement is missing. It is neither an expense nor cash in a bank account.
+
+Converted figures are compared exactly: the run seeds the ledger's own rate, so a USD balance or an SGD to USD transfer converted at another rate, inverted or one to one shows as a difference.
+
+**Stubbed.** The model answers each row with the ledger's category at confidence 95 and gives no answer for the rows the ledger marks `unanswered`; the ledger's one SGD/USD rate is written to `fx_rates` for every day.
+
+**Not covered.** PDF and image parsing, the quality of the model, exchange rate movement and spread, brokerage and investments, loans, refunds, hand-recorded entries, the split of cash flow into operating, investing and financing, and holder names outside the descriptions (the CSV importer drops the lines above the header).
+
+**Numbers, not a gate.** The amount-weighted difference (the sum of the absolute differences of every account line, category line and cash balance, also as a share of the truth), the unexplained amount (statement gap adjustments, money in transit beyond the truth, unclassified cash), accounts with a wrong month-end balance, rows counted twice or missed, income and expense events booked, statements not approved, and everything the upload order changed. Balances alone are not enough: a gap adjustment can keep a balance right while a row is booked twice or a month is missing. The `Backend Integration Tests` job writes the page to its job summary, keeps it as the `household-book` artifact and shows the change against the newest `main` one. The step fails only when there is no measurement: the run can not execute, a declared statement is not uploaded, or nothing reached the books.
+
+Run it with Postgres and an S3 store up (`DATABASE_URL`, `S3_ENDPOINT`): `apps/backend/.venv/bin/python -m common.testing.household_book`. It creates a database of its own and drops it.
+
 ## <a id="pdf-fixtures"></a>PDF Fixtures
 
 > **SSOT Key**: `pdf_fixtures`
