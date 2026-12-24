@@ -1,0 +1,110 @@
+# Short sequences a household can take around one card repayment, each in a book of its own.
+#
+# `python -m common.testing.household_book` takes each case with a new user over the HTTP API and
+# compares the books with the truth at every `measure` step. Every name and amount is invented.
+#
+# The bank's payment is `unanswered`: the model gives it no category, so the user has to name it. The
+# user makes the accounts first and picks one at a statement's review, where the page has the picker.
+# A case states its events and statements as `ledger.yaml` does, and then what the user does:
+#   upload: a statement          the file is uploaded and read
+#   name_the_card: an event      on the bank row's review, the user says it repays the card
+#   approve: a statement         approved as the review page does
+#   reject: / delete: a statement     reject only while it is in review; it also reads the file again
+#   turn_off: enable_ai_classification  the user turns the AI suggestions off in the settings
+#   measure: what these books are
+#
+# The truth of a measurement holds the rows of the statements the user has given and not taken back,
+# and both sides of a payment whose card the user named: the money is on that card, also while no
+# statement of the card lists it. A card opens at nothing, so without its statement the books know
+# only what was paid onto it.
+
+period: {start: 2026-05-01, end: 2026-05-31}
+base_currency: SGD
+accounts:
+  - {key: dbs_savings, name: DBS Savings, institution: DBS, currency: SGD, opening: "1000.00"}
+  - {key: uob_card, name: UOB Credit Card, institution: UOB, currency: SGD, opening: "0.00", card: true}
+
+cases:
+  - id: refund-is-not-the-payment
+    title: A refund has the amount of the next payment to the card
+    events:
+      - id: purchase
+        category: SHOPPING
+        rows: [{account: uob_card, date: 2026-05-06, amount: "-210.00", text: STRIDEWELL SHOES}]
+      - id: refund
+        category: REFUND
+        rows: [{account: uob_card, date: 2026-05-24, amount: "65.00", text: STRIDEWELL SHOES REFUND}]
+      - id: payment
+        category: CARD_REPAYMENT
+        rows:
+          - {account: dbs_savings, date: 2026-05-26, amount: "-65.00", text: UOB CARD PAYMENT, unanswered: true}
+          - {account: uob_card, date: 2026-05-26, amount: "65.00", text: PAYMENT RECEIVED - THANK YOU}
+    # The card's cycle closes on the 25th, so its next statement lists the payment.
+    statements:
+      - {id: card-may, account: uob_card, from: 2026-05-01, to: 2026-05-25, holder: MR TEO KAI M}
+      - {id: bank-may, account: dbs_savings, from: 2026-05-01, to: 2026-05-31, holder: MR TEO KAI M}
+      - {id: card-june, account: uob_card, from: 2026-05-26, to: 2026-06-25, holder: MR TEO KAI M}
+    steps:
+      - upload: card-may
+      - approve: card-may
+      - upload: bank-may
+      - name_the_card: payment
+      - approve: bank-may
+      - measure: before the card statement that lists the payment
+      - upload: card-june
+      - approve: card-june
+      - measure: after the card statement that lists the payment
+
+  - id: card-statement-deleted
+    title: The card statement is deleted after the payment was approved
+    events: &paid
+      - id: purchase
+        category: SHOPPING
+        rows: [{account: uob_card, date: 2026-05-07, amount: "-240.00", text: LANTERN HOMEWARE}]
+      - id: payment
+        category: CARD_REPAYMENT
+        rows:
+          - {account: dbs_savings, date: 2026-05-18, amount: "-185.00", text: UOB CARD PAYMENT, unanswered: true}
+          - {account: uob_card, date: 2026-05-19, amount: "185.00", text: PAYMENT RECEIVED - THANK YOU}
+    statements: &both
+      - {id: card-may, account: uob_card, from: 2026-05-01, to: 2026-05-31, holder: MR TEO KAI M}
+      - {id: bank-may, account: dbs_savings, from: 2026-05-01, to: 2026-05-31, holder: MR TEO KAI M}
+      - {id: card-may-again, account: uob_card, from: 2026-05-01, to: 2026-05-31, holder: TEO KAI MARLOW}
+    steps:
+      - upload: card-may
+      - approve: card-may
+      - upload: bank-may
+      - name_the_card: payment
+      - approve: bank-may
+      - delete: card-may
+      - measure: without the card statement
+      - upload: card-may-again
+      - approve: card-may-again
+      - measure: with the card statement again
+
+  - id: bank-statement-rejected-in-review
+    title: The bank statement is rejected in review after the card was named, then approved
+    events: *paid
+    statements: *both
+    steps:
+      - upload: card-may
+      - approve: card-may
+      - upload: bank-may
+      - name_the_card: payment
+      - reject: bank-may
+      - approve: bank-may
+      - measure: after the approval
+
+  - id: bank-statement-rejected-in-review-without-ai
+    title: The same with the AI suggestions turned off before the bank statement
+    events: *paid
+    statements: *both
+    steps:
+      - upload: card-may
+      - approve: card-may
+      - turn_off: enable_ai_classification
+      - upload: bank-may
+      - name_the_card: payment
+      - reject: bank-may
+      - approve: bank-may
+      - measure: after the approval

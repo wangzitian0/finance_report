@@ -217,7 +217,8 @@ def parse_ledger(data: Mapping[str, Any]) -> Ledger:
                 day=row["date"],
                 amount=_money(row["amount"], name),
                 text=row["text"],
-                unanswered=bool(event.get("unanswered", False)),
+                # One side of a move can be the one that no reader names.
+                unanswered=bool(row.get("unanswered", event.get("unanswered", False))),
             )
             for row in event["rows"]
         ]

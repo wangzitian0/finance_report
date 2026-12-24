@@ -85,6 +85,13 @@ class ModelStub:
         self.errors: list[str] = []
         self._server: ThreadingHTTPServer | None = None
 
+    def learn(self, ledger: Ledger, prefix: str) -> None:
+        """Answer the rows of another book too; ``check`` knows its statements as ``prefix`` + id."""
+        for statement in ledger.statements:
+            answers = _statement_answers(ledger, statement)
+            self.statements[prefix + statement.id] = answers
+            self.answers.update(answers)
+
     def begin(self) -> None:
         """Forget what the previous upload order asked."""
         self.answered.clear()
