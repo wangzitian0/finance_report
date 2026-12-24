@@ -419,7 +419,7 @@ async def register_statement_source(
     original_filename: str,
 ) -> UploadedDocument:
     """Bind an accepted upload to its source artifact before dispatch."""
-    document, _ = await _get_or_insert_document(
+    document, created = await _get_or_insert_document(
         db,
         user_id=statement.user_id,
         file_hash=statement.file_hash,
@@ -429,6 +429,10 @@ async def register_statement_source(
     )
     if document is None:
         raise RuntimeError("Failed to register uploaded document")
+    if not created:
+        document.file_path = storage_key
+        document.original_filename = original_filename
+        document.status = DocumentStatus.UPLOADED
     statement.uploaded_document_id = document.id
     return document
 

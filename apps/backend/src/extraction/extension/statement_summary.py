@@ -158,11 +158,15 @@ async def get_active_statement_by_id(db: AsyncSession, statement_id: UUID, user_
 
 
 async def has_duplicate_statement_hash(db: AsyncSession, user_id: UUID, file_hash: str) -> bool:
-    """Return True if ``user_id`` already uploaded a statement with ``file_hash``."""
+    """Return True if ``user_id`` has a statement with ``file_hash``. One that the user deleted does not count."""
     return (
         await db.execute(
             select(StatementSummary.id)
-            .where(StatementSummary.user_id == user_id, StatementSummary.file_hash == file_hash)
+            .where(
+                StatementSummary.user_id == user_id,
+                StatementSummary.file_hash == file_hash,
+                StatementSummary.status != BankStatementStatus.RETIRED,
+            )
             .limit(1)
         )
     ).scalar_one_or_none() is not None

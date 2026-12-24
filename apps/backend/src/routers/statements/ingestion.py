@@ -136,6 +136,7 @@ async def upload_statement(
                 file_hash=file_hash,
                 institution=institution,
             )
+            statement_id = statement.id
             await _pkg.register_statement_source(
                 db, statement=statement, storage_key=storage_key, original_filename=filename
             )
