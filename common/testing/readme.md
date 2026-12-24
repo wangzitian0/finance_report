@@ -19,6 +19,8 @@ Every CI run runs every check job; see [ci-cd.md](./ci-cd.md#ci-job-structure). 
 
 One page on the run page of CI, and it answers one question: can a user trust what the product books? None of it is a merge gate.
 
+**Files in, report out** (`python -m common.testing.files_to_report`) is the measure that the others serve. Each case of `common/testing/data/files_to_report/` names a pack of real statements that its owner published (address, SHA-256, pages) and the totals of the owner's own report. One user uploads every file at once, presses the review page's default buttons, and the product's balance sheet and income statement stand beside the owner's. The real model answers; the file and the answers are cached on the machine and never committed. It needs `LLM_API_KEY`, the Postgres and the S3 of a local run, and it fails no build. A wrong total here comes before any other number on the board.
+
 **The page** (`python -m common.testing.board_page`) lists the user cases (`common/meta/data/user_cases.yaml`) by their journeys, that is by the `uc` claims at the `integration` or `browser` layer, which work through the product and check the books it left:
 
 - **red**: a journey that a CI stage runs declares that something is wrong there: `xfail`, or `known_invariant_gap` (its books check is declared broken). The page shows the mark's `reason`.

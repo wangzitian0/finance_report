@@ -10,13 +10,17 @@ refusals of a test run (a model request that the session forbids), which must re
 
 A ``thinking`` key or a ``max_tokens`` key in ``extra_body`` is refused: the SDK replaces the first, and the cap has
 one place (``DecodingSpec.max_tokens``; ``ZaiModel`` natively sets ``openai_chat_supports_max_completion_tokens=False``).
+``complete_text`` waits and asks again when the provider answers "too many requests"; ``iterate_text``, which a person
+watches, does not.
 The SDK retries a model error before the first byte of the answer: a stream that fails after output has started is not retried.
 ``DecodingSpec.timeout`` is the timeout of the HTTP client for each read.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import random
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import aclosing
 from enum import StrEnum
@@ -52,6 +56,10 @@ from src.llm.base.errors import ModelCallFailed, ModelFailureKind
 from src.observability import get_logger, record_llm_call_failure, safe_error_message
 
 logger = get_logger(__name__)
+
+#: The waits of one call that the provider answers with "too many requests". A person uploads a pile of files at once,
+#: so the calls of one pile compete for the provider's limit; each waits for its turn instead of failing its file.
+RATE_LIMIT_WAITS_SECONDS: tuple[float, ...] = (5, 10, 20, 40, 60)
 
 Role = Literal["large", "small", "multimodal"]
 Content = str | Sequence[Any]
@@ -322,12 +330,18 @@ async def complete_text(
         run_kwargs["usage_limits"] = usage_limits
     if deps is not None:
         run_kwargs["deps"] = deps
-    try:
-        async with agent:
-            async with agent.run_stream(user_content, **run_kwargs) as stream:
-                return str(await stream.get_output())
-    except Exception as exc:
-        raise _wrap(call_site, exc) from exc
+    waits = iter(RATE_LIMIT_WAITS_SECONDS)
+    while True:
+        try:
+            async with agent:
+                async with agent.run_stream(user_content, **run_kwargs) as stream:
+                    return str(await stream.get_output())
+        except Exception as exc:
+            wait = next(waits, None) if isinstance(exc, ModelRateLimitError) else None
+            if wait is None:
+                raise _wrap(call_site, exc) from exc
+        # The random part keeps the calls of files that were uploaded together from asking again at the same instant.
+        await asyncio.sleep(wait * random.uniform(1, 2))
 
 
 async def iterate_text(

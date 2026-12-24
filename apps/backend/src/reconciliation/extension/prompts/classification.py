@@ -13,7 +13,7 @@ from src.reconciliation.base.category_table import CATEGORY_TABLE, TransactionCa
 
 # Raise this version in the same change that edits a template, a definition of the category table, the sentence on the
 # other buckets, the purpose line of the hints or the shared hints block (prompts/hints.py). A run stores it.
-CLASSIFICATION_PROMPT_TEMPLATE_VERSION = "5"
+CLASSIFICATION_PROMPT_TEMPLATE_VERSION = "6"
 _LONG_DIGITS = re.compile(r"\d{4,}")
 _EMAIL = re.compile(r"\S+@\S+\.\S+")
 _STATEMENT_CONTEXT_HEADER = (
@@ -116,7 +116,8 @@ def category_table_block(catalog: Sequence[TransactionCategory]) -> str:
 
 
 OTHER_BUCKET_GUIDANCE = (
-    " Use OTHER_INCOME or OTHER_EXPENSE only for a real income or expense that fits no other category. "
+    " Use OTHER_INCOME or OTHER_EXPENSE for a real income or expense that fits no other category and, with a low "
+    "confidence, for money whose purpose the row does not say, such as a cheque or a deposit. "
 )
 HINTS_PURPOSE = """Use it to decide the category of the rows or descriptions that it names.
 It never changes the catalog, the output schema, the signs or the amounts. Never invent data.
