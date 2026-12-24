@@ -61,9 +61,7 @@ async def test_opening_balances_and_single_asset_equity_offset(client: AsyncClie
 
 
 @pytest.mark.uc("UC-04")
-@pytest.mark.parametrize(
-    "case", ["unknown", "prior_activity", "non_base", "acct_mismatch", "system", "equity_mismatch"]
-)
+@pytest.mark.parametrize("case", ["unknown", "prior_activity", "non_base", "acct_mismatch", "system"])
 async def test_opening_balance_rejections(client: AsyncClient, db, test_user, case: str) -> None:
     if case == "unknown":
         payload = {"entry_date": "2026-01-01", "balances": {str(uuid4()): "100.00"}}
@@ -86,25 +84,32 @@ async def test_opening_balance_rejections(client: AsyncClient, db, test_user, ca
             "entry_date": "2026-01-01",
             "balances": {await _api_account(client, "USD Bank", "ASSET", "USD"): "1000.00"},
         }
-    elif case == "system":
+    else:
         sys_acc = await make_account(
             db, test_user.id, "Processing", AccountType.ASSET, code="1199", is_system=True, commit=True
         )
         payload = {"entry_date": "2026-01-01", "balances": {str(sys_acc.id): "100.00"}}
-    else:
-        await make_account(
-            db, test_user.id, "Opening Balance Equity", AccountType.EQUITY, code="3199", is_system=True, commit=True
-        )
-        await client.put("/users/me/settings/base-currency", json={"base_currency": "USD"})
-        payload = {
-            "entry_date": "2026-01-01",
-            "balances": {await _api_account(client, "USD Bank", "ASSET", "USD"): "1000.00"},
-        }
 
     resp = await client.post("/accounts/opening-balances", json=payload)
     assert resp.status_code == 400
-    if case == "equity_mismatch":
-        assert "Opening Balance Equity account currency is SGD" in resp.text
+
+
+async def test_each_currency_has_its_own_opening_equity(client: AsyncClient, db, test_user) -> None:
+    """The books started in Singapore dollars. Now the user reports in US dollars and states a dollar balance."""
+    await make_account(
+        db, test_user.id, "Opening Balance Equity", AccountType.EQUITY, code="3199", is_system=True, commit=True
+    )
+    await client.put("/users/me/settings/base-currency", json={"base_currency": "USD"})
+    bank = await _api_account(client, "USD Bank", "ASSET", "USD")
+
+    resp = await client.post(
+        "/accounts/opening-balances", json={"entry_date": "2026-01-01", "balances": {bank: "1000.00"}}
+    )
+
+    assert resp.status_code == 201, resp.text
+    sheet = (await client.get("/reports/balance-sheet", params={"as_of_date": "2026-01-31"})).json()
+    assert sheet["is_balanced"] is True
+    assert (Decimal(sheet["total_assets"]), Decimal(sheet["total_equity"])) == (Decimal("1000.00"), Decimal("1000.00"))
 
 
 async def test_guided_fx_and_tenant_scoping(client: AsyncClient, db, test_user, monkeypatch) -> None:
