@@ -10,8 +10,12 @@ from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.identity.extension.sql import User
+from src.ledger import PROCESSING_ACCOUNT_CODE, AccountType
+from src.ledger.orm.account import Account
 from src.reconciliation.extension import transaction_classification
 from src.reconciliation.extension.transaction_classification import CategoryProposal
 from tests.integration.test_user_case_journeys import (
@@ -526,27 +530,110 @@ async def test_a_receipt_the_model_cannot_place_gives_way_to_the_persons_payment
     assert await _money_in_books(client) == _by_hand("830.00", "30.00", "0.00", "200.00")
 
 
-@pytest.mark.uc("UC-29")
-async def test_an_automatic_approval_waits_when_a_persons_booking_is_in_the_way(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The person called the loan's receipt income. The model reads the bank's row as a payment of that loan."""
+# Where the system posts a whole statement, one such row must not hold it: a held statement is a month missing from
+# the reports. The row leaves its own account, and waits in Processing for the account it did not move.
+
+_IN_TRANSIT = "processing_not_cleared: 170.00 SGD is still in transit"
+_LEG_REASON = "the receipt is booked by the person as income, so the payment's other side is unexplained"
+
+
+async def _loan_payments_after_the_person_booked_the_receipt(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, *, auto_accept: bool, payments: list[str]
+) -> tuple[str, str, set[tuple[str, str]]]:
+    """The person calls the loan's receipt income. The model then reads bank rows as payments of that loan."""
 
     async def proposals(rows, _policy):
-        return [CategoryProposal(category="LOAN_PRINCIPAL", confidence=95) for _row in rows]
+        return [
+            CategoryProposal(
+                category="GROCERIES" if row.description == "SUPERMARKET" else "LOAN_PRINCIPAL", confidence=95
+            )
+            for row in rows
+        ]
 
     books = await _books(client)
     loan = await _account(client, "Loans Payable (SGD)", "LIABILITY")
-    receipt = await _statement(client, loan, "card", "170.00", "0.00", [("2026-05-20", RECEIVED, "", "170.00")])
+    receipt = await _statement(client, loan, "loan", "170.00", "0.00", [("2026-05-20", RECEIVED, "", "170.00")])
     chosen = await _review(client, receipt, RECEIVED, "income", await _general_income(client))
     assert chosen["status"] == 200, chosen["body"]
-    before = await _journal(client)
+    persons = await _journal(client)
 
     monkeypatch.setattr(settings, "enable_ai_classification", True)
+    monkeypatch.setattr(settings, "auto_accept_ai_suggestions", auto_accept)
     monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
-    bank = await _statement(client, books["bank"], "bank", "1000.00", "830.00", [("2026-05-20", PAID, "170.00", "")])
+    rows = [(paid_on, PAID, "170.00", "") for paid_on in payments]
+    rows.append(("2026-05-04", "SUPERMARKET", "50.00", ""))
+    closing = Decimal("950.00") - Decimal("170.00") * len(payments)
+    bank = await _statement(client, books["bank"], "bank", "1000.00", str(closing), rows)
+    return bank, loan, persons
+
+
+async def _loan_books(client: AsyncClient) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    """Bank balance, loan debt, income and expense."""
+    balances = await _balances(client)
+    income, expenses, _net = _totals(await _income(client, "2026-05-01", "2026-05-31"))
+    return balances["DBS Savings"], balances["Loans Payable (SGD)"], income, expenses
+
+
+@pytest.mark.uc("UC-29")
+@pytest.mark.known_invariant_gap(_IN_TRANSIT, reason=_LEG_REASON)
+@pytest.mark.parametrize("auto_accept", [True, False], ids=["approved after the parse", "bulk approval"])
+async def test_a_persons_booking_does_not_hold_the_rest_of_the_statement(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, auto_accept: bool
+) -> None:
+    bank, _loan, persons = await _loan_payments_after_the_person_booked_the_receipt(
+        client, monkeypatch, auto_accept=auto_accept, payments=["2026-05-20"]
+    )
+    if not auto_accept:
+        await _approve_filled(client, bank)
 
     review = await _get(client, f"/statements/{bank}/review")
-    assert review["status"] != "approved"
-    assert "already booked by a person's decision" in review["validation_error"]
-    assert await _journal(client) == before
+    assert review["status"] == "approved", review.get("validation_error")
+    # Both bank rows left the account. The loan holds only what the person booked, and that entry stayed.
+    assert await _loan_books(client) == _by_hand("780.00", "-170.00", "170.00", "50.00")
+    assert persons <= await _journal(client)
+
+
+@pytest.mark.uc("UC-29")
+@pytest.mark.known_invariant_gap(_IN_TRANSIT, reason=_LEG_REASON)
+async def test_a_persons_booking_is_in_the_way_of_one_payment_only(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two payments of 170.00 and one receipt: the second payment is booked against the loan as usual."""
+    bank, _loan, persons = await _loan_payments_after_the_person_booked_the_receipt(
+        client, monkeypatch, auto_accept=True, payments=["2026-05-20", "2026-05-22"]
+    )
+
+    review = await _get(client, f"/statements/{bank}/review")
+    assert review["status"] == "approved", review.get("validation_error")
+    assert await _loan_books(client) == _by_hand("610.00", "-340.00", "170.00", "50.00")
+    assert persons <= await _journal(client)
+
+
+@pytest.mark.uc("UC-29")
+@pytest.mark.parametrize("auto_accept", [True, False], ids=["approved after the parse", "bulk approval"])
+async def test_a_row_that_cannot_wait_in_processing_still_does_not_hold_the_statement(
+    client: AsyncClient, db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch, auto_accept: bool
+) -> None:
+    """Processing is held in another currency, so no leg can be posted. A held statement is worse than the double."""
+    db.add(
+        Account(
+            user_id=test_user.id,
+            name="Processing",
+            code=PROCESSING_ACCOUNT_CODE,
+            type=AccountType.ASSET,
+            currency="USD",
+            is_system=True,
+        )
+    )
+    await db.commit()
+    bank, _loan, persons = await _loan_payments_after_the_person_booked_the_receipt(
+        client, monkeypatch, auto_accept=auto_accept, payments=["2026-05-20"]
+    )
+    if not auto_accept:
+        await _approve_filled(client, bank)
+
+    review = await _get(client, f"/statements/{bank}/review")
+    assert review["status"] == "approved", review.get("validation_error")
+    # The payment is booked against the loan, beside the person's entry: the loan holds the 170.00 twice.
+    assert await _loan_books(client) == _by_hand("780.00", "-340.00", "170.00", "50.00")
+    assert persons <= await _journal(client)

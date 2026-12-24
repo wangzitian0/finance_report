@@ -59,6 +59,7 @@ from src.ledger import (
     ledger_trace_policy_registry,
     list_accounts_by_ids,
 )
+from src.observability import get_logger
 from src.portfolio import find_matching_posted_investment_trade_entry_id, has_matching_posted_investment_trade
 from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
 from src.reconciliation.base.stand_in import (
@@ -67,7 +68,7 @@ from src.reconciliation.base.stand_in import (
     default_fill_terms,
     disposition_execution_id,
 )
-from src.reconciliation.extension.counterpart import replace_stand_in_bookings
+from src.reconciliation.extension.counterpart import replace_stand_in_bookings, rows_beside_a_persons_booking
 from src.reconciliation.extension.disposition_orchestrator import (
     NamedTransfer,
     anchor_matched_investment_trades,
@@ -76,6 +77,7 @@ from src.reconciliation.extension.disposition_orchestrator import (
 )
 from src.reconciliation.extension.matching import acquire_matching_run_lock, match_rows_with_booked_entries
 from src.reconciliation.extension.repository import (
+    SqlReconciliationRepository,
     posted_statement_source_ids,
     rows_awaiting_a_match_decision,
     void_released_txn_ids,
@@ -91,6 +93,8 @@ from src.reconciliation.extension.transaction_classification import (
     settle_drafts_after_posting_many,
 )
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
+
+logger = get_logger(__name__)
 
 
 def _compose_trace_emitter(db: AsyncSession) -> TraceEmitter:
@@ -492,6 +496,42 @@ async def auto_fill_default_statement_dispositions(
         db, user_id=user_id, account_ids=account_ids_to_lock, for_key_share=True
     )
 
+    # A person's booking of the same money on the named account wins: the row leaves its own account and waits in
+    # Processing, unexplained, so that the statement is still posted.
+    live = await posted_entry_txn_ids(db, user_id, [txn.id for txn, *_rest in candidate_rows])
+    held_back = await rows_beside_a_persons_booking(
+        db,
+        user_id=user_id,
+        postings=[(txn, account) for txn, _intent, account, *_rest in candidate_rows if txn.id not in live],
+        traces=dependencies.trace_emitter.repository,
+    )
+    waiting_count = await post_and_settle_named_transfers(
+        db,
+        user_id,
+        [
+            NamedTransfer(
+                transaction=txn,
+                category=suggestions[txn.id].category,
+                score=suggestions[txn.id].confidence,
+                decided_by_user=suggestions[txn.id].corrected,
+            )
+            for txn, *_rest in candidate_rows
+            if txn.id in held_back
+        ],
+        suggestions,
+        base_currency=base_currency,
+    )
+    if held_back:
+        # A row that got no leg is filled as its suggestion says: a held statement is worse than the money twice.
+        waiting = await SqlReconciliationRepository(db).transactions_with_a_match(list(held_back))
+        candidate_rows = [row for row in candidate_rows if row[0].id not in waiting]
+        if len(waiting) < len(held_back):
+            logger.warning(
+                "A row could not wait in Processing beside a person's booking: its account holds the money twice",
+                statement_id=str(statement.id),
+                rows=len(held_back) - len(waiting),
+            )
+
     occurred_at = datetime.now(UTC)
     planned_items: list[_PlannedAutoFillItem] = []
     for txn, intent, counter_account, category, rationale, accepted_id in candidate_rows:
@@ -558,7 +598,6 @@ async def auto_fill_default_statement_dispositions(
         existing_decisions = await repo.current_decisions(
             scope, [item.trace_bundle[3].lineage for item in planned_items]
         )
-        live = await posted_entry_txn_ids(db, user_id, [item.txn.id for item in planned_items])
         for item in planned_items:
             current_decision = existing_decisions.get(item.trace_bundle[3].lineage)
             if current_decision is not None:
@@ -594,7 +633,7 @@ async def auto_fill_default_statement_dispositions(
 
     # Atomic savepoint guarantees K/N failure zero-residue rollback across custody, trace, ledger, and drafts.
     async with db.begin_nested():
-        resolved_count = 0
+        resolved_count = waiting_count
         if new_items:
             bank_account = await ensure_statement_cash_account(
                 db,
@@ -637,6 +676,7 @@ async def auto_fill_default_statement_dispositions(
                 entries=entries,
                 counter_accounts=[item.counter_account for item in new_items],
                 traces=dependencies.trace_emitter.repository,
+                refuse=False,
             )
 
         if matched_trade_anchors:

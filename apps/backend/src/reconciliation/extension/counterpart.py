@@ -8,13 +8,15 @@ named the other account in the entry: a person or the model.
 The order of the two rows does not matter. When the first row was booked before anything named the other account, its
 entry is a stand-in (``base/stand_in.py``). The entry that names it replaces the stand-in.
 
-A person's decision wins over the system. A booking that a person chose is never voided, and a second booking that
-would move its account twice is refused.
+A person's decision wins over the system. A booking that a person chose is never voided, and no second booking moves
+its account again. Where a person posts the row, the posting is refused. Where the system posts a whole statement, the
+row waits in Processing instead (``rows_beside_a_persons_booking``), so that the other rows are posted.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -28,7 +30,12 @@ from src.audit import (
     SqlTraceRecordRepository,
     TraceScope,
 )
-from src.extraction import AtomicTransactionView, list_effective_atomic_transactions, posted_entry_txn_ids
+from src.extraction import (
+    AtomicTransactionView,
+    TransactionDirection,
+    list_effective_atomic_transactions,
+    posted_entry_txn_ids,
+)
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
     AccountLike,
@@ -41,6 +48,7 @@ from src.ledger import (
 )
 from src.observability import get_logger
 from src.reconciliation.base.errors import ReviewedDispositionError
+from src.reconciliation.base.entry_claims import EntryClaims
 from src.reconciliation.base.repository import ReconciliationRepository
 from src.reconciliation.base.stand_in import is_default_fill, is_stand_in_account, is_transit_account
 from src.reconciliation.extension.config import load_reconciliation_config
@@ -216,6 +224,187 @@ async def refuse_money_already_booked(db: AsyncSession, *, user_id: UUID, txn: A
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _Movement:
+    """What a posting does to an account other than the account of its own row."""
+
+    key: tuple[UUID, UUID]  # the entry or the row that posts it, and the account that it moves
+    account_id: UUID
+    direction: str  # as the row of that account would show it
+    currency: str
+    amount: Decimal
+    on: date
+    memo: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Beside:
+    """The bookings that hold the same money as some movements, on the accounts that they move."""
+
+    claims: EntryClaims
+    #: (order, movement key, booking, its row) for each booking that the system chose as a stand-in.
+    stand_ins: list[tuple[tuple[int, float], tuple[UUID, UUID], JournalEntryLike, UUID]]
+    #: The bookings that a person chose, the nearest first.
+    persons: dict[tuple[UUID, UUID], list[tuple[tuple[int, float], JournalEntryLike]]]
+
+
+async def _bookings_beside(
+    db: AsyncSession,
+    repository: ReconciliationRepository,
+    traces: SqlTraceRecordRepository,
+    *,
+    user_id: UUID,
+    movements: Sequence[_Movement],
+    candidates: Sequence[JournalEntryLike],
+    posting: set[UUID],
+    window: timedelta,
+) -> _Beside:
+    """``posting`` holds the entries or the rows that make the movements: they are not bookings beside them."""
+    claims = await repository.load_entry_claims(user_id=user_id, entries=candidates)
+    paired = await paired_transfer_entry_ids(db, user_id=user_id)
+    # The entries that rows other than these posted, under the account of their row.
+    booked: dict[UUID, list[tuple[JournalEntryLike, UUID]]] = {}
+    for candidate in candidates:
+        source = claims.posted_from.get(str(candidate.id))
+        # A booking that another row is matched to stays: voiding it would leave that row without its entry.
+        if source is None or str(candidate.id) in claims.matched:
+            continue
+        if candidate.id not in posting and source[0] not in posting and candidate.id not in paired:
+            booked.setdefault(source[1], []).append((candidate, source[0]))
+
+    beside = _Beside(claims=claims, stand_ins=[], persons={})
+    chosen: dict[UUID, bool] = {}
+    for movement in movements:
+        account_id, direction = movement.account_id, movement.direction
+        for old, txn_id in booked.get(account_id, []):
+            if abs((movement.on - old.entry_date).days) > window.days or movement.amount != entry_bank_side_amount(
+                old, direction, currency=movement.currency, account_id=account_id
+            ):
+                continue
+            if old.id not in chosen:
+                chosen[old.id] = await _chosen_by_a_person(
+                    traces, user_id=user_id, entry=old, txn_id=txn_id, account_id=account_id, direction=direction
+                )
+            order = closeness(old.entry_date, movement.on, old.memo, movement.memo)
+            if chosen[old.id]:
+                beside.persons.setdefault(movement.key, []).append((order, old))
+            elif _is_stand_in(old, account_id):
+                beside.stand_ins.append((order, movement.key, old, txn_id))
+    beside.stand_ins.sort(key=lambda item: (item[0], str(item[3]), str(item[1])))
+    for found in beside.persons.values():
+        found.sort(key=lambda item: (item[0], str(item[1].id)))
+    return beside
+
+
+async def _persons_bookings_in_the_way(
+    db: AsyncSession,
+    repository: ReconciliationRepository,
+    *,
+    user_id: UUID,
+    movements: Sequence[_Movement],
+    beside: _Beside,
+    replaced: set[tuple[UUID, UUID]],
+    window: timedelta,
+) -> dict[tuple[UUID, UUID], JournalEntryLike]:
+    """The movements that would move an account a second time, each with the person's booking that holds its money.
+
+    A movement that replaces a stand-in is not one, and neither is a movement that an unbooked row of the account can
+    still be: those are two payments. One booking is in the way of one movement.
+    """
+    spoken_for: set[UUID] = set()
+    used: set[UUID] = set()
+    in_the_way: dict[tuple[UUID, UUID], JournalEntryLike] = {}
+    waiting = [movement for movement in movements if movement.key in beside.persons and movement.key not in replaced]
+    for movement in sorted(waiting, key=lambda item: (beside.persons[item.key][0][0], item.on, str(item.key))):
+        old = next((entry for _order, entry in beside.persons[movement.key] if entry.id not in used), None)
+        if old is None:
+            continue
+        rows = await _unbooked_rows(
+            db,
+            repository,
+            user_id=user_id,
+            account_id=movement.account_id,
+            direction=movement.direction,
+            currency=movement.currency,
+            amount=movement.amount,
+            on=movement.on,
+            window=window,
+        )
+        free = next((txn_id for txn_id in rows if txn_id not in spoken_for), None)
+        if free is not None:
+            spoken_for.add(free)
+            continue
+        used.add(old.id)
+        in_the_way[movement.key] = old
+    return in_the_way
+
+
+async def rows_beside_a_persons_booking(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    postings: Sequence[tuple[AtomicTransactionView, AccountLike | None]],
+    traces: SqlTraceRecordRepository,
+) -> set[UUID]:
+    """The rows not yet posted whose counter account already holds their money by a person's decision.
+
+    ``postings`` pairs each row with the account that posting it would name. The caller posts such a row to
+    Processing instead: its own account moves, and the named account does not move again.
+    """
+    movements = [
+        _Movement(
+            key=(txn.id, account.id),
+            account_id=account.id,
+            direction="IN" if txn.direction == TransactionDirection.OUT else "OUT",
+            currency=txn.currency,
+            amount=txn.amount,
+            on=txn.txn_date,
+            memo=txn.description,
+        )
+        for txn, account in postings
+        if account is not None and account.type in _BALANCE_SHEET and account.code != PROCESSING_ACCOUNT_CODE
+    ]
+    if not movements:
+        return set()
+    repository = SqlReconciliationRepository(db)
+    window = timedelta(days=load_reconciliation_config().date_days)
+    candidates = await repository.list_journal_candidates(
+        user_id=user_id,
+        start_date=min(movement.on for movement in movements) - window,
+        end_date=max(movement.on for movement in movements) + window,
+        include_transfer_legs=True,
+    )
+    beside = await _bookings_beside(
+        db,
+        repository,
+        traces,
+        user_id=user_id,
+        movements=movements,
+        candidates=candidates,
+        posting={txn.id for txn, _account in postings},
+        window=window,
+    )
+    if not beside.persons:
+        return set()
+    # Each stand-in takes one movement, as the replacement after posting will.
+    replaced: set[tuple[UUID, UUID]] = set()
+    taken: set[UUID] = set()
+    for _order, key, old, _txn_id in beside.stand_ins:
+        if key not in replaced and old.id not in taken:
+            replaced.add(key)
+            taken.add(old.id)
+    in_the_way = await _persons_bookings_in_the_way(
+        db,
+        repository,
+        user_id=user_id,
+        movements=movements,
+        beside=beside,
+        replaced=replaced,
+        window=window,
+    )
+    return {txn_id for txn_id, _account_id in in_the_way}
+
+
 async def replace_stand_in_bookings(
     db: AsyncSession,
     *,
@@ -223,13 +412,16 @@ async def replace_stand_in_bookings(
     entries: Sequence[JournalEntryLike],
     counter_accounts: Sequence[AccountLike | None],
     traces: SqlTraceRecordRepository,
+    refuse: bool = True,
 ) -> int:
     """After rows were posted: give each other account's stand-in way to the entry that now names that account.
 
     ``entries`` were just posted from statement rows, against ``counter_accounts``. Where the system booked the row
     of such an account before as income, expense or money in transit, that booking is voided and the row is covered
-    by the new entry, so the account holds the money once. Where a person chose the booking, it stays: the posting
-    is refused, and the caller's transaction changes nothing. Return the number of rows that changed.
+    by the new entry, so the account holds the money once. Where a person chose the booking, it stays. With
+    ``refuse``, for a row that a person posts, the posting is then refused and the caller's transaction changes
+    nothing. The system's posting of a statement holds such a row back before it posts
+    (``rows_beside_a_persons_booking``) and passes ``refuse=False``. Return the number of rows that changed.
     """
     if not any(account is not None and account.type in _BALANCE_SHEET for account in counter_accounts):
         return 0
@@ -242,55 +434,40 @@ async def replace_stand_in_bookings(
         end_date=max(dates) + window,
         include_transfer_legs=True,
     )
-    claims = await repository.load_entry_claims(user_id=user_id, entries=candidates)
-    paired = await paired_transfer_entry_ids(db, user_id=user_id)
     posted_ids = {entry.id for entry in entries}
-    # The entries that rows other than these posted, under the account of their row.
-    booked: dict[UUID, list[tuple[JournalEntryLike, UUID]]] = {}
-    for candidate in candidates:
-        source = claims.posted_from.get(str(candidate.id))
-        # A booking that another row is matched to stays: voiding it would leave that row without its entry.
-        if source is None or str(candidate.id) in claims.matched:
-            continue
-        if candidate.id not in posted_ids and candidate.id not in paired:
-            booked.setdefault(source[1], []).append((candidate, source[0]))
-
-    pairs: list[tuple[tuple[int, float], str, str, JournalEntryLike, UUID, JournalEntryLike, UUID]] = []
-    # New account sides beside which a person's booking of the same money stands.
-    contested: dict[tuple[UUID, UUID], tuple[JournalEntryLike, JournalEntryLike, str, str, Decimal]] = {}
-    persons: dict[UUID, bool] = {}
+    posted_from = (await repository.load_entry_claims(user_id=user_id, entries=candidates)).posted_from
+    new_entries: dict[tuple[UUID, UUID], JournalEntryLike] = {}
+    movements: list[_Movement] = []
     for new in (candidate for candidate in candidates if candidate.id in posted_ids):
-        source = claims.posted_from.get(str(new.id))
+        source = posted_from.get(str(new.id))
         if source is None:
             continue
         for account_id, direction, currency in _other_sides(new, source[1]):
             amount = entry_bank_side_amount(new, direction, currency=currency, account_id=account_id)
             if amount <= Decimal("0"):
                 continue
-            for old, txn_id in booked.get(account_id, []):
-                if (
-                    abs((new.entry_date - old.entry_date).days) > window.days
-                    or entry_bank_side_amount(old, direction, currency=currency, account_id=account_id) != amount
-                ):
-                    continue
-                if old.id not in persons:
-                    persons[old.id] = await _chosen_by_a_person(
-                        traces,
-                        user_id=user_id,
-                        entry=old,
-                        txn_id=txn_id,
-                        account_id=account_id,
-                        direction=direction,
-                    )
-                if persons[old.id]:
-                    contested[new.id, account_id] = (new, old, direction, currency, amount)
-                elif _is_stand_in(old, account_id):
-                    order = closeness(old.entry_date, new.entry_date, old.memo, new.memo)
-                    pairs.append((order, str(txn_id), str(new.id), new, account_id, old, txn_id))
+            movement = _Movement(
+                (new.id, account_id), account_id, direction, currency, amount, new.entry_date, new.memo
+            )
+            new_entries[movement.key] = new
+            movements.append(movement)
+    beside = await _bookings_beside(
+        db,
+        repository,
+        traces,
+        user_id=user_id,
+        movements=movements,
+        candidates=candidates,
+        posting=posted_ids,
+        window=window,
+    )
+    claims = beside.claims
 
     matches: list[ReconciliationMatch] = []
     replaced: set[UUID] = set()
-    for *_order, new, account_id, old, txn_id in sorted(pairs, key=lambda pair: pair[:3]):
+    replacing: set[tuple[UUID, UUID]] = set()
+    for _order, key, old, txn_id in beside.stand_ins:
+        new, account_id = new_entries[key], key[1]
         if txn_id in replaced or not claims.is_free(new, account_id, txn_id):
             continue
         # Lock the row before its booking changes. Its own match, if it has one, is the stand-in itself: a row
@@ -299,7 +476,7 @@ async def replace_stand_in_bookings(
         if held is not None and held.journal_entry_ids != [str(old.id)]:
             continue
         replaced.add(txn_id)
-        contested.pop((new.id, account_id), None)
+        replacing.add(key)
         claims.hold([str(new.id)], account_id)
         if held is not None:
             held.status = ReconciliationStatus.SUPERSEDED
@@ -321,32 +498,26 @@ async def replace_stand_in_bookings(
             held.superseded_by_id = match.id
         matches.append(match)
 
-    spoken_for: set[UUID] = set()
-    for (_new_id, account_id), (new, old, direction, currency, amount) in contested.items():
-        free = [
-            txn_id
-            for txn_id in await _unbooked_rows(
-                db,
-                repository,
-                user_id=user_id,
-                account_id=account_id,
-                direction=direction,
-                currency=currency,
-                amount=amount,
-                on=new.entry_date,
-                window=window,
-            )
-            if txn_id not in spoken_for
-        ]
-        if not free:
+    if refuse:
+        in_the_way = await _persons_bookings_in_the_way(
+            db,
+            repository,
+            user_id=user_id,
+            movements=movements,
+            beside=beside,
+            replaced=replacing,
+            window=window,
+        )
+        moved = {movement.key: movement for movement in movements}
+        for key, old in in_the_way.items():
+            movement = moved[key]
             names = {line.account_id: line.account.name for line in old.lines if line.account is not None}
-            own = names.pop(account_id, "the other account")
+            own = names.pop(movement.account_id, "the other account")
             raise ReviewedDispositionError(
-                f"Not booked: {amount:.2f} {currency} on {own} of {old.entry_date} is already booked by a person's "
-                f"decision, as {', '.join(sorted(names.values()))}. Void that entry first, or if these are two "
-                "payments, upload the statement that shows the other one."
+                f"Not booked: {movement.amount:.2f} {movement.currency} on {own} of {old.entry_date} is already "
+                f"booked by a person's decision, as {', '.join(sorted(names.values()))}. Void that entry first, or if "
+                "these are two payments, upload the statement that shows the other one."
             )
-        spoken_for.add(free[0])
 
     if matches:
         await db.flush()
@@ -355,4 +526,10 @@ async def replace_stand_in_bookings(
     return len(matches)
 
 
-__all__ = ["closeness", "cover_row", "refuse_money_already_booked", "replace_stand_in_bookings"]
+__all__ = [
+    "closeness",
+    "cover_row",
+    "refuse_money_already_booked",
+    "replace_stand_in_bookings",
+    "rows_beside_a_persons_booking",
+]
