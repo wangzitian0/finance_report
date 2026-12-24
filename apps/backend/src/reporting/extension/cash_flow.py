@@ -211,14 +211,20 @@ class _CashEvent:
         return None
 
     def _counterpart_activity(
-        self, line: _LineFacts, account: AccountLike, framework_id: PersonalReportingFrameworkId
+        self,
+        line: _LineFacts,
+        account: AccountLike,
+        framework_id: PersonalReportingFrameworkId,
+        disposed: frozenset[CashActivity | None] = frozenset(),
     ) -> CashActivity | None:
         """Activity of the cash that moved against one counterpart line, or None when nothing states it.
 
         In this order: what a person stated on the line, the confirmed nature under the standard, then what a
         machine stated. Without any of these, equity that a person holds is financing (owner capital is the only
-        nature a person can give it), an income or expense line follows the nature of its category and else is
-        operating, and a liability that an internal transfer paid is financing.
+        nature a person can give it), an income or expense line follows the nature of its category, and a liability
+        that an internal transfer paid is financing. An income or expense line that nothing places is the gain, loss
+        or cost of a sale when the entry sells an asset, and else is operating. ``disposed`` holds the activities of
+        the sold asset lines: the line follows them when they agree, and is unstated when they differ.
         """
         if account.type == AccountType.EQUITY and (
             # A system producer's equity line restates a balance. The reserve name also covers an adjustment that
@@ -241,22 +247,33 @@ class _CashEvent:
         if account.type in (AccountType.INCOME, AccountType.EXPENSE):
             category = line.economic_category if self.has_authoritative_decision else None
             nature = category_nature(category, account.type)
-            return NATURE_PLACEMENTS[(nature, framework_id)].cash_flow_activity if nature else "Operating"
+            if nature:
+                return NATURE_PLACEMENTS[(nature, framework_id)].cash_flow_activity
+            if not disposed:
+                return "Operating"
+            return next(iter(disposed)) if len(disposed) == 1 else None
         cash_event_types = {cash_line.event_type for cash_line, _account in self.cash_lines}
         if account.type == AccountType.LIABILITY and cash_event_types <= {"transfer_in", "transfer_out"}:
             return "Financing"
         return None
 
     def activity_parts(
-        self, framework_id: PersonalReportingFrameworkId
+        self, framework_id: PersonalReportingFrameworkId, *, cash_received: bool
     ) -> tuple[tuple[CashActivity | None, tuple[tuple[_LineFacts, AccountLike], ...]], ...]:
         """Group the counterpart lines by the activity each one states."""
         producer_activity = self._producer_activity()
         if producer_activity is not None or not self.counterpart_lines:
             return ((producer_activity, self.counterpart_lines),)
+        # Cash comes in and a non-cash asset leaves: the entry sells that asset (IAS 7.16, ASC 230-10-45-12).
+        disposed = frozenset(
+            self._counterpart_activity(line, account, framework_id)
+            for line, account in self.counterpart_lines
+            if cash_received and account.type == AccountType.ASSET and line.direction == Direction.CREDIT
+        )
         parts: dict[CashActivity | None, list[tuple[_LineFacts, AccountLike]]] = {}
         for line, account in self.counterpart_lines:
-            parts.setdefault(self._counterpart_activity(line, account, framework_id), []).append((line, account))
+            activity = self._counterpart_activity(line, account, framework_id, disposed)
+            parts.setdefault(activity, []).append((line, account))
         return tuple((activity, tuple(lines)) for activity, lines in parts.items())
 
 
@@ -792,7 +809,7 @@ async def _build_cash_flow(
         )
         if movement == Decimal("0"):
             continue
-        parts = event.activity_parts(standard)
+        parts = event.activity_parts(standard, cash_received=movement > 0)
         split = [(activity, lines, movement) for activity, lines in parts]
         if len(parts) > 1:
             exact = len({line.currency.upper() for line, _ in (*event.cash_lines, *event.counterpart_lines)}) == 1

@@ -2,6 +2,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import operators, visitors
 from sqlalchemy.sql.elements import BinaryExpression
@@ -9,6 +10,7 @@ from sqlalchemy.sql.elements import BinaryExpression
 from src.audit import JournalEntrySourceType, Money
 from src.identity.extension.sql import User
 from src.ledger import (
+    AccountNature,
     AccountType,
     Direction,
     Entry,
@@ -16,6 +18,8 @@ from src.ledger import (
     account_service,
     initialize_opening_positions,
     post_entry,
+    post_journal_entry,
+    submit_manual_journal_entry,
     submit_system_journal_entry,
 )
 from src.ledger.orm.account import Account
@@ -732,3 +736,133 @@ async def test_reporting_cash_events_14_a_split_that_does_not_add_up_claims_no_a
         rep["cash_bridge"]["reconciles"],
         rep["proof_state"],
     ) == (Decimal("0.00"), Decimal("0.00"), Decimal("-1550.00"), True, "unproven")
+
+
+async def _type_entry(db: AsyncSession, user_id, memo: str, lines: list[tuple[Account, Direction, str]]) -> None:
+    """Post one entry as the journal form does: a manual draft, then posted."""
+    draft = await submit_manual_journal_entry(
+        db,
+        user_id=user_id,
+        entry_date=date(2026, 1, 15),
+        memo=memo,
+        rationale=memo,
+        lines_data=[
+            {"account_id": account.id, "direction": direction, "amount": Decimal(amount), "currency": "SGD"}
+            for account, direction, amount in lines
+        ],
+        base_currency="SGD",
+    )
+    await post_journal_entry(db, draft.id, user_id)
+
+
+def _activity_totals(rep) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    """Operating, investing, financing and unclassified cash of a report."""
+    assert rep["cash_bridge"]["reconciles"] is True
+    return (
+        rep["summary"]["operating_activities"],
+        rep["summary"]["investing_activities"],
+        rep["summary"]["financing_activities"],
+        rep["cash_bridge"]["unclassified_cash"],
+    )
+
+
+# Every entry sells the asset for cash. Expected totals: operating, investing, financing, unclassified.
+@pytest.mark.parametrize(
+    ("asset_nature", "lines", "expected"),
+    [
+        pytest.param(
+            None,
+            [("cash", "D", "6500.00"), ("asset", "C", "4000.00"), ("gain", "C", "2500.00")],
+            ("0.00", "0.00", "0.00", "6500.00"),
+            id="gain, asset without a nature",
+        ),
+        pytest.param(
+            None,
+            [("cash", "D", "3000.00"), ("loss", "D", "1000.00"), ("asset", "C", "4000.00")],
+            ("0.00", "0.00", "0.00", "3000.00"),
+            id="loss, asset without a nature",
+        ),
+        pytest.param(
+            AccountNature.OTHER_ASSET,
+            [("cash", "D", "6500.00"), ("asset", "C", "4000.00"), ("gain", "C", "2500.00")],
+            ("0.00", "6500.00", "0.00", "0.00"),
+            id="gain, investing asset",
+        ),
+        pytest.param(
+            AccountNature.OTHER_ASSET,
+            [("cash", "D", "3000.00"), ("loss", "D", "1000.00"), ("asset", "C", "4000.00")],
+            ("0.00", "3000.00", "0.00", "0.00"),
+            id="loss, investing asset",
+        ),
+        pytest.param(
+            AccountNature.TAX_RECEIVABLE,
+            [("cash", "D", "1050.00"), ("asset", "C", "1000.00"), ("gain", "C", "50.00")],
+            ("1050.00", "0.00", "0.00", "0.00"),
+            id="extra on a refund of an operating asset",
+        ),
+        pytest.param(
+            AccountNature.OTHER_ASSET,
+            [("cash", "D", "1500.00"), ("asset", "C", "1000.00"), ("other", "C", "400.00"), ("gain", "C", "100.00")],
+            ("0.00", "1000.00", "0.00", "500.00"),
+            id="two assets of different activities: nothing states which one gained",
+        ),
+    ],
+)
+async def test_reporting_cash_events_15_gain_or_loss_on_a_disposal_follows_the_asset(
+    db: AsyncSession, test_user, asset_nature, lines, expected
+) -> None:
+    cash, asset, other, gain, loss = await seed_accounts(
+        db,
+        test_user.id,
+        ("Custody A", AccountType.ASSET),
+        ("Collectible", AccountType.ASSET, "SGD", {"nature": asset_nature}),
+        ("Other holding", AccountType.ASSET),
+        ("Gain on sale", AccountType.INCOME),
+        ("Loss on sale", AccountType.EXPENSE),
+    )
+    named = {"cash": cash, "asset": asset, "other": other, "gain": gain, "loss": loss}
+    sides = {"D": Direction.DEBIT, "C": Direction.CREDIT}
+    await _type_entry(db, test_user.id, "sale", [(named[name], sides[side], amount) for name, side, amount in lines])
+
+    rep = await _report(db, test_user.id, {cash.id})
+
+    assert _activity_totals(rep) == tuple(Decimal(value) for value in expected)
+
+
+async def test_reporting_cash_events_16_a_disposal_moves_no_stated_line_and_nothing_else(
+    db: AsyncSession, test_user
+) -> None:
+    cash, friend, prepaid, shares, loan, salary, interest, rent, fees = await seed_accounts(
+        db,
+        test_user.id,
+        ("Custody A", AccountType.ASSET),
+        ("Lent to a friend", AccountType.ASSET, "SGD", {"nature": AccountNature.RECEIVABLE}),
+        ("Prepaid rent", AccountType.ASSET),
+        ("Shares", AccountType.ASSET, "SGD", {"nature": AccountNature.LISTED_SECURITY}),
+        ("Home Loan", AccountType.LIABILITY, "SGD", {"nature": AccountNature.LOAN}),
+        ("Salary", AccountType.INCOME, "SGD", {"nature": AccountNature.OPERATING_INCOME}),
+        ("Loan Interest", AccountType.EXPENSE, "SGD", {"nature": AccountNature.INTEREST_EXPENSE}),
+        ("Rent", AccountType.EXPENSE),
+        ("Fees", AccountType.EXPENSE),
+    )
+    debit, credit = Direction.DEBIT, Direction.CREDIT
+    uid = test_user.id
+    # A stated income line keeps its activity next to a repaid loan: +5000 operating, +1000 investing.
+    await _type_entry(
+        db, uid, "pay", [(cash, debit, "6000.00"), (friend, credit, "1000.00"), (salary, credit, "5000.00")]
+    )
+    # Principal and interest stay split: -500 financing, -50 operating.
+    await _type_entry(db, uid, "loan", [(loan, debit, "500.00"), (interest, debit, "50.00"), (cash, credit, "550.00")])
+    # Cash goes out, so releasing an asset sells nothing: the expense stays operating (-100), the asset unclassified.
+    await _type_entry(db, uid, "rent", [(rent, debit, "100.00"), (prepaid, credit, "80.00"), (cash, credit, "20.00")])
+    # An asset is bought, not sold: -700 investing, -7 operating.
+    await _type_entry(db, uid, "buy", [(shares, debit, "700.00"), (fees, debit, "7.00"), (cash, credit, "707.00")])
+
+    rep = await _report(db, uid, {cash.id})
+
+    assert _activity_totals(rep) == (
+        Decimal("4843.00"),  # 5000 - 50 - 100 - 7
+        Decimal("300.00"),  # 1000 - 700
+        Decimal("-500.00"),
+        Decimal("80.00"),
+    )
