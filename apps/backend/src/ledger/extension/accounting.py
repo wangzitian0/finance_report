@@ -163,7 +163,7 @@ async def initialize_opening_positions(
         )
         if preserve_account_currency_equity:
             acct_currency = normalize_currency_code(account.currency)
-            equity = await get_or_create_opening_balance_equity_account(db, user_id, acct_currency, match_currency=True)
+            equity = await get_or_create_opening_balance_equity_account(db, user_id, acct_currency)
             lines.append(
                 {
                     "account_id": equity.id,

@@ -211,7 +211,6 @@ async def _get_or_create_system_equity_account(
     code: str,
     description: str,
     nature: AccountNature | None,
-    match_currency: bool = True,
 ) -> Account:
     normalized_currency = Currency.of(currency).code
 
@@ -220,9 +219,8 @@ async def _get_or_create_system_equity_account(
             Account.user_id == user_id,
             Account.is_system == True,  # noqa: E712
             Account.code == code,
+            Account.currency == normalized_currency,
         )
-        if match_currency:
-            stmt = stmt.where(Account.currency == normalized_currency)
         result = await session.execute(stmt.order_by(Account.created_at, Account.id).limit(1))
         return result.scalars().first()
 
@@ -247,26 +245,17 @@ async def get_or_create_opening_balance_equity_account(
     db: AsyncSession,
     user_id: UUID,
     currency: str,
-    *,
-    match_currency: bool = False,
 ) -> Account:
-    """Get or create the Opening Balance Equity account for a user (#949, #2851)."""
-    normalized_currency = Currency.of(currency).code
-    account = await _get_or_create_system_equity_account(
+    """Get or create the user's Opening Balance Equity account of this currency (#949, #2851)."""
+    return await _get_or_create_system_equity_account(
         db,
         user_id,
-        normalized_currency,
+        currency,
         name="Opening Balance Equity",
         code=OPENING_BALANCE_EQUITY_CODE,
         description="System-managed equity account for year-start opening balance entries",
         nature=AccountNature.OPENING_BALANCE,
-        match_currency=match_currency,
     )
-    if Currency.of(account.currency).code != normalized_currency:
-        raise ValidationError(
-            f"Opening Balance Equity account currency is {account.currency}; got base currency {normalized_currency}"
-        )
-    return account
 
 
 async def get_or_create_unexplained_gap_equity_account(
@@ -283,7 +272,6 @@ async def get_or_create_unexplained_gap_equity_account(
         code=UNEXPLAINED_GAP_EQUITY_CODE,
         description="System-managed equity account for cross-period statement balance gap calibration",
         nature=AccountNature.UNEXPLAINED_GAP,
-        match_currency=True,
     )
 
 

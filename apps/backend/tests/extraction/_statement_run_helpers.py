@@ -1851,7 +1851,7 @@ async def verify_foreign_currency_opening_and_retire(db, test_user) -> None:
         await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=cny_bank.id, base_currency="SGD")
         is True
     )
-    obe = await get_or_create_opening_balance_equity_account(db, test_user.id, "CNY", match_currency=True)
+    obe = await get_or_create_opening_balance_equity_account(db, test_user.id, "CNY")
     bs_cny = await generate_balance_sheet(
         db, test_user.id, as_of_date=date(2024, 2, 28), currency="CNY", base_currency="SGD"
     )

@@ -129,6 +129,6 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 ## Account starting stock
 
 - `list_opening_positions` publishes immutable `OpeningPosition` records (`opening_position_records`) with effective date, signed normal-side amount, currency, historical FX, optional journal ID, and current trace decision.
-- `initialize_opening_positions(..., allow_supersede=True)` anchors each account's earliest approved statement $S_0$ against `3199 Opening Balance Equity` (`OPENING_BALANCE_EQUITY_CODE`), superseding prior openings when an earlier statement arrives or $S_0$ retires.
+- `initialize_opening_positions(..., allow_supersede=True)` anchors each account's earliest approved statement $S_0$ against `3199 Opening Balance Equity` (`OPENING_BALANCE_EQUITY_CODE`), superseding prior openings when an earlier statement arrives or $S_0$ retires. A user has one `3199` account per currency, so the first statement may be in any of them.
 - Adjacent approved statement gaps exceeding `CROSS_PERIOD_GAP_PLUG_TOLERANCE` (`0.10`) post `cross_period_gap_plug` entries against `3198 Unexplained Statement Gap Equity` (`UNEXPLAINED_GAP_EQUITY_CODE`), recalculating automatically when missing intermediate statements are approved or retired.
 - Foreign-currency openings and gap plugs require historical FX rates; zero positions record trace evidence without a zero-value journal entry.

@@ -177,6 +177,23 @@ async def test_an_exchange_whose_one_side_comes_back_is_an_exchange(
         assert await _flows(client) == _money("0.00", "680.00", "-680.00")
 
 
+async def test_the_first_statement_may_be_in_another_currency_than_the_reports(
+    client: AsyncClient, db: AsyncSession, model_names_rows
+) -> None:
+    """The dollars left the Singapore account in February, so the first balance of its March statement is after that."""
+    await _a_dollar_is_worth_1_35(db)
+    model_names_rows({"FX IN": "TRANSFER", "HAWKER": "DINING"})
+    opened = await client.post("/accounts", json={"name": "Citi Dollars", "type": "ASSET", "currency": "USD"})
+    dollars = _bank_csv(*MARCH, "100.00", "600.00", [("2026-03-02", "FX IN", "", "500.00")]).replace(b"SGD,", b"USD,")
+    await _post(client, "citi.csv", dollars, "Citi", opened.json()["id"])
+    ocbc = await _account(client, "OCBC Savings", "ASSET")
+    lunch = _bank_csv(*MARCH, "1000.00", "998.00", [("2026-03-10", "HAWKER", "2.00", "")])
+    await _post(client, "ocbc.csv", lunch, "OCBC", ocbc)
+
+    assert await _flows(client) == _money("0.00", "2.00", "-2.00")
+    assert await _in_transit(client) == Decimal("0.00")
+
+
 async def test_a_salary_and_a_rent_of_equal_value_are_no_exchange(
     client: AsyncClient, db: AsyncSession, model_names_rows
 ) -> None:
