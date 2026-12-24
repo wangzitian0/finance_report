@@ -1585,10 +1585,9 @@ def test_the_baseline_of_main_is_read_from_the_household_artifact(
 # --- The card cases ------------------------------------------------------------------------------
 
 CASES = {case.id: case for case in cards.load_cases()}
-PAID = (
-    "refund-is-not-the-payment",
-    "card-statement-rejected",
-    "card-statement-deleted",
+REJECTED = (
+    "bank-statement-rejected-in-review",
+    "bank-statement-rejected-in-review-without-ai",
 )
 
 
@@ -1604,12 +1603,14 @@ def _card_truth(case: str, given: set[str]) -> tuple[Decimal, Decimal, Decimal]:
 
 def test_the_card_cases_hold_the_sequences_they_exist_to_measure() -> None:
     steps = {name: [kind for kind, _ in case.steps] for name, case in CASES.items()}
-    assert set(PAID) <= set(steps)
-    assert cards.REJECT in steps["card-statement-rejected"]
     assert cards.DELETE in steps["card-statement-deleted"]
-    again = steps["bank-statement-approved-again"]
-    assert again.index(cards.REJECT) < again.index(cards.FILL)
-    assert cards.TURN_OFF in steps["bank-statement-approved-again-without-ai"]
+    for name in REJECTED:
+        kinds = steps[name]
+        named, rejected = kinds.index(cards.NAME_CARD), kinds.index(cards.REJECT)
+        # The page offers Reject only while a statement is in review, so it is not approved yet.
+        assert named < rejected < len(kinds) - 1 - kinds[::-1].index(cards.APPROVE)
+        assert kinds[:rejected].count(cards.APPROVE) == 1  # the card statement only
+    assert cards.TURN_OFF in steps["bank-statement-rejected-in-review-without-ai"]
     refund = {
         row.event: row
         for row in CASES["refund-is-not-the-payment"].ledger.rows
@@ -1632,7 +1633,7 @@ def test_the_truth_of_a_card_case_agrees_with_figures_worked_out_by_hand() -> No
         _money("210"),
     )
     # Without its statement the card holds only what was paid onto it.
-    for case in ("card-statement-rejected", "card-statement-deleted"):
+    for case in ("card-statement-deleted", *REJECTED):
         assert _card_truth(case, {"bank-may"}) == (
             _money("815"),
             _money("-185"),
@@ -1726,7 +1727,7 @@ def test_the_stubbed_model_of_the_card_cases_answers_each_cases_rows_and_no_othe
 ):
     first, second = (
         CASES[name].ledger
-        for name in ("refund-is-not-the-payment", "card-statement-rejected")
+        for name in ("refund-is-not-the-payment", "card-statement-deleted")
     )
     stub = ModelStub(first)
     stub.learn(second, "b/")
@@ -1749,4 +1750,70 @@ def test_the_stubbed_model_of_the_card_cases_answers_each_cases_rows_and_no_othe
     counts = stub.check([f"b/{s.id}" for s in second.statements])
 
     # The bank's payment gets no category, so that the user has to say what it is.
-    assert counts["left without an answer by design"] == 2
+    assert counts["left without an answer by design"] == 1
+
+
+def _card_product(answers: dict[str, httpx.Response]) -> httpx.MockTransport:
+    """A product that takes every step, except where ``answers`` says otherwise by a path's end."""
+    approved: list[bool] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        for end, response in answers.items():
+            if path.endswith(end):
+                return response
+        if path == "/accounts":
+            return httpx.Response(201, json={"id": json.loads(request.content)["name"]})
+        if path == "/statements" and request.method == "POST":
+            return httpx.Response(202, json={"id": "s1"})
+        if path == "/statements" or path.endswith("/runs"):
+            return httpx.Response(200, json={"items": [], "total": 0})
+        if path.endswith("/review"):
+            return httpx.Response(200, json={"account_id": None, "currency": "SGD"})
+        if path.endswith("/approvals"):
+            approved.append(True)
+        status = "approved" if approved else "parsed"
+        return httpx.Response(200, json={"status": status, "transactions": []})
+
+    return httpx.MockTransport(answer)
+
+
+def _take_rejected_bank(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, httpx.Response]
+) -> cards.Measurement:
+    steps = (
+        ("upload", "bank-may"),
+        ("reject", "bank-may"),
+        ("approve", "bank-may"),
+        ("measure", "after"),
+    )
+    case = dataclasses.replace(CASES["bank-statement-rejected-in-review"], steps=steps)
+    monkeypatch.setattr(_Household, "read", lambda self: None)
+    transport = _card_product(answers)
+    with httpx.Client(base_url="http://product", transport=transport) as client:
+        (measured,) = cards._CaseUser(client, case).take()
+    return measured
+
+
+@pytest.mark.parametrize("approval", [200, 500])
+def test_a_statement_approved_after_a_rejection_is_in_the_truth_again(
+    monkeypatch: pytest.MonkeyPatch, approval: int
+) -> None:
+    """Also when the approval fails: the books then lack its rows, a difference and not a zero."""
+    failed = {"/approvals": httpx.Response(500, text="Internal Server Error")}
+
+    measured = _take_rejected_bank(monkeypatch, failed if approval == 500 else {})
+
+    assert [step.done for step in measured.steps] == [True, True, approval == 200]
+    assert {row.account for row in measured.ledger.rows} >= {"dbs_savings"}
+
+
+def test_an_answer_a_step_can_not_go_on_from_refuses_that_step_and_not_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    broken = {"/review": httpx.Response(500, text="Internal Server Error")}
+
+    measured = _take_rejected_bank(monkeypatch, broken)
+
+    assert [step.done for step in measured.steps] == [True, True, False]
+    assert "answered 500" in measured.steps[-1].note

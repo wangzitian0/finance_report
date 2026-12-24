@@ -3,15 +3,13 @@
 # `python -m common.testing.household_book` takes each case with a new user over the HTTP API and
 # compares the books with the truth at every `measure` step. Every name and amount is invented.
 #
-# Rows marked `unanswered` get no category from the model: the bank's payment, which the user then has
-# to name, and in the later cases the card's purchase, so that the card statement waits for review,
-# also after the re-parse that a rejection starts.
+# The bank's payment is `unanswered`: the model gives it no category, so the user has to name it. The
+# user makes the accounts first and picks one at a statement's review, where the page has the picker.
 # A case states its events and statements as `ledger.yaml` does, and then what the user does:
 #   upload: a statement          the file is uploaded and read
 #   name_the_card: an event      on the bank row's review, the user says it repays the card
 #   approve: a statement         approved as the review page does
-#   fill: a statement            approved again with default categories
-#   reject: / delete: a statement     a rejection also reads the file again
+#   reject: / delete: a statement     reject only while it is in review; it also reads the file again
 #   turn_off: enable_ai_classification  the user turns the AI suggestions off in the settings
 #   measure: what these books are
 #
@@ -57,12 +55,11 @@ cases:
       - approve: card-june
       - measure: after the card statement that lists the payment
 
-  - id: card-statement-rejected
-    title: The card statement is rejected after the payment was approved
+  - id: card-statement-deleted
+    title: The card statement is deleted after the payment was approved
     events: &paid
       - id: purchase
-        category: OTHER_EXPENSE
-        unanswered: true
+        category: SHOPPING
         rows: [{account: uob_card, date: 2026-05-07, amount: "-240.00", text: LANTERN HOMEWARE}]
       - id: payment
         category: CARD_REPAYMENT
@@ -79,29 +76,14 @@ cases:
       - upload: bank-may
       - name_the_card: payment
       - approve: bank-may
-      - reject: card-may
-      - measure: without the card statement
-      - approve: card-may
-      - measure: with the card statement approved again
-
-  - id: card-statement-deleted
-    title: The card statement is deleted after the payment was approved
-    events: *paid
-    statements: *both
-    steps:
-      - upload: card-may
-      - approve: card-may
-      - upload: bank-may
-      - name_the_card: payment
-      - approve: bank-may
       - delete: card-may
       - measure: without the card statement
       - upload: card-may-again
       - approve: card-may-again
       - measure: with the card statement again
 
-  - id: bank-statement-approved-again
-    title: The bank statement is rejected and approved again with default categories
+  - id: bank-statement-rejected-in-review
+    title: The bank statement is rejected in review after the card was named, then approved
     events: *paid
     statements: *both
     steps:
@@ -109,13 +91,11 @@ cases:
       - approve: card-may
       - upload: bank-may
       - name_the_card: payment
-      - approve: bank-may
-      - measure: after the first approval
       - reject: bank-may
-      - fill: bank-may
-      - measure: after the second approval
+      - approve: bank-may
+      - measure: after the approval
 
-  - id: bank-statement-approved-again-without-ai
+  - id: bank-statement-rejected-in-review-without-ai
     title: The same with the AI suggestions turned off before the bank statement
     events: *paid
     statements: *both
@@ -125,8 +105,6 @@ cases:
       - turn_off: enable_ai_classification
       - upload: bank-may
       - name_the_card: payment
-      - approve: bank-may
-      - measure: after the first approval
       - reject: bank-may
-      - fill: bank-may
-      - measure: after the second approval
+      - approve: bank-may
+      - measure: after the approval

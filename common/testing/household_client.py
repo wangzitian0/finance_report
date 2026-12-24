@@ -359,12 +359,13 @@ class _Household:
         _ok(self.client.post(f"{base}/conflict-resolutions", json={}), "POST conflict-resolutions")
         return ""
 
-    def upload(self, source: Statement, account_id: str = "") -> httpx.Response:
-        """Upload one statement, for the account the user picks on the form, or for none."""
-        data = {"institution": self.ledger.accounts[source.account].institution}
-        if account_id:
-            data["account_id"] = account_id
-        return self.client.post("/statements", files={"file": statement_file(self.ledger, source)}, data=data)
+    def upload(self, source: Statement) -> httpx.Response:
+        institution = self.ledger.accounts[source.account].institution
+        return self.client.post(
+            "/statements",
+            files={"file": statement_file(self.ledger, source)},
+            data={"institution": institution},
+        )
 
     def put(self, source: Statement) -> StatementOutcome:
         """Upload one statement and review it until it is approved or the product refuses."""

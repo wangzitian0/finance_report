@@ -1,8 +1,7 @@
 """Take the sequences of ``data/household_book/card_cases.yaml``, each with a user of its own.
 
 The household uploads every statement once. These cases take the steps that change what an
-approved card repayment means: a refund of its amount, a statement rejected or deleted, a second
-approval. The truth of each measurement is the arithmetic of the case file, never an answer of
+card repayment means: a refund of its amount, a statement deleted or rejected. The truth of each measurement is the arithmetic of the case file, never an answer of
 the product.
 """
 
@@ -22,6 +21,7 @@ from common.testing import household_ledger as truth
 from common.testing.household_client import (
     WAIT_SECONDS,
     Books,
+    RunFailed,
     UserStep,
     _Household,
     _ok,
@@ -30,11 +30,10 @@ from common.testing.household_client import (
 
 CASES_PATH = truth.LEDGER_PATH.with_name("card_cases.yaml")
 
-UPLOAD, NAME_CARD, APPROVE, FILL, REJECT, DELETE, TURN_OFF, MEASURE = (
+UPLOAD, NAME_CARD, APPROVE, REJECT, DELETE, TURN_OFF, MEASURE = (
     "upload",
     "name_the_card",
     "approve",
-    "fill",
     "reject",
     "delete",
     "turn_off",
@@ -82,11 +81,11 @@ def _check(case: str, ledger: truth.Ledger, steps: tuple[tuple[str, str], ...]) 
     for kind, target in steps:
         if kind == NAME_CARD and target not in payments:
             raise truth.LedgerError(f"{case}: {target!r} is not a payment to a card")
-        if kind in (UPLOAD, APPROVE, FILL, REJECT, DELETE) and target not in statements:
+        if kind in (UPLOAD, APPROVE, REJECT, DELETE) and target not in statements:
             raise truth.LedgerError(f"{case}: {target!r} is not a statement")
         if kind == TURN_OFF and target not in SETTINGS:
             raise truth.LedgerError(f"{case}: {target!r} is not a setting a case turns off")
-        if kind not in (UPLOAD, NAME_CARD, APPROVE, FILL, REJECT, DELETE, TURN_OFF, MEASURE):
+        if kind not in (UPLOAD, NAME_CARD, APPROVE, REJECT, DELETE, TURN_OFF, MEASURE):
             raise truth.LedgerError(f"{case}: unknown step of the user: {kind}")
     if not steps or steps[-1][0] != MEASURE:
         raise truth.LedgerError(f"{case}: a case ends with a measurement")
@@ -121,12 +120,23 @@ class _CaseUser:
             if kind == MEASURE:
                 found.append(self.measure(target))
                 continue
-            done, note = getattr(self, f"_{kind}")(target)
+            try:
+                done, note = getattr(self, f"_{kind}")(target)
+            except RunFailed as exc:  # an answer the step can not go on from, such as a 500
+                done, note = False, str(exc)
             self.done.append(UserStep(f"{kind} {target}", done, note))
+            self._note_accounts()
         return found
 
+    def _note_accounts(self) -> None:
+        """Which account of the product holds which statement. It can make one of its own."""
+        for statement in self.household.pages("/statements"):
+            key = self.household.sources.get(statement["id"])
+            if key and statement.get("account_id"):
+                self.household.books.held.setdefault(statement["account_id"], set()).add(key)
+
     def measure(self, label: str) -> Measurement:
-        books = Books(order=[], held=dict(self.household.books.held))
+        books = Books(order=[], held={account: set(keys) for account, keys in self.household.books.held.items()})
         self.household.books = books
         self.household.read()
         return Measurement(label, known_ledger(self.ledger, self.given, self.named), books, tuple(self.done))
@@ -142,7 +152,7 @@ class _CaseUser:
     def _upload(self, statement: str) -> tuple[bool, str]:
         source = self._source(statement)
         self.given.add(statement)
-        response = self.household.upload(source, self.household.account_ids[source.account])
+        response = self.household.upload(source)
         if response.status_code != 202:
             return False, _problem(response)
         statement_id = response.json()["id"]
@@ -180,28 +190,19 @@ class _CaseUser:
         statement_id = self.household.uploads.get(statement)
         if statement_id is None:
             return False, "the statement was never uploaded"
+        self.given.add(statement)
         if self.household.settle(statement_id)["status"] == "approved":
             return True, "approved by itself"
         problem = self.household.approve(self._source(statement), statement_id)
         approved = self.household.settle(statement_id)["status"] == "approved"
         return approved, problem or ("" if approved else "left in review")
 
-    def _fill(self, statement: str) -> tuple[bool, str]:
-        statement_id = self.household.uploads.get(statement)
-        if statement_id is None:
-            return False, "the statement was never uploaded"
-        self.given.add(statement)
-        review = self.household.get(f"/statements/{statement_id}/review")
-        body = {
-            "expected_source_result_digest": review["source_result_digest"],
-            "auto_fill_default_categories": True,
-        }
-        return self._answer(self.client.post(f"/statements/{statement_id}/approvals", json=body), statement_id)
-
     def _reject(self, statement: str) -> tuple[bool, str]:
         statement_id = self.household.uploads.get(statement)
         if statement_id is None:
             return False, "the statement was never uploaded"
+        if self.household.settle(statement_id)["status"] != "parsed":
+            return False, "the page offers Reject only while a statement is in review"
         self.given.discard(statement)
         response = self.client.post(f"/statements/{statement_id}/rejections", json={"notes": "The wrong file."})
         return self._answer(response, statement_id)
