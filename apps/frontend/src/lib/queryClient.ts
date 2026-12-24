@@ -73,13 +73,16 @@ class AppQueryClient extends QueryClient {
   override async invalidateQueries(
     ...[filters, options]: Parameters<QueryClient["invalidateQueries"]>
   ): Promise<void> {
-    // "none" reads nothing again, so a cancelled first read would leave the page loading.
-    if (filters?.refetchType !== "none") {
-      await this.cancelQueries({
-        ...filters,
-        predicate: (query) => query.state.data === undefined && (filters?.predicate?.(query) ?? true),
-      });
-    }
+    // "none" and "inactive" do not read a mounted query again, so a cancelled first read would
+    // leave its page loading. An unmounted query reads again on its next mount.
+    const readsMounted = filters?.refetchType !== "none" && filters?.refetchType !== "inactive";
+    await this.cancelQueries({
+      ...filters,
+      predicate: (query) =>
+        query.state.data === undefined &&
+        (readsMounted || !query.isActive()) &&
+        (filters?.predicate?.(query) ?? true),
+    });
     await super.invalidateQueries(filters, options);
   }
 }

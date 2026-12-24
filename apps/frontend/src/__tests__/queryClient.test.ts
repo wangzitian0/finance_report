@@ -92,7 +92,7 @@ describe("app query client (#2583 S4)", () => {
     expect(client.getQueryData(key)).toBe("read after the change");
     unsubscribe();
   });
-  it("keeps a first read running when the invalidation reads nothing again", async () => {
+  it.each(["none", "inactive"] as const)("keeps a mounted first read running with refetchType %s", async (refetchType) => {
     const client = createAppQueryClient();
     const key = ["report-package", "framework"];
     let release: (answer: string) => void = () => {};
@@ -102,7 +102,7 @@ describe("app query client (#2583 S4)", () => {
     });
     const unsubscribe = observer.subscribe(() => {});
 
-    await client.invalidateQueries({ queryKey: key, refetchType: "none" });
+    await client.invalidateQueries({ queryKey: key, refetchType });
     release("first read");
 
     await vi.waitFor(() => expect(client.getQueryData(key)).toBe("first read"));
