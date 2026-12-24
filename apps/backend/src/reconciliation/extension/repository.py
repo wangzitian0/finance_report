@@ -51,17 +51,13 @@ async def void_released_txn_ids(db: AsyncSession, txn_ids: Sequence[UUID]) -> se
     return set(rows)
 
 
-def _live_match() -> tuple[ColumnElement[bool], ...]:
-    """A suggestion or an accepted match of any kind, not rejected or replaced."""
+def _live_journal_match() -> tuple[ColumnElement[bool], ...]:
+    """A match that holds its journal entry: a suggestion or an accepted match, not rejected or replaced."""
     return (
+        ReconciliationMatch.disposition_kind == DispositionKind.JOURNAL_MATCH,
         ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
         ReconciliationMatch.superseded_by_id.is_(None),
     )
-
-
-def _live_journal_match() -> tuple[ColumnElement[bool], ...]:
-    """A match that holds its journal entry: a suggestion or an accepted match, not rejected or replaced."""
-    return (ReconciliationMatch.disposition_kind == DispositionKind.JOURNAL_MATCH, *_live_match())
 
 
 async def statement_account_ids(
@@ -140,12 +136,11 @@ class SqlReconciliationRepository(ReconciliationRepository):
         start_date: date,
         end_date: date,
         source_types: Sequence[JournalEntrySourceType] | None = None,
-        include_transfer_legs: bool = False,
     ) -> list[JournalEntryLike]:
         matched_entry_ids = (
             select(ReconciliationMatchJournalEntry.journal_entry_id)
             .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
-            .where(*(_live_match() if include_transfer_legs else _live_journal_match()))
+            .where(*_live_journal_match())
         )
         return await list_journal_match_candidates(
             self._db,

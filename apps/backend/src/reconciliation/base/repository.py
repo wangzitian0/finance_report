@@ -26,12 +26,8 @@ class ReconciliationRepository(Protocol):
         start_date: date,
         end_date: date,
         source_types: Sequence[Any] | None = None,
-        include_transfer_legs: bool = False,
     ) -> list[Any]:
-        """Entries that a row can match. An entry that a match holds stays listed: its other sides are open.
-
-        ``include_transfer_legs`` also lists the legs that wait in Processing, which no row can be matched to.
-        """
+        """Entries that a row can match. An entry that a match holds stays listed: its other sides are open."""
         ...
 
     async def load_entry_claims(self, *, user_id: UUID, entries: Sequence[Any]) -> EntryClaims:

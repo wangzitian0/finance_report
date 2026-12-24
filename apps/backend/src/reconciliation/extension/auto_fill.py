@@ -19,6 +19,7 @@ from src.audit import (
     TraceEmitter,
     TraceRecord,
     TraceScope,
+    canonical_json_digest,
 )
 from src.config import settings
 from src.extraction import (
@@ -59,25 +60,16 @@ from src.ledger import (
     ledger_trace_policy_registry,
     list_accounts_by_ids,
 )
-from src.observability import get_logger
 from src.portfolio import find_matching_posted_investment_trade_entry_id, has_matching_posted_investment_trade
 from src.reconciliation.base import ReviewedDispositionCommand, ReviewedDispositionError
-from src.reconciliation.base.stand_in import (
-    accepted_suggestion_rationale,
-    command_digest,
-    default_fill_terms,
-    disposition_execution_id,
-)
-from src.reconciliation.extension.counterpart import replace_stand_in_bookings, rows_beside_a_persons_booking
 from src.reconciliation.extension.disposition_orchestrator import (
     NamedTransfer,
     anchor_matched_investment_trades,
     applied_rows_the_policy_accepts,
     post_named_transfer_legs,
 )
-from src.reconciliation.extension.matching import acquire_matching_run_lock, match_rows_with_booked_entries
+from src.reconciliation.extension.matching import acquire_matching_run_lock, match_rows_with_hand_entries
 from src.reconciliation.extension.repository import (
-    SqlReconciliationRepository,
     posted_statement_source_ids,
     rows_awaiting_a_match_decision,
     void_released_txn_ids,
@@ -93,8 +85,6 @@ from src.reconciliation.extension.transaction_classification import (
     settle_drafts_after_posting_many,
 )
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
-
-logger = get_logger(__name__)
 
 
 def _compose_trace_emitter(db: AsyncSession) -> TraceEmitter:
@@ -179,7 +169,7 @@ async def _list_statement_unmatched_txns(db: AsyncSession, statement: StatementS
 def _suggestion_rationale(suggestion: ClassificationSuggestion) -> str:
     if suggestion.corrected:
         return f"Category corrected by the user: {suggestion.category}"
-    return accepted_suggestion_rationale(suggestion.category, suggestion.confidence)
+    return f"Accepted AI suggestion {suggestion.category} (score {suggestion.confidence})"
 
 
 async def _balance_sheet_disposition_for(
@@ -237,6 +227,17 @@ def _statement_transaction(txn: AtomicTransactionView) -> StatementTransaction:
         direction=txn.direction,
         description=txn.description,
     )
+
+
+def _command_digest(command: ReviewedDispositionCommand) -> str:
+    payload = {
+        "schema_version": "1",
+        "intent": command.intent.value,
+        "counter_account_id": str(command.counter_account_id),
+        "category": command.category.strip() if command.category else None,
+        "rationale": command.rationale.strip(),
+    }
+    return canonical_json_digest(payload)
 
 
 async def post_and_settle_named_transfers(
@@ -362,8 +363,8 @@ async def auto_fill_default_statement_dispositions(
     if not unmatched_txns:
         return 0
     base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
-    # Before a row is filled, look for its money in the books (the rows are locked by now).
-    matched = await match_rows_with_booked_entries(
+    # Before a row is filled, look for it among the entries the person typed in (the rows are locked by now).
+    matched = await match_rows_with_hand_entries(
         db, user_id=user_id, transactions=unmatched_txns, currency=base_currency
     )
     # While a row of the statement waits for that decision, nothing is filled: the entry may turn out to be
@@ -474,8 +475,20 @@ async def auto_fill_default_statement_dispositions(
             intent, counter_account, category, rationale = accepted
             accepted_id = suggestion.classification_id if suggestion else None
         else:
-            intent, category, rationale = default_fill_terms(txn.direction)
-            account_type = AccountType.EXPENSE if txn.direction == TransactionDirection.OUT else AccountType.INCOME
+            if txn.direction == TransactionDirection.OUT:
+                intent, account_type, category, rationale = (
+                    EconomicIntent.EXPENSE,
+                    AccountType.EXPENSE,
+                    "General Expense",
+                    "Auto-filled default expense",
+                )
+            else:
+                intent, account_type, category, rationale = (
+                    EconomicIntent.INCOME,
+                    AccountType.INCOME,
+                    "General Income",
+                    "Auto-filled default income",
+                )
             cache_key = (account_type, txn.currency, None)
             if cache_key not in accounts_cache:
                 accounts_cache[cache_key] = await _get_or_create_default_counter_account(
@@ -496,42 +509,6 @@ async def auto_fill_default_statement_dispositions(
         db, user_id=user_id, account_ids=account_ids_to_lock, for_key_share=True
     )
 
-    # A person's booking of the same money on the named account wins: the row leaves its own account and waits in
-    # Processing, unexplained, so that the statement is still posted.
-    live = await posted_entry_txn_ids(db, user_id, [txn.id for txn, *_rest in candidate_rows])
-    held_back = await rows_beside_a_persons_booking(
-        db,
-        user_id=user_id,
-        postings=[(txn, account) for txn, _intent, account, *_rest in candidate_rows if txn.id not in live],
-        traces=dependencies.trace_emitter.repository,
-    )
-    waiting_count = await post_and_settle_named_transfers(
-        db,
-        user_id,
-        [
-            NamedTransfer(
-                transaction=txn,
-                category=suggestions[txn.id].category,
-                score=suggestions[txn.id].confidence,
-                decided_by_user=suggestions[txn.id].corrected,
-            )
-            for txn, *_rest in candidate_rows
-            if txn.id in held_back
-        ],
-        suggestions,
-        base_currency=base_currency,
-    )
-    if held_back:
-        # A row that got no leg is filled as its suggestion says: a held statement is worse than the money twice.
-        waiting = await SqlReconciliationRepository(db).transactions_with_a_match(list(held_back))
-        candidate_rows = [row for row in candidate_rows if row[0].id not in waiting]
-        if len(waiting) < len(held_back):
-            logger.warning(
-                "A row could not wait in Processing beside a person's booking: its account holds the money twice",
-                statement_id=str(statement.id),
-                rows=len(held_back) - len(waiting),
-            )
-
     occurred_at = datetime.now(UTC)
     planned_items: list[_PlannedAutoFillItem] = []
     for txn, intent, counter_account, category, rationale, accepted_id in candidate_rows:
@@ -543,7 +520,7 @@ async def auto_fill_default_statement_dispositions(
         command = ReviewedDispositionCommand(
             intent=intent, counter_account_id=locked_counter.id, category=category, rationale=rationale
         )
-        digest = command_digest(command)
+        digest = _command_digest(command)
         proposal = IntentProposal(
             schema_version="1",
             policy_version="reviewed-disposition-v1",
@@ -568,7 +545,7 @@ async def auto_fill_default_statement_dispositions(
                 raise ReviewedDispositionError("Reviewed intent is incompatible with the counter-account type")
             raise ReviewedDispositionError(f"Reviewed disposition is not postable: {decision.reason_code}")
 
-        execution_id = disposition_execution_id(txn.id, command)
+        execution_id = f"reviewed-disposition:{txn.id}:{digest}"
         trace_bundle = build_disposition_trace_records(
             user_id=user_id,
             execution_id=execution_id,
@@ -615,12 +592,14 @@ async def auto_fill_default_statement_dispositions(
                         raise ReviewedDispositionError(
                             "Reviewed disposition is incompatible with the already-recorded decision"
                         )
-                    # The system voids the entry of a row when a statement is rejected, or when another account's
-                    # entry held the row's money and is gone. The same decision then posts the row again.
-                    if item.txn.id in live:
-                        idempotent_settlements.append((item.txn.id, item.accepted_id, "user"))
-                        continue
+                    idempotent_settlements.append((item.txn.id, item.accepted_id, "user"))
+                    continue
             new_items.append(item)
+
+        if idempotent_settlements:
+            existing_idem = await posted_entry_txn_ids(db, user_id, [txn_id for txn_id, _, _ in idempotent_settlements])
+            if len(existing_idem) != len(idempotent_settlements):
+                raise RuntimeError("Recorded reviewed disposition is missing its source journal entry")
 
         if new_items:
             new_txn_ids = [item.txn.id for item in new_items]
@@ -633,7 +612,7 @@ async def auto_fill_default_statement_dispositions(
 
     # Atomic savepoint guarantees K/N failure zero-residue rollback across custody, trace, ledger, and drafts.
     async with db.begin_nested():
-        resolved_count = waiting_count
+        resolved_count = 0
         if new_items:
             bank_account = await ensure_statement_cash_account(
                 db,
@@ -657,7 +636,7 @@ async def auto_fill_default_statement_dispositions(
                 )
                 for item, records in zip(new_items, emitted_bundles, strict=True)
             ]
-            entries = await create_entries_from_txns(
+            await create_entries_from_txns(
                 db,
                 requests,
                 user_id=user_id,
@@ -670,14 +649,6 @@ async def auto_fill_default_statement_dispositions(
                 trace_emitter=dependencies.trace_emitter,
             )
             resolved_count += len(new_items)
-            await replace_stand_in_bookings(
-                db,
-                user_id=user_id,
-                entries=entries,
-                counter_accounts=[item.counter_account for item in new_items],
-                traces=dependencies.trace_emitter.repository,
-                refuse=False,
-            )
 
         if matched_trade_anchors:
             await anchor_matched_investment_trades(

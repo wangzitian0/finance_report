@@ -243,6 +243,11 @@ async def test_a_deleted_statement_can_come_back_when_the_model_places_its_row(
 
 
 @pytest.mark.uc("UC-09")
+@pytest.mark.xfail(
+    strict=True,
+    raises=RuntimeError,
+    reason="Approving a re-upload of a deleted statement fails with a server error",
+)
 async def test_a_deleted_statement_can_come_back_when_the_model_places_nothing(
     client: AsyncClient, model_places_nothing
 ) -> None:

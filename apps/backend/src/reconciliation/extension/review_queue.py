@@ -6,10 +6,9 @@ from decimal import Decimal
 from typing import Literal, cast
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import STATEMENT_SOURCE_TYPES
 from src.extraction import (
     AtomicTransactionView,
     filter_owned_atomic_transaction_ids,
@@ -20,7 +19,6 @@ from src.ledger import (
     JournalEntryLike,
     JournalEntryStatus,
     get_journal_entry_by_id,
-    list_active_statement_journal_entry_ids,
     list_anchored_entries_by_ids,
     list_anchored_non_void_entries_for_transactions,
     list_non_void_processing_entry_ids,
@@ -301,29 +299,19 @@ async def release_transaction_dispositions(
     """Supersede the active matches of rows that a rejected or retired statement released (#2888).
 
     The caller names only rows that no other statement keeps. The call reads the rows of ``user_id`` alone.
-    It voids no entry: the statement owner voids the entries after this call. A match of another row to one of
-    those entries (the other account's side of the same money) is superseded too, so that row can be booked
-    again. A superseded match leaves every reader of current dispositions, so a transfer pair that held it is
-    no longer a current pair. Return the number of matches that changed.
+    It voids no entry: the statement owner voids the entries after this call. A superseded match leaves
+    every reader of current dispositions, so a transfer pair that held it is no longer a current pair.
+    Return the number of matches that changed.
     """
     if not transaction_ids:
         return 0
     owned_ids = await filter_owned_atomic_transaction_ids(db, user_id, transaction_ids)
     if not owned_ids:
         return 0
-    posted = await list_active_statement_journal_entry_ids(
-        db,
-        user_id=user_id,
-        source_ids=owned_ids,
-        source_types=STATEMENT_SOURCE_TYPES,
-    )
     result = await db.execute(
         select(ReconciliationMatch)
         .where(
-            or_(
-                ReconciliationMatch.atomic_txn_id.in_(owned_ids),
-                *(ReconciliationMatch.journal_entry_ids.contains([str(entry_id)]) for entry_id in posted),
-            ),
+            ReconciliationMatch.atomic_txn_id.in_(owned_ids),
             ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
             ReconciliationMatch.superseded_by_id.is_(None),
         )

@@ -66,7 +66,6 @@ from src.reconciliation.extension.transaction_classification import (
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import (
     AccountLike,
-    AccountType,
     JournalEntryLike,
     ProcessingCurrencyConflictError,
     TransferAccountCurrencyMismatchError,
@@ -88,11 +87,9 @@ from src.portfolio import find_matching_posted_investment_trade_entry_id
 from src.pricing import ExchangeRateLookup, PricingError, get_exchange_rate
 from src.reconciliation.base.processing_summary import ProcessingTransferSummary
 from src.reconciliation.base.repository import ReconciliationRepository
-from src.reconciliation.base.stand_in import is_fallback_account
-from src.reconciliation.extension.counterpart import replace_stand_in_bookings, rows_beside_a_persons_booking
 from src.reconciliation.extension.matching import (
     accepted_transfer_txn_ids,
-    match_rows_with_booked_entries,
+    match_rows_with_hand_entries,
     sync_reconciliation_matches_journal_entry_links_batch,
 )
 from src.reconciliation.extension.phases.transfer_detection import post_transfer_leg
@@ -532,9 +529,22 @@ def _is_misc_counter_account(account: AccountLike | None) -> bool:
     return account is not None and "misc" in account.name.strip().lower()
 
 
+def _is_generic_fallback_counter_account(account: AccountLike | None) -> bool:
+    if account is None:
+        return False
+    normalized = account.name.strip().casefold()
+    return (
+        normalized == "general expense"
+        or normalized.startswith("general expense (")
+        or normalized == "general income"
+        or normalized.startswith("general income (")
+        or account.code in {"GENERAL-EXPENSE", "GENERAL-INCOME", "UNCLASSIFIED"}
+    )
+
+
 def _is_generic_fallback_proposal(proposal: IntentProposal, counter_account: AccountLike | None) -> bool:
     category = (proposal.category or "").strip().casefold()
-    return category in _GENERIC_FALLBACK_CATEGORIES or is_fallback_account(counter_account)
+    return category in _GENERIC_FALLBACK_CATEGORIES or _is_generic_fallback_counter_account(counter_account)
 
 
 async def anchor_matched_investment_trades(
@@ -682,12 +692,12 @@ async def orchestrate_statement_disposition(
     post_named_transfers: NamedTransferPoster | None = None,
     fx_rate_provider: ExchangeRateLookup = get_exchange_rate,
     fx_rate_error: type[Exception] = PricingError,
-    compare_with_books: bool = True,
+    compare_with_hand_entries: bool = True,
 ) -> StatementPostingOutcome:
     """Reconciliation's unified disposition orchestrator for approved statements.
 
-    ``compare_with_books`` is False when a row that was booked before is posted again: whether its money was in the
-    books already was settled when it was first booked.
+    ``compare_with_hand_entries`` is False when a row that was booked before is posted again: whether it is a
+    hand-recorded payment was settled when it was first booked.
     """
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
@@ -722,10 +732,10 @@ async def orchestrate_statement_disposition(
     await validate_statement_period_unique(db, statement, user_id, preloaded_bank_account.id)
 
     resolved_base_currency = require_base_currency(base_currency)
-    # Before a row is posted, look for its money in the books, whether or not matching ever ran.
+    # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.
     # An accepted match covers its row; a suggestion holds the approval below.
-    if compare_with_books:
-        await match_rows_with_booked_entries(
+    if compare_with_hand_entries:
+        await match_rows_with_hand_entries(
             db, user_id=user_id, transactions=txns_to_post, currency=resolved_base_currency
         )
     transfer_txn_ids = await exclusions_fn(db, txn_ids)
@@ -777,19 +787,9 @@ async def orchestrate_statement_disposition(
         if include_drafts
         else set()
     )
-    # A posting that names an account of the user can be held back by a person's booking there (only a first
-    # posting: a row posted again is the person's own act, which is refused instead).
-    may_name_an_account = compare_with_books and any(
-        account.type in (AccountType.ASSET, AccountType.LIABILITY) for account in accounts_by_id.values()
-    )
     has_pre_posting_work = bool(
         disposition_mode is DispositionMode.ENFORCE
-        and (
-            potential_trades
-            or (potential_named_transfers and post_named_transfers is not None)
-            or draft_txn_ids
-            or may_name_an_account
-        )
+        and (potential_trades or (potential_named_transfers and post_named_transfers is not None) or draft_txn_ids)
     )
 
     def _build_planned(
@@ -945,59 +945,6 @@ async def orchestrate_statement_disposition(
         ]
         return src_decisions, missing
 
-    async def _wait_beside_persons_bookings(
-        rows_planned: Sequence[
-            tuple[
-                AtomicTransactionView,
-                IntentProposal | None,
-                DispositionDecision,
-                AccountLike | None,
-                StatementTransaction,
-            ]
-        ],
-        cls_map: dict[UUID, tuple[TransactionClassification, ClassificationRule]],
-    ) -> int:
-        """Post to Processing each row whose named account already holds its money by a person's decision.
-
-        The person's entry stays, the named account does not move again, and the other rows are posted.
-        """
-        held_back = await rows_beside_a_persons_booking(
-            db,
-            user_id=user_id,
-            postings=[
-                (txn, counter_account)
-                for txn, _proposal, decision, counter_account, _transaction in rows_planned
-                if decision.should_apply
-            ],
-            traces=trace_emitter.repository,
-        )
-        named = [
-            NamedTransfer(
-                transaction=txn,
-                category=str((cls_map[txn.id][0].tags or {}).get("category") or ""),
-                score=cls_map[txn.id][0].confidence_score or 0,
-                decided_by_user=_classification_corrected(cls_map[txn.id][0]),
-            )
-            for txn, *_rest in rows_planned
-            if txn.id in held_back
-        ]
-        legs = await post_named_transfer_legs(
-            db,
-            user_id=user_id,
-            named=named,
-            accepted_by="system",
-            base_currency=resolved_base_currency,
-            fx_rate_provider=fx_rate_provider,
-            fx_rate_error=fx_rate_error,
-        )
-        if len(legs) < len(named):
-            logger.warning(
-                "A row could not wait in Processing beside a person's booking: its account holds the money twice",
-                statement_id=str(statement.id),
-                rows=len(named) - len(legs),
-            )
-        return len(legs)
-
     legs_posted = 0
     planned: list[
         tuple[
@@ -1043,11 +990,6 @@ async def orchestrate_statement_disposition(
                     db, [txn.id for txn in txns_to_post], user_id=user_id, include_drafts=include_drafts
                 )
                 planned = _build_planned(cls_map, acct_map, transfer_txn_ids)
-                held_back = await _wait_beside_persons_bookings(planned, cls_map) if compare_with_books else 0
-                if held_back:
-                    legs_posted += held_back
-                    transfer_txn_ids = await exclusions_fn(db, txn_ids)
-                    planned = _build_planned(cls_map, acct_map, transfer_txn_ids)
                 early_reasons = _collect_early_reasons(planned)
                 if early_reasons:
                     raise _ReviewRequiredRollback(early_reasons, planned)
@@ -1097,14 +1039,6 @@ async def orchestrate_statement_disposition(
         fx_rate_provider=fx_rate_provider,
         fx_rate_error=fx_rate_error,
         trace_emitter=trace_emitter,
-    )
-    await replace_stand_in_bookings(
-        db,
-        user_id=user_id,
-        entries=entries,
-        counter_accounts=[request.counter_account for request in requests],
-        traces=trace_emitter.repository,
-        refuse=not compare_with_books,
     )
     postings = [(entry, request.txn) for entry, request in zip(entries, requests, strict=True)]
     if postings:

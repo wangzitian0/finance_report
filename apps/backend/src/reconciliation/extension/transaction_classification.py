@@ -51,7 +51,6 @@ from src.reconciliation.base.classification_vocabulary import (
     ClassificationStatus,
     RuleType,
 )
-from src.reconciliation.base.stand_in import UNCLASSIFIED
 from src.reconciliation.extension.correction_service import lookup_exact_correction_priors
 from src.reconciliation.extension.prompts import classification as templates
 from src.reconciliation.extension.prompts.classification import StatementClassificationContext
@@ -63,6 +62,7 @@ logger = get_logger(__name__)
 settings = src.config.settings
 
 POLICY_RULE_NAME = "llm-category-policy"
+UNCLASSIFIED = "UNCLASSIFIED"
 SUSPENSE_TAG = "suspense"
 CLASSIFICATION_BATCH_SIZE = 50
 CLASSIFICATION_PARALLEL_BATCHES = 4
