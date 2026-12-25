@@ -30,7 +30,6 @@ The deploy front door is `deploy_v2(service, type, version_ref, iac_ref)`; `data
 
 - **empty**: freshly migrated DB + fixtures (GitHub CI, preview DBs).
 - **staging**: non-prod testing data lane for Staging and Preview.
-- **anonymized prod snapshot**: planned anonymized shape feed (#893).
 
 ### Data red lines
 
