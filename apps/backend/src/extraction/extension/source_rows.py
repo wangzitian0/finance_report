@@ -42,6 +42,7 @@ class StatementRow:
     currency: str
     text: str
     position: int = 0
+    balance_after: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,23 +150,38 @@ async def read_statement_rows(
             if None not in (opening, closing, statement.period_start, statement.period_end)
         ]
     rows = [
-        StatementRow(
-            id=row.id,
-            statement_id=row.statement_id,
-            account_id=own.get((row.statement_id, row.currency)),
-            account=" ".join(filter(None, (of.institution, of.account_last4))) or "account",
-            is_card=row.statement_id in cards,
-            on=row.on,
-            money_in=row.money_in,
-            amount=row.amount,
-            currency=row.currency,
-            text=row.text,
-            position=row.position,
-        )
+        _row(row, statements[row.statement_id], own.get((row.statement_id, row.currency)), row.statement_id in cards)
         for row in stored
-        for of in [statements[row.statement_id]]
     ]
     return rows, printed
+
+
+def _row(row: SourceRow, of: StatementSummary, account_id: UUID | None, is_card: bool = False) -> StatementRow:
+    return StatementRow(
+        id=row.id,
+        statement_id=row.statement_id,
+        account_id=account_id,
+        account=" ".join(filter(None, (of.institution, of.account_last4))) or "account",
+        is_card=is_card,
+        on=row.on,
+        money_in=row.money_in,
+        amount=row.amount,
+        currency=row.currency,
+        text=row.text,
+        position=row.position,
+        balance_after=row.balance_after,
+    )
+
+
+async def list_source_rows(db: AsyncSession, user_id: UUID) -> list[StatementRow]:
+    """The stored rows of every file that the user can see, the newest reading of each. Writes nothing."""
+    found = await db.execute(
+        select(SourceRow, StatementSummary)
+        .join(StatementSummary, StatementSummary.current_extraction_result_id == SourceRow.result_id)
+        .where(StatementSummary.user_id == user_id, StatementSummary.status.in_(READ), SourceRow.amount > 0)
+        .order_by(SourceRow.on, SourceRow.statement_id, SourceRow.position)
+    )
+    return [_row(row, of, of.account_id) for row, of in found]
 
 
 async def is_reading_statements(db: AsyncSession, user_id: UUID) -> bool:

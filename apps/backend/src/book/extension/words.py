@@ -1,0 +1,140 @@
+"""What the book says of each row, and what a person says back."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.book.base.categories import Category
+from src.book.base.resolution import payer
+from src.book.extension.payers import subject
+from src.book.orm.tables import Judgement, Resolution
+from src.extraction import StatementRow, list_source_rows
+from src.pricing import get_exchange_rate_series
+
+
+@dataclass(frozen=True, slots=True)
+class BookRow:
+    """One row of a file, with what the book knows of it."""
+
+    row: StatementRow
+    # Rows of two files with one event ID are one movement of money. None while the statement is not in the books.
+    event_id: UUID | None
+    # The other side, when this is a transfer between two own accounts.
+    other: StatementRow | None
+    payer: str
+    category: Category
+    reason: str
+    by_person: bool
+    # The word of the person is on this movement only, and not on its payer.
+    single: bool
+
+    @property
+    def to_confirm(self) -> bool:
+        return self.category is Category.TO_CONFIRM and self.other is None
+
+
+@dataclass(frozen=True, slots=True)
+class PayerTotal:
+    """All movements of one payer in one direction and currency."""
+
+    payer: str
+    text: str
+    money_in: bool
+    currency: str
+    amount: Decimal
+    times: int
+    last: date
+    category: Category
+    reason: str
+    by_person: bool
+
+
+async def read_book_rows(db: AsyncSession, user_id: UUID) -> list[BookRow]:
+    """Every row of every file. Reads the records and works nothing out."""
+    rows = await list_source_rows(db, user_id)
+    found = await db.execute(
+        select(Resolution.row_id, Resolution.event_id, Resolution.other_event_id).where(Resolution.user_id == user_id)
+    )
+    events = {row_id: (event_id, other) for row_id, event_id, other in found}
+    first: dict[UUID, StatementRow] = {}
+    for row in rows:
+        if row.id in events:
+            first.setdefault(events[row.id][0], row)
+    said = {of.subject: of for of in await db.scalars(select(Judgement).where(Judgement.user_id == user_id))}
+
+    def of(row: StatementRow) -> BookRow:
+        event_id, other = events.get(row.id, (None, None))
+        name = subject((payer(row.text), row.money_in))
+        own = said.get(f"event {event_id}")
+        word = own or said.get(name)
+        return BookRow(
+            row,
+            event_id,
+            first.get(other) if other else None,
+            name,
+            Category(word.category) if word else Category.TO_CONFIRM,
+            word.reason if word else "",
+            word.by_person if word else False,
+            own is not None,
+        )
+
+    return [of(row) for row in rows]
+
+
+async def read_payers(db: AsyncSession, user_id: UUID, base: str, *, to_confirm: bool = False) -> list[PayerTotal]:
+    """The payers of what is in the books, most money first. A movement that two files list counts once."""
+    seen: set[UUID] = set()
+    groups: dict[tuple[str, str, Category], list[BookRow]] = defaultdict(list)
+    for of in await read_book_rows(db, user_id):
+        if of.event_id is None or of.event_id in seen or (to_confirm and not of.to_confirm):
+            continue
+        seen.add(of.event_id)
+        groups[(of.payer, of.row.currency, of.category)].append(of)
+    totals = [
+        PayerTotal(
+            name,
+            rows[-1].row.text,
+            rows[-1].row.money_in,
+            currency,
+            sum((of.row.amount for of in rows), Decimal(0)),
+            len(rows),
+            rows[-1].row.on,
+            category,
+            rows[-1].reason,
+            rows[-1].by_person,
+        )
+        for (name, currency, category), rows in groups.items()
+    ]
+    worth = {base: Decimal(1)}
+    for currency in {total.currency for total in totals} - {base}:
+        day = max(total.last for total in totals if total.currency == currency)
+        # Only the order of the list depends on it, so a currency without a rate counts as it stands.
+        worth[currency] = (await get_exchange_rate_series(db, currency, base, [day])).get(day, Decimal(1))
+    return sorted(totals, key=lambda total: (-total.amount * worth[total.currency], total.payer))
+
+
+async def say(db: AsyncSession, user_id: UUID, of: str, category: Category | None) -> bool:
+    """Keep the word of a person on a payer or on one event ("event <id>"). None takes it back.
+
+    False when the user has no such payer and no such event.
+    """
+    if not any(of in (row.payer, f"event {row.event_id}") for row in await read_book_rows(db, user_id)):
+        return False
+    if category is None:
+        await db.execute(delete(Judgement).where(Judgement.user_id == user_id, Judgement.subject == of))
+        return True
+    word = {"category": category.value, "reason": "", "by_person": True}
+    await db.execute(
+        insert(Judgement)
+        .values(id=uuid4(), user_id=user_id, subject=of, **word)
+        .on_conflict_do_update(index_elements=["user_id", "subject"], set_=word)
+    )
+    return True

@@ -3,8 +3,19 @@
 from src.book.base.categories import CATEGORIES, Category
 from src.book.extension.payers import ask_payers
 from src.book.extension.rebuild import rebuild
+from src.book.extension.words import BookRow, PayerTotal, read_book_rows, read_payers, say
 
-__all__ = ["CATEGORIES", "Category", "ask_payers", "rebuild"]
+__all__ = [
+    "CATEGORIES",
+    "BookRow",
+    "Category",
+    "PayerTotal",
+    "ask_payers",
+    "read_book_rows",
+    "read_payers",
+    "rebuild",
+    "say",
+]
 
 
 def register_orm() -> None:

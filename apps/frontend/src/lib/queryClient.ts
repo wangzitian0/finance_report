@@ -25,6 +25,7 @@ export const LEDGER_DERIVED_QUERY_KEYS: readonly QueryKey[] = [
   ["statement-conflicts"],
   ["statement-review-custody-accounts"],
   ["journal-entries"],
+  ["book"],
   // The advisor brief reads the report readiness, so a ledger change can outdate it.
   ["chat", "suggestions"],
 ];

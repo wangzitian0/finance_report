@@ -3,6 +3,7 @@
 from src.routers import (
     accounts,
     auth,
+    book,
     chat,
     journal,
     portfolio,
@@ -17,6 +18,7 @@ from src.routers import (
 __all__ = [
     "accounts",
     "auth",
+    "book",
     "chat",
     "journal",
     "portfolio",

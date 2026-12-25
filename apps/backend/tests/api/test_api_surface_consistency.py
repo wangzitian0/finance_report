@@ -51,6 +51,9 @@ FINITE_COLLECTION_GET_PATHS = frozenset(
         "/pricing/valuation-components",
         "/statements/coverage",
         "/reports/account-lineage",
+        # The fixed list of categories, and the rows of one file.
+        "/book/categories",
+        "/book/rows",
     }
 )
 

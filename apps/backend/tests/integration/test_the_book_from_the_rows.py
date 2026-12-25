@@ -131,3 +131,57 @@ async def test_money_changed_into_another_currency_is_not_income(client: AsyncCl
     assert await _flows(client) == _money("0.00", "0.00", "0.00")
     sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-01-31")
     assert Decimal(sheet["total_assets"]) == Decimal("1000.00")
+
+
+async def test_a_person_says_what_the_money_was_and_the_reports_follow(client: AsyncClient, asked: list[str]) -> None:
+    """What nobody knows is a list with the most money first. A payer or one movement gets an answer, and loses it."""
+
+    async def spent() -> dict[str, Decimal]:
+        balances = await _balances(client)
+        return {name: amount for name, amount in balances.items() if name.startswith("Expense") and amount}
+
+    async def say(about: str, category: str | None) -> int:
+        return (await client.put("/book/judgements", json={"about": about, "category": category})).status_code
+
+    account = await _account(client, "DBS Savings", "ASSET")
+    statements = {}
+    for name in ("january", "february"):
+        statements[name] = await _upload(client, f"{name}.csv", FILES[name][1], "DBS", account_id=account)
+
+    unknown = await _get(client, "/book/payers?to_confirm=true")
+    assert [(of["payer"], of["text"], of["amount"], of["times"]) for of in unknown["items"]] == [
+        ("out XK", "XK 4471", "40.00", 1)
+    ]
+    # Both bank files list the grocer on the last day of January. It counts once.
+    grocer = next(of for of in (await _get(client, "/book/payers"))["items"] if of["payer"] == "out GROCER")
+    assert (grocer["amount"], grocer["times"], grocer["category"]) == ("30.00", 1, "GROCERIES")
+
+    assert await say("out XK", "UTILITIES") == 204
+    assert (await _get(client, "/book/payers?to_confirm=true"))["items"] == []
+    shared = next(
+        row
+        for row in (await _get(client, f"/book/rows?statement_id={statements['february']}"))["items"]
+        if row["text"] == "GROCER"
+    )
+    assert await say(f"event {shared['event_id']}", "DINING") == 204
+    # The bill is paid to a card that is not in these books, so it stays spending of its own kind.
+    assert await spent() == {
+        "Expense - Utilities": Decimal("40.00"),
+        "Expense - Dining": Decimal("30.00"),
+        "Expense - Card Bills": Decimal("120.00"),
+    }
+    january = (await _get(client, f"/book/rows?statement_id={statements['january']}"))["items"]
+    assert [(row["text"], row["category"], row["by_person"], row["single"]) for row in january] == [
+        ("PAY ACME", "SALARY", False, False),
+        ("CITI CARD PAYMENT", "CARD_REPAYMENT", False, False),
+        ("GROCER", "DINING", True, True),
+    ]
+
+    assert await say(f"event {shared['event_id']}", None) == 204
+    assert await say("out XK", None) == 204
+    assert await spent() == {
+        "Expense - To Confirm": Decimal("40.00"),
+        "Expense - Groceries": Decimal("30.00"),
+        "Expense - Card Bills": Decimal("120.00"),
+    }
+    assert await say("out NOBODY", "DINING") == 404
