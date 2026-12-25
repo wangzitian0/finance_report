@@ -27,17 +27,11 @@ from src.extraction.base.issue_codes import (
     classify_statement_issue_codes,
 )
 from src.extraction.base.disposition import (
-    DispositionCommand,
-    DispositionContext,
-    DispositionDecision,
     DispositionMode,
     DispositionPolicy,
     DispositionStatus,
     EconomicIntent,
-    IntentProposal,
-    IntentProposalOrigin,
     StatementDispositionPolicySnapshot,
-    StatementTransaction,
 )
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,
@@ -82,10 +76,7 @@ __all__ = [
     "AtomicPositionColumnLimits",
     "AtomicPositionFact",
     "AtomicTransactionView",
-    "DispositionCommand",
     "evaluate_classification_enabled",
-    "DispositionContext",
-    "DispositionDecision",
     "DispositionMode",
     "DispositionPolicy",
     "DispositionStatus",
@@ -96,8 +87,6 @@ __all__ = [
     "ExtractedTransactionRow",
     "ExtractedTransactionFact",
     "extract_source_document_ids",
-    "IntentProposal",
-    "IntentProposalOrigin",
     "ParseJob",
     "RetryableStatementIngestionError",
     "ResolvedStatementContribution",
@@ -120,7 +109,6 @@ __all__ = [
     "StatementDispositionPolicySnapshot",
     "StatementSourceType",
     "StatementSummaryView",
-    "StatementTransaction",
     "UploadedDocumentView",
     "supports_reviewed_statement_envelope",
 ]

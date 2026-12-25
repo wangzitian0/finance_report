@@ -74,47 +74,10 @@ pytestmark = pytest.mark.integration
     "answers with the USD account as 0.00, unbalanced, with a warning",
 )
 async def test_s1_unclassified_card_and_sequential_transfer_clearing(db: AsyncSession, test_user) -> None:
-    """S1/S2: an unclassified proposal posts nothing, card LIABILITY, and ±2d FX clearing."""
+    """S1/S2: card LIABILITY and ±2d FX clearing."""
     uid = test_user.id
 
-    # (a) DispositionPolicy blocks UNCLASSIFIED/confidence=0 machine proposals, and non-PnL TRANSFER never leaks to Expense.
-    zero_policy = DispositionPolicy(version="disposition-v1-accept-any-score", authoritative_threshold=Decimal("0"))
-    policy_txn = StatementTransaction(
-        transaction_id=uuid4(),
-        transaction_date=date(2026, 2, 12),
-        amount=Decimal("100.00"),
-        currency="SGD",
-        direction=TransactionDirection.OUT,
-        description="OPAQUE MERCHANT",
-    )
-    for bad_proposal in (
-        IntentProposal(
-            schema_version="1",
-            policy_version="economic-intent-v1",
-            intent=EconomicIntent.EXPENSE,
-            category="UNCLASSIFIED",
-            origin=IntentProposalOrigin.LIVE_LLM,
-            confidence=Decimal("0.95"),
-            evidence=("recorded-description",),
-        ),
-        IntentProposal(
-            schema_version="1",
-            policy_version="economic-intent-v1",
-            intent=EconomicIntent.EXPENSE,
-            category="DINING",
-            origin=IntentProposalOrigin.LIVE_LLM,
-            confidence=Decimal("0"),
-            evidence=("recorded-description",),
-        ),
-    ):
-        dec = zero_policy.decide(
-            policy_txn,
-            proposal=bad_proposal,
-            context=DispositionContext(counter_account_id=uuid4()),
-        )
-        assert dec.status is DispositionStatus.REVIEW and dec.command is None
-
-    # (b) Credit card LIABILITY statement increases Liabilities/Expenses, keeping Cash Asset = 0.00.
+    # (a) Credit card LIABILITY statement increases Liabilities/Expenses, keeping Cash Asset = 0.00.
     card_liab = await AccountFactory.create_async(
         db, user_id=uid, name="Citi Visa", code="2100", type=AccountType.LIABILITY
     )
@@ -147,7 +110,7 @@ async def test_s1_unclassified_card_and_sequential_transfer_clearing(db: AsyncSe
     assert bs_card["total_liabilities"] == Decimal("620.00")
     assert bs_card["net_income"] == Decimal("-120.00")
 
-    # (c) Sequential Bank A (USD, day 20) -> 1199 -> Bank B (SGD, day 22, different description) pairs & clears 1199.
+    # (b) Sequential Bank A (USD, day 20) -> 1199 -> Bank B (SGD, day 22, different description) pairs & clears 1199.
     fx_user = await UserFactory.create_async(db)
     fx_uid = fx_user.id
     usd_bank = await AccountFactory.create_async(

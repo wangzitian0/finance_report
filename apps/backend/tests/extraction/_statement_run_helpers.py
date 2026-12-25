@@ -71,7 +71,6 @@ from src.extraction.extension import (
 from src.extraction.extension.custody_binding import resolve_bank_custody
 from src.extraction.extension.deduplication import DeduplicationService
 from src.extraction.extension.extraction_trace import build_extraction_trace_records, extraction_trace_policy_registry
-from src.extraction.extension.review_queue import create_entry_from_txn
 from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.extraction.extension.source_lifecycle import SourceIdentityCommand, resolve_source_identity, retire_statement
@@ -113,7 +112,7 @@ from src.ledger.extension.account_service import (
     get_or_create_unexplained_gap_equity_account,
 )
 from src.ledger.orm.account import Account
-from src.ledger.orm.journal import JournalEntry
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.platform import DomainError
 from src.pricing import PricingError
 from src.pricing.orm.market_data import FxRate
@@ -1160,22 +1159,23 @@ async def verify_posted_cannot_be_superseded(db, test_user) -> None:
         await integrity_parse(integrity_payload(), db=db, user_id=test_user.id, account_id=account.id, source=source),
     )
     row = (await resolve_statement_transactions(db, summary))[0]
-    decision, counter, anchor, emitter = await anchored_reviewed_posting_inputs(
-        db, user_id=test_user.id, transaction=row, intent=EconomicIntent.INCOME
+    income = await make_account(db, test_user.id, "Posted Income", type=AccountType.INCOME)
+    lines = [
+        JournalLine(account_id=account.id, direction=Direction.DEBIT, amount=row.amount, currency=row.currency),
+        JournalLine(account_id=income.id, direction=Direction.CREDIT, amount=row.amount, currency=row.currency),
+    ]
+    db.add(
+        JournalEntry(
+            user_id=test_user.id,
+            entry_date=row.txn_date,
+            memo="Posted row",
+            source_type=JournalEntrySourceType.USER_CONFIRMED,
+            source_id=row.id,
+            status=JournalEntryStatus.POSTED,
+            lines=lines,
+        )
     )
-    journal = await create_entry_from_txn(
-        db,
-        row,
-        user_id=test_user.id,
-        base_currency="SGD",
-        auto_post=True,
-        preloaded_bank_account=account,
-        disposition=decision,
-        counter_account=counter,
-        source_decision=anchor,
-        trace_emitter=emitter,
-    )
-    assert journal.status is JournalEntryStatus.POSTED
+    await db.flush()
     replacement = integrity_payload(
         closing_balance="120",
         transactions=[

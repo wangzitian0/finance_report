@@ -158,20 +158,3 @@ async def list_atomic_txn_source_document_ids_batch(
     """Resolve ordered source ``UploadedDocument`` UUIDs per transaction from link table, with JSONB fallback."""
     links_by_txn = await list_atomic_txn_source_links_batch(db, transactions)
     return {tid: filter_source_links_by_doc_type(links, doc_type=doc_type) for tid, links in links_by_txn.items()}
-
-
-async def list_atomic_txn_source_document_ids(
-    db: AsyncSession,
-    txn: AtomicTransactionView | AtomicTransaction,
-    *,
-    doc_type: DocumentType | str | None = None,
-) -> list[UUID]:
-    """Resolve ordered source ``UploadedDocument`` UUIDs for one transaction from link table, with JSONB fallback."""
-    tid = getattr(txn, "id", None)
-    if tid is None:
-        return filter_source_links_by_doc_type(
-            _extract_legacy_source_links(getattr(txn, "source_documents", None)),
-            doc_type=doc_type,
-        )
-    by_txn = await list_atomic_txn_source_document_ids_batch(db, [txn], doc_type=doc_type)
-    return by_txn.get(tid, [])

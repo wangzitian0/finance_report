@@ -31,17 +31,10 @@ from src.extraction.base.issue_codes import (
     classify_statement_issue_codes,
 )
 from src.extraction.base.disposition import (
-    DispositionCommand,
-    DispositionContext,
-    DispositionDecision,
     DispositionMode,
     DispositionPolicy,
     DispositionStatus,
     EconomicIntent,
-    IntentProposal,
-    IntentProposalOrigin,
-    StatementTransaction,
-    intent_matches_counter_account,
 )
 from src.extraction.base.result import (
     ExtractedPositionFact,
@@ -126,7 +119,6 @@ from src.extraction.extension.brokerage_statement_payload import (
 )
 from src.extraction.extension.currencies import snapshot_currencies
 from src.extraction.extension.currency_resolution import (
-    CurrencyUnresolvedError,
     resolve_ingest_currency,
 )
 from src.extraction.data.relational_lineage import (
@@ -146,10 +138,6 @@ from src.extraction.extension.disposition_policy import (
     statement_disposition_policy_for_user,
 )
 from src.extraction.extension.disposition_trace import (
-    DispositionTraceInput,
-    build_disposition_trace_records,
-    emit_disposition_trace_records,
-    emit_disposition_trace_records_many,
     reviewed_intents_by_anchor,
 )
 from src.extraction.extension.extraction_trace import extraction_trace_policy_registry
@@ -170,12 +158,7 @@ from src.extraction.extension.read_ports import (
     release_atomic_positions_for_statement,
 )
 from src.extraction.extension.review_queue import (
-    StatementEntryRequest,
-    create_entries_from_txns,
-    create_entry_from_txn,
     get_or_create_account,
-    resolve_custody_account_id_for_transaction,
-    resolve_custody_accounts_for_transactions,
 )
 from src.extraction.extension.reviewed_statement_envelope import (
     ReviewedStatementEnvelopeConflict,
@@ -253,7 +236,6 @@ from src.extraction.extension.statement_summary import (
     has_duplicate_statement_hash,
     list_statements_page,
     list_user_statement_summaries,
-    resolve_custody_account_id,
     resolve_uploaded_documents_for_statements,
     summarize_statement_confidence_tiers,
 )
@@ -279,7 +261,6 @@ from src.extraction.extension.source_rows import (
 from src.extraction.base.account_of_history import is_another, listing_goes_on
 from src.extraction.base.shared_days import Listing
 from src.extraction.extension.source_document_links import (
-    list_atomic_txn_source_document_ids,
     list_atomic_txn_source_document_ids_batch,
 )
 from src.extraction.extension.statement_classification_run import execute_classify_run, judge_new_payers
@@ -316,13 +297,9 @@ __all__ = [
     "BankStatementStatus",
     "BrokerageImportRejectedError",
     "BrokeragePositionSnapshot",
-    "CurrencyUnresolvedError",
     "DEFAULT_MAX_DEPTH",
     "DEFAULT_STALE_AFTER_DAYS",
     "DeduplicationService",
-    "DispositionCommand",
-    "DispositionContext",
-    "DispositionDecision",
     "DispositionMode",
     "DispositionPolicy",
     "DispositionStatus",
@@ -340,8 +317,6 @@ __all__ = [
     "ExtractedPositionFact",
     "ExtractedTransactionRow",
     "ExtractedTransactionFact",
-    "IntentProposal",
-    "IntentProposalOrigin",
     "JSON_MAX_TOKENS",
     "ParseJob",
     "PrintedBalance",
@@ -392,7 +367,6 @@ __all__ = [
     "StatementExtractionResult",
     "StatementPostingDependencies",
     "StatementSourceType",
-    "StatementTransaction",
     "StatementEventSource",
     "StatementSummaryView",
     "TransactionDirection",
@@ -419,28 +393,21 @@ __all__ = [
     "reject_json_floats",
     "brokerage_payload_from_persisted_extraction",
     "brokerage_payload_from_statement",
-    "DispositionTraceInput",
-    "StatementEntryRequest",
     "active_run_kinds",
     "approve_statement_workflow",
     "assign_statement_account",
     "claim_run",
     "classification_enabled",
     "read_account_institutions",
-    "create_entries_from_txns",
     "create_uploading_statement",
-    "emit_disposition_trace_records_many",
     "effective_classification",
     "hints_block",
-    "intent_matches_counter_account",
     "resolve_statement_base_currency",
     "reviewed_intents_by_anchor",
     "statement_disposition_policy_for_user",
     "build_csv_mapping_prompt",
-    "build_disposition_trace_records",
     "build_statement_ingestion_use_case",
     "confirm_reviewed_statement_envelope",
-    "create_entry_from_txn",
     "create_run",
     "create_statement_account_from_confirmation",
     "get_or_create_account",
@@ -448,7 +415,6 @@ __all__ = [
     "current_statement_disposition_policy_snapshot",
     "detect_balance_chain_break",
     "dual_write_layer2",
-    "emit_disposition_trace_records",
     "analyze_tenant_tables",
     "execute_classify_run",
     "extraction_artifact_dependency_digest",
@@ -505,9 +471,6 @@ __all__ = [
     "reject_statement_workflow",
     "release_file_of_removed_statements",
     "retire_statement",
-    "resolve_custody_account_id",
-    "resolve_custody_account_id_for_transaction",
-    "resolve_custody_accounts_for_transactions",
     "custody_account_type_of",
     "get_or_create_custody_account",
     "register_statement_source",
@@ -519,7 +482,6 @@ __all__ = [
     "coverage_bank_custody_account_ids",
     "extraction_account_deletion_blocker",
     "resolve_cash_flow_custody_ids",
-    "list_atomic_txn_source_document_ids",
     "list_atomic_txn_source_document_ids_batch",
     "resolve_statement_posting_account",
     "statements_of_one_history",
