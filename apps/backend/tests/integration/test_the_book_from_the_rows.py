@@ -18,7 +18,7 @@ from tests.api._statement_router_fixtures import approve_reviewed
 from tests.integration.test_core_journeys_books import _flows
 from tests.integration.test_files_without_an_account_number import FILES as FILES_OF_TWO_ACCOUNTS
 from tests.integration.test_files_without_an_account_number import MIXED, _assert_two_accounts, _file
-from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _upload
+from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _say, _upload
 
 pytestmark = [pytest.mark.integration, pytest.mark.uc("UC-11")]
 
@@ -341,3 +341,27 @@ async def test_a_category_given_while_the_statement_waits_is_in_the_reports(clie
     assert approved.status_code == 200, approved.text
     balances = await _balances(client)
     assert (balances["Expense - Dining"], balances["Expense - To Confirm"]) == (Decimal("100.00"), Decimal("50.00"))
+
+
+@pytest.mark.parametrize("arrived,outside", [("1000.00", "0.00"), ("950.00", "50.00")])
+async def test_two_sides_of_a_transfer_clear_each_other_only_for_the_same_amount(
+    client: AsyncClient, arrived: str, outside: str
+) -> None:
+    """A difference of two amounts in one currency is never booked as a gain or loss on exchange."""
+    for filename, name, opening, closing, out, into in [
+        ("current.csv", "DBS Current", "5000.00", "4000.00", "1000.00", ""),
+        ("savings.csv", "DBS Savings", "0.00", arrived, "", arrived),
+    ]:
+        bank = await _account(client, name, "ASSET")
+        export = _bank_csv("2026-05-01", "2026-05-31", opening, closing, [("2026-05-08", "FAST TRANSFER", out, into)])
+        statement = await _upload(client, filename, export, "DBS", account_id=bank)
+        await _say(client, statement, "FAST TRANSFER", "TRANSFER")
+
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert not [entry for entry in entries if entry["memo"].startswith("Realized FX")]
+    report = await _get(client, "/reports/income-statement?start_date=2026-05-01&end_date=2026-05-31")
+    assert (Decimal(report["total_income"]), Decimal(report["total_expenses"])) == (0, 0)
+    balances = await _balances(client)
+    assert (balances["DBS Current"], balances["DBS Savings"]) == (Decimal("4000.00"), Decimal(arrived))
+    # What left one account and reached no other one is of an account that these books do not hold.
+    assert abs(balances.get("Own Accounts Outside These Books", Decimal(0))) == Decimal(outside)

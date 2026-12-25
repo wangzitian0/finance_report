@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.old_path]
 from src.config import settings
 from src.extraction import DocumentSource, StatementPostingStatus
 from src.reconciliation import ClassificationStatus
