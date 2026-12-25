@@ -30,15 +30,13 @@ const STATIC_ROUTES = new Map<string, RouteEntry>(
     .map((route) => [route.path, route]),
 );
 
-// Valid `name=value` query pairs accepted on the 10 live target routes.
+// Valid `name=value` query pairs accepted on the live target routes.
 const ROUTE_QUERY_PAIRS = new Set([
   "tab=needs-you",
   "tab=balance-sheet",
   "tab=income-statement",
   "tab=cash-flow",
   "tab=package",
-  "tab=unmatched",
-  "tab=review-queue",
   "tab=accounts",
   "tab=general",
   "tab=ai",

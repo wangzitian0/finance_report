@@ -80,7 +80,7 @@ async def test_mobile_pixel7_core_routes_no_overflow(
     route_checks = (
         ("/upload", "Upload"),
         ("/settings?tab=accounts", "Accounts"),
-        ("/reconciliation?tab=matches", "Reconciliation Workbench"),
+        ("/audit?tab=needs-you", "Audit"),
     )
     for route, heading in route_checks:
         await page.goto(get_url(route), wait_until="domcontentloaded")

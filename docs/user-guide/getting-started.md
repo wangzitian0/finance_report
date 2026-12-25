@@ -7,7 +7,7 @@ Visit [report.zitian.party](https://report.zitian.party) to access the live appl
 ## First Steps
 ### 1. Create Your Accounts
 Before recording transactions, set up your Chart of Accounts:
-```mermaid flowchart LR  A[Create Accounts] --> B[Record Transactions]  B --> C[Import Statements]  C --> D[Reconcile]  D --> E[View Reports] ``` **Recommended starter accounts:** | Account Name | Type | Purpose |
+```mermaid flowchart LR  A[Create Accounts] --> B[Record Transactions]  B --> C[Import Statements]  C --> D[Name Unclear Payers]  D --> E[View Reports] ``` **Recommended starter accounts:** | Account Name | Type | Purpose |
 |--------------|------|---------|
 | Checking Account | Asset | Primary bank account | | Savings Account | Asset | Savings | | Credit Card | Liability | Credit card balance | | Salary | Income | Employment income | | Groceries | Expense | Food expenses | | Utilities | Expense | Bills | See [Account Management](accounts.md) for detailed setup instructions.
 ### 2. Record Your First Transaction
@@ -18,8 +18,8 @@ Create a journal entry to record a transaction: === "Example: Receive Salary" | 
     | 1 | Groceries | $150 | | | 2 | Checking Account | | $150 | See [Journal Entries](journal-entries.md) for more examples.
 ### 3. Import Bank Statements
 Upload your bank statements for automatic transaction extraction: 1. Navigate to **Statements** → **Upload** 2. Select your PDF or CSV file 3. AI will extract transactions automatically 4. Review and confirm extracted data
-### 4. Reconcile Transactions
-Match your recorded entries with bank statement transactions: 1. Go to **Reconciliation** → **Run Matching** 2. Review auto-matched transactions (score ≥ 85) 3. Manually review pending matches (score 60-84) 4. Handle unmatched transactions See [Bank Reconciliation](reconciliation.md) for the complete workflow. See: `common/reconciliation/readme.md#thresholds` for the threshold definitions.
+### 4. Say What Was Unclear
+An approved statement is in your reports at once. Go to **Audit** → **Needs you** and say what the money of each payer marked *To Confirm* was. One answer covers every row of that payer.
 ## Understanding Double-Entry Bookkeeping
 Finance Report uses double-entry bookkeeping, where every transaction affects at least two accounts: !!! info "The Fundamental Equation"
 ``` Assets = Liabilities + Equity + (Income - Expenses) ```

@@ -7,7 +7,6 @@ import { buildAttentionItems, type AttentionItem } from "@/lib/workflow/attentio
 import {
   PAYERS_TO_CONFIRM_QUERY_KEY,
   PAYERS_TO_CONFIRM_REQUEST,
-  PROCESSING_PENDING_QUERY_KEY,
   SHARED_STALE_MS,
   STATEMENTS_LIST_QUERY_KEY,
 } from "@/lib/sharedQueries";
@@ -32,30 +31,22 @@ export interface AttentionQueue {
 export function useAttentionQueue(): AttentionQueue {
   const statements = useApiQueryAllPages(STATEMENTS_LIST_QUERY_KEY, "list_statements_statements_get", {}, { staleTime: SHARED_STALE_MS });
   const payers = useApiQuery(PAYERS_TO_CONFIRM_QUERY_KEY, "list_payers_book_payers_get", PAYERS_TO_CONFIRM_REQUEST, { staleTime: SHARED_STALE_MS });
-  const processing = useApiQueryAllPages(
-    PROCESSING_PENDING_QUERY_KEY,
-    "list_processing_pending_reconciliation_transfers_pending_get",
-    {},
-    { staleTime: SHARED_STALE_MS },
-  );
-  const sources = [statements, payers, processing];
+  const sources = [statements, payers];
   const failedSource = sources.find((source) => source.isError);
   const retrying = sources.some((source) => source.isError && source.isFetching);
   const settled = sources.every((source) => source.isSuccess || source.isError);
 
   const statementItems = statements.data?.items;
   const payersData = payers.data;
-  const processingItems = processing.data?.items;
   const items = useMemo(
     () =>
       settled
         ? buildAttentionItems({
             statements: statementItems ?? [],
             payers: payersData ?? null,
-            processing: processingItems ?? [],
           })
         : null,
-    [settled, statementItems, payersData, processingItems],
+    [settled, statementItems, payersData],
   );
 
   return {

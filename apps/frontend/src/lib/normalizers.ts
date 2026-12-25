@@ -12,7 +12,7 @@ type RawTransactionConfidenceTier = "TRUSTED" | "HIGH" | "MEDIUM" | "LOW";
 
 /**
  * UI View Model for bank statement transactions.
- * Derives wire fields from AtomicTransactionResponse and adds UI review states.
+ * Derives wire fields from AtomicTransactionResponse and adds the fields of the review.
  */
 export type BankStatementTransactionViewModel = Omit<
   Schemas["AtomicTransactionResponse"],
@@ -21,8 +21,6 @@ export type BankStatementTransactionViewModel = Omit<
   category?: string | null;
   proposed_category?: Schemas["TransactionCategory"] | string | null;
   confidence_tier?: RawTransactionConfidenceTier | null;
-  status?: "pending" | "matched" | "unmatched";
-  confidence?: "high" | "medium" | "low";
   confidence_reason?: string | null;
   raw_text?: string | null;
   created_at?: string;
@@ -39,14 +37,6 @@ export function toTransactionViewModel(
 ): BankStatementTransactionViewModel {
   const fields = raw as Partial<Schemas["AtomicTransactionResponse"]>;
   const rawConfidence = fields.confidence_tier as RawTransactionConfidenceTier | null | undefined;
-  const derivedConfidence: "high" | "medium" | "low" | undefined =
-    rawConfidence === "HIGH" || rawConfidence === "TRUSTED"
-      ? "high"
-      : rawConfidence === "MEDIUM"
-        ? "medium"
-        : rawConfidence === "LOW"
-          ? "low"
-          : undefined;
   const synthesizedTs = fields.txn_date ? `${fields.txn_date}T00:00:00Z` : undefined;
   return {
     id: raw.id,
@@ -59,11 +49,6 @@ export function toTransactionViewModel(
     reference: fields.reference ?? null,
     currency: fields.currency ?? null,
     balance_after: overrides?.balance_after ?? fields.balance_after ?? null,
-    // The wire has no transaction status. The statement table derives it from the statement
-    // state, so the view model does not invent one (#2647: an approved statement showed "pending").
-    status: overrides?.status,
-    // A row with no tier has no confidence: it is not rated, not low (#2647).
-    confidence: overrides?.confidence ?? derivedConfidence,
     confidence_tier: overrides?.confidence_tier ?? rawConfidence ?? null,
     confidence_score: overrides?.confidence_score ?? fields.confidence_score ?? null,
     confidence_reason: overrides?.confidence_reason ?? null,

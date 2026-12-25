@@ -163,15 +163,6 @@ E2E_ROWS: tuple[E2ERow, ...] = (
         ),
     ),
     _e2e(
-        "test_reconciliation_ui_journey.py",
-        (NEEDS_STATE_SENSITIVE,),
-        "Reconciliation workbench and unmatched studio interactive journey (#2158, #2171).",
-        frontend_paths=(
-            "apps/frontend/src/app/(main)/reconciliation/",
-            "apps/frontend/src/components/reconciliation/",
-        ),
-    ),
-    _e2e(
         "test_accounts_and_statements_ui_journey.py",
         (NEEDS_STATE_SENSITIVE,),
         "Accounts and statements interactive browser UI journey (#2171).",

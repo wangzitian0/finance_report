@@ -22,7 +22,7 @@ import type { WorkflowStatusResponse } from "@/lib/types";
  *  3. the workflow has no source yet: upload the first statement.
  * The queue comes first: a blocker of the report package names no item, and the items of the
  * queue often cause it (#2646). The sources come from the shared query cache (#2583 S4):
- * `/audit` and the reconciliation Workbench read the same keys.
+ * `/audit` reads the same keys.
  */
 
 export interface HomeAction {

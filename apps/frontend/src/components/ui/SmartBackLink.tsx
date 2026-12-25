@@ -11,17 +11,11 @@ import {
   isAttentionOrigin,
 } from "@/lib/workflow/attentionNavigation";
 
-export function BackLink({ href = "/upload", children }: { href?: string; children: ReactNode }) {
+function BackLink({ href = "/upload", children }: { href?: string; children: ReactNode }) {
   const searchParams = useSearchParams();
   const attentionOrigin = isAttentionOrigin(searchParams);
-  const rawReturnTo = searchParams?.get("return_to")?.trim() ?? "";
-  const safeReturnTo = rawReturnTo.startsWith("/") && !rawReturnTo.startsWith("//") ? rawReturnTo : null;
-  const targetHref = attentionOrigin ? ATTENTION_RETURN_HREF : (safeReturnTo ?? href);
-  const label = attentionOrigin
-    ? ATTENTION_RETURN_LABEL
-    : safeReturnTo?.includes("/statements/")
-      ? "Back to Statement Review"
-      : children;
+  const targetHref = attentionOrigin ? ATTENTION_RETURN_HREF : href;
+  const label = attentionOrigin ? ATTENTION_RETURN_LABEL : children;
 
   return (
     <Link href={targetHref} className="min-h-8 inline-flex items-center gap-1 py-1 text-sm text-muted hover:text-[var(--foreground)]">

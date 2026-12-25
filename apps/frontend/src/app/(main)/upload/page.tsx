@@ -8,7 +8,6 @@ import { Trash2 } from "lucide-react";
 
 import StatementUploader from "@/components/statements/StatementUploader";
 import GuidedEvidenceForm from "@/components/pricing/GuidedEvidenceForm";
-import { ProcessingTransfers } from "@/components/reconciliation/ProcessingTransfers";
 import { StatementCoverageCard } from "@/components/statements/StatementCoverageCard";
 import { FlowStepBanner, WorkflowNotices } from "@/components/workflow/WorkflowNotifications";
 import { InfoHint } from "@/components/ui/InfoHint";
@@ -308,8 +307,6 @@ export default function UploadPage() {
           </div>
         )}
       </div>
-
-      <ProcessingTransfers />
 
       <StatementCoverageCard />
 

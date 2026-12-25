@@ -1,21 +1,19 @@
 // Make confidence a first-class, navigable concept.
 //
 // Today "what needs my attention" is scattered across statement confidence
-// scores, balance validation, payers that nobody has named,
-// and stalled processing transfers — each with its own page and vocabulary.
+// scores, balance validation and payers that nobody has named — each with its
+// own page and vocabulary.
 // This module folds those existing read-API signals into one list ranked by
 // confidence (lower = more uncertain = higher in the queue), which is exactly
 // the low-confidence tail Axiom B says a human should look at.
 
 import type { Schemas } from "@/lib/api-schema";
-import type { ProcessingPendingItem } from "@/lib/types";
 import { NEEDS_YOU_HREF } from "@/lib/workflow/attentionNavigation";
 import { percentNumberFromPercentValue } from "@/lib/audit/ratio/format";
 
 export type AttentionKind =
   | "statement_review"
   | "payers_to_confirm"
-  | "processing_stalled"
   | "report_readiness_blocker";
 
 export interface AttentionItem {
@@ -53,15 +51,11 @@ export interface AttentionSources {
     balance_validated?: boolean | null;
     original_filename: string;
   }> | null;
-  processing?: ProcessingPendingItem[] | null;
   /** The payers whose money nobody knows the purpose of, most money first. */
   payers?: Schemas["PayerListResponse"] | null;
   /** Authoritative readiness blockers published by reporting (`PackageAssembler`). */
   readiness?: AttentionReadinessSource | null;
 }
-
-/** A processing transfer is "stuck" once it has been in transit this long. */
-export const PROCESSING_STALE_DAYS = 7;
 
 function clampConfidence(value: number): number {
   const percent =
@@ -115,26 +109,6 @@ export function buildAttentionItems(
       reason: "The statement does not say what this money was. One answer covers every row of the payer.",
       confidence: 0,
       href: NEEDS_YOU_HREF,
-    });
-  }
-
-  // In-transit funds stuck in a processing account past the stale threshold.
-  const stalled = (sources.processing ?? []).filter(
-    (item) => item.days_outstanding >= PROCESSING_STALE_DAYS,
-  );
-  if (stalled.length > 0) {
-    const oldest = stalled.reduce(
-      (max, item) => Math.max(max, item.days_outstanding),
-      0,
-    );
-    items.push({
-      id: "processing:stalled",
-      kind: "processing_stalled",
-      title: `${stalled.length} transfer${stalled.length > 1 ? "s" : ""} stuck in transit`,
-      detail: `Oldest ${oldest} days outstanding`,
-      reason: `Funds left one account but haven't been confirmed arriving in another for over ${PROCESSING_STALE_DAYS} days — the transfer may need a matching deposit or a manual close.`,
-      confidence: 30,
-      href: "/upload",
     });
   }
 

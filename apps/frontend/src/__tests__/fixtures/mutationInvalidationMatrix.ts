@@ -43,31 +43,6 @@ export const MUTATION_INVALIDATION_MATRIX: readonly MutationInvalidationRule[] =
       invalidates: [["statement-runs"], ["statement-review"]],
     },
     {
-      flow: "reconciliation.run",
-      file: "components/reconciliation/Workbench.tsx",
-      invalidates: [["reconciliation"]],
-    },
-    {
-      flow: "reconciliation.accept-match",
-      file: "components/reconciliation/Workbench.tsx",
-      invalidates: [["reconciliation"]],
-    },
-    {
-      flow: "reconciliation.reject-match",
-      file: "components/reconciliation/Workbench.tsx",
-      invalidates: [["reconciliation"]],
-    },
-    {
-      flow: "reconciliation.batch-accept",
-      file: "components/reconciliation/Workbench.tsx",
-      invalidates: [["reconciliation"]],
-    },
-    {
-      flow: "reconciliation.post-adjustment",
-      file: "components/reconciliation/Workbench.tsx",
-      invalidates: [["reconciliation"]],
-    },
-    {
       flow: "portfolio.price-update",
       file: "components/pricing/PriceUpdateForm.tsx",
       invalidates: [],

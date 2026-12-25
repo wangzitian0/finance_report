@@ -78,7 +78,7 @@ it("lineage helpers", () => {
       "/statements/s1",
     ],
     ["journal_line", "ledger_line", undefined, "/journal"],
-    ["atomic_transaction", "atomic_fact", undefined, "/reconciliation"],
+    ["atomic_transaction", "atomic_fact", undefined, null],
     ["balance_sheet_line", "report_line", undefined, null],
   ] as const)
     E(

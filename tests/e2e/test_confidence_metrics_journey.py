@@ -133,17 +133,6 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
         ratio = Decimal(low_count) / Decimal(len(stmts))
         assert len(stmts) == 2 and low_count == 1 and ratio == Decimal("0.5")
 
-    await page.goto(get_url("/audit?tab=health"), wait_until="domcontentloaded")
-    for phrase in (
-        "Correction Loop Proof",
-        "Accuracy on Past Edits",
-        "Improves extraction",
-        "Before correction reuse",
-        "100.0%",
-        "After correction reuse",
-        "0.0%",
-    ):
-        await expect(page.locator("main")).to_contain_text(phrase, timeout=30000)
     await page.goto(get_url("/upload"), wait_until="domcontentloaded")
     await page.locator("main").wait_for(state="visible", timeout=30000)
     await expect(page.get_by_text("2 total")).to_be_visible(timeout=30000)

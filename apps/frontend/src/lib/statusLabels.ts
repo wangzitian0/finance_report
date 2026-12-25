@@ -93,32 +93,6 @@ export function confidenceLabel(score: number): string {
     return "Low — review required";
 }
 
-/** Stage-2 consistency-check severity color (was components/review/stage2/types.ts). */
-export function checkSeverityColor(severity: string): string {
-    switch (severity) {
-        case "high":
-            return "text-[var(--error)]";
-        case "medium":
-            return "text-[var(--warning)]";
-        default:
-            return "text-muted";
-    }
-}
-
-/** Stage-2 consistency-check type display label (was components/review/stage2/types.ts). */
-export function checkTypeLabel(type: string): string {
-    switch (type) {
-        case "duplicate":
-            return "Duplicate";
-        case "transfer_pair":
-            return "Transfer Pair";
-        case "anomaly":
-            return "Anomaly";
-        default:
-            return type;
-    }
-}
-
 export const PARSING_POLL_MS = 3000;
 
 /** The text for a statement whose source states no institution (#3167). No bank name is invented. */

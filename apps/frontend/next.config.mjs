@@ -149,7 +149,7 @@ const nextConfig = {
         ];
     },
     async redirects() {
-        return [];
+        return [{ source: '/reconciliation', destination: '/audit', permanent: false }];
     },
     // Local development without an explicit API URL proxies /api/* to the backend.
     // Containerized and production deployments keep same-origin /api/* routes intact.

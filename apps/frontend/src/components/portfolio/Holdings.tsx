@@ -77,7 +77,7 @@ export function HoldingsTable({
         </div>
         <p className="text-muted">No holdings found</p>
         <p className="text-sm text-muted mt-1">
-          Upload brokerage statements and reconcile to see holdings.
+          Upload brokerage statements to see holdings.
         </p>
       </div>
     );

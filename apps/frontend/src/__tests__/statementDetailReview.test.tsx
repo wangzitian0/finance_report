@@ -226,10 +226,10 @@ describe("StatementReviewPage", () => {
       track,
       ANALYTICS_EVENTS.REVIEW_APPROVED,
     ));
-  it("auto-fill, 409 links, unrated", () =>
-    F.revAutoFillFlows(mv, renP, ApiError));
+  it("approves with no auto-fill, and selects the account of an unrated statement", () =>
+    F.revApproveFlows(mv, renP));
 
-  it("conflicts & LowConfidenceReviewModal", async () => {
+  it("conflicts & RowCategoryModal", async () => {
     mv.conflicts();
     const { probe, unmount } = F.renProbe(
       "statements.review.resolve-conflicts",
@@ -246,12 +246,12 @@ describe("StatementReviewPage", () => {
     await wFor(() => probe.expectDeclaredInvalidated());
     unmount();
 
-    mv.lowModal();
+    mv.rowModal();
     renP();
     fireEvent.click(
       (await screen.findAllByRole("button", { name: "Review" }))[0],
     );
-    await see(R.lowTitle);
+    await see(R.rowTitle);
     clk("Ask AI Assistant");
     hasC(nav.push, "/chat");
     clk("Salary");

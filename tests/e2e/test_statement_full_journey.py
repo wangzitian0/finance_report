@@ -9,13 +9,8 @@ import httpx
 import pytest
 from common.testing import money_amount
 from playwright.async_api import Page, expect
-from tests.fixtures.provider_review import (
-    FixtureDisposition,
-    approve_statement_with_fixture_review,
-)
 
 from tests.e2e._journey_helpers import (
-    api_url,
     auth_headers,
     create_opening_balances,
     e2e_tls_verify,
@@ -42,32 +37,6 @@ DBS_EXPECTED_OPENING_BALANCE, DBS_EXPECTED_CLOSING_BALANCE, DBS_EXPECTED_CURRENC
     Decimal("15242.05"),
     "SGD",
 )
-DBS_DISPOSITIONS = {
-    "FAST CREDIT PAYROLL ACME PTE LTD": FixtureDisposition(
-        "income", "INCOME", "The DBS fixture declares salary income.", "SALARY"
-    ),
-    "PAYNOW TO UEN 201912345A RENT JAN": FixtureDisposition(
-        "expense", "EXPENSE", "The DBS fixture declares rent expense.", "RENT"
-    ),
-    "GIRO SINGTEL MOBILE BILL": FixtureDisposition(
-        "expense", "EXPENSE", "The DBS fixture declares utility expense.", "UTILITIES"
-    ),
-    "POS NTUC FAIRPRICE BEDOK": FixtureDisposition(
-        "expense", "EXPENSE", "The DBS fixture declares grocery expense.", "GROCERIES"
-    ),
-    "FAST CREDIT FREELANCE PROJECT": FixtureDisposition(
-        "income", "INCOME", "The DBS fixture declares freelance income.", "FREELANCE"
-    ),
-    "PAYNOW TO JOHN TAN": FixtureDisposition(
-        "expense",
-        "EXPENSE",
-        "The DBS fixture declares family-support expense.",
-        "FAMILY_SUPPORT",
-    ),
-    "GIRO SP SERVICES UTILITIES": FixtureDisposition(
-        "expense", "EXPENSE", "The DBS fixture declares utility expense.", "UTILITIES"
-    ),
-}
 
 
 @pytest.mark.e2e
@@ -115,28 +84,8 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
         ) as approval_info:
             await dialog.get_by_role("button", name="Approve", exact=True).click()
         approval_resp = await approval_info.value
-        if approval_resp.status == 409:
-            review_link = page.get_by_role("link", name="Review transaction classifications")
-            await expect(review_link).to_be_visible(timeout=15000)
-            await expect(review_link).to_have_attribute(
-                "href",
-                f"/reconciliation?tab=unmatched&statement_id={statement_id}&return_to=%2Fstatements%2F{statement_id}",
-            )
-            async with httpx.AsyncClient(
-                headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0
-            ) as client:
-                approval = await approve_statement_with_fixture_review(
-                    client,
-                    api_url=api_url,
-                    statement_id=str(statement_id),
-                    transactions=last_statement.get("transactions") or [],
-                    dispositions=DBS_DISPOSITIONS,
-                )
-            assert approval.get("status") == "approved"
-            await page.goto(get_url(f"/statements/{statement_id}"))
-        else:
-            assert approval_resp.status == 200, f"approve failed: {approval_resp.status}"
-            await expect(page).to_have_url(re.compile("/statements/[^/?]+(?:\\?.*)?$"), timeout=15000)
+        assert approval_resp.status == 200, f"approve failed: {approval_resp.status}"
+        await expect(page).to_have_url(re.compile("/statements/[^/?]+(?:\\?.*)?$"), timeout=15000)
     await expect(page.locator("span.badge", has_text="approved")).to_be_visible(timeout=15000)
 
     await page.goto(get_url("/upload"))

@@ -50,16 +50,18 @@ describe("Classify again on statement page", () => {
 
   it("extract vs classify", async () => {
     m({ status: "parsed", runs: () => [mkUserRun({ seq: 1 })] }); await fTid(R.panel);
-    F.chk(exR()); F.chk(clR(), false); fireEvent.click(clR()); post("rent, salary", "Credits are salary.");
-    await F.wFor(() => eq(callsOf(api, OP.RUN_POST)[0][1], R.clsReq)); await wCall(showToastMock, R.clsOk, "success"); await wValIs(kw, "");
+    F.chk(exR()); F.chk(clR(), false); chgEl(kw(), "rent"); fireEvent.click(clR());
+    // A classify run reads no hints, so the panel offers none and sends none.
+    F.isNull(screen.queryByRole("textbox", { name: /Keywords/ })); F.isNull(screen.queryByRole("textbox", { name: /Note/ })); clk(RA);
+    await F.wFor(() => eq(callsOf(api, OP.RUN_POST)[0][1], R.clsReq)); await wCall(showToastMock, R.clsOk, "success");
     fireEvent.click(exR()); chgEl(kw(), "interest"); clk(RA);
     await F.wFor(() => mObj(callsOf(api, OP.RUN_POST)[1][1], R.extReq)); await wCall(showToastMock, R.parseOk, "success");
   });
 
-  it.each(R.clsChoices)("%s %s", async (status, filename, hasR, k, exp) => {
+  it.each(R.clsChoices)("%s %s", async (status, filename, hasR, exp) => {
     m({ status, filename, runs: () => [] }); await fTid(R.panel);
     if (hasR) F.chk(clR()); else F.isNull(screen.queryByRole("radio"));
-    if (k) chgEl(kw(), k); clk(RA); await wCnt(api, OP.RUN_POST, 1); mObj(callsOf(api, OP.RUN_POST)[0][1], exp);
+    clk(RA); await wCnt(api, OP.RUN_POST, 1); mObj(callsOf(api, OP.RUN_POST)[0][1], exp);
   });
 
   it("active classify & 409/422", async () => {
@@ -69,7 +71,7 @@ describe("Classify again on statement page", () => {
 
     let reply = F.err409(ApiError, R.errMsg.active, { active_run_id: "run-7" });
     m(F.runCls409(ApiError, () => reply)); await fTid(R.panel);
-    fireEvent.click(clR()); chgEl(note(), "SECRET-NOTE-TEXT"); const b = cnt(api, OP.RUNS); clk(RA);
+    fireEvent.click(clR()); const b = cnt(api, OP.RUNS); clk(RA);
     txtIs(await fAlrt(), R.activeMsg); await wGt(api, OP.RUNS, b);
     reply = F.err422(ApiError, R.errMsg.unproc, { detail: [{ input: "SECRET-NOTE-TEXT" }] });
     clk(RA); await F.wFor(() => txtIs(alrt(), R.invalidMsg));

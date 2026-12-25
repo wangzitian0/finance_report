@@ -43,7 +43,7 @@ export default function ChatPageClient() {
         <div>
           <h1 className="page-title">AI Advisor</h1>
           <p className="page-description">
-            Ask about spending trends, report highlights, or reconciliation health. Read-only guidance based on posted data.
+            Ask about spending trends or report highlights. Read-only guidance based on posted data.
           </p>
         </div>
         <div className="flex gap-2">

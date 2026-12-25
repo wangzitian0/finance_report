@@ -189,13 +189,18 @@ export function RunAgainPanel({ activeRun, pending, errorMessage, isCsv, canClas
   const [note, setNote] = useState("");
   const keywords = parseKeywords(keywordText);
   const normalizedNote = normalizeNote(note);
-  const problem = keywordProblem(keywords) ?? noteProblem(normalizedNote);
+  // Only a parse reads hints. A classify run asks about the payers that nobody has named yet.
+  const takesHints = kind === "extract";
+  const hints: StatementRunHints = takesHints
+    ? { keywords, note: normalizedNote.trim() ? normalizedNote : null }
+    : { keywords: [], note: null };
+  const problem = takesHints ? (keywordProblem(keywords) ?? noteProblem(normalizedNote)) : null;
   const disabled = activeRun || pending || problem !== null;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (disabled) return;
-    const started = await onRun(kind, { keywords, note: normalizedNote.trim() ? normalizedNote : null });
+    const started = await onRun(kind, hints);
     if (started) {
       setKeywordText("");
       setNote("");
@@ -206,9 +211,9 @@ export function RunAgainPanel({ activeRun, pending, errorMessage, isCsv, canClas
     <form onSubmit={submit} aria-labelledby="run-again-heading" data-testid="run-again-panel" className="card p-4">
       <h2 id="run-again-heading" className="font-semibold text-[var(--foreground)]">Run again</h2>
       <p className="mt-1 text-sm text-muted">
-        {kind === "classify"
-          ? "Add keywords or a note to guide the next classification. The categories still come from the same list."
-          : "Add keywords or a note to guide the next parse. The result still passes the same checks."}
+        {takesHints
+          ? "Add keywords or a note to guide the next parse. The result still passes the same checks."
+          : "Ask the AI again about the payers that nobody has named yet."}
       </p>
       {canClassify && (
         <fieldset className="mt-3 flex flex-wrap gap-4 text-sm">
@@ -221,34 +226,36 @@ export function RunAgainPanel({ activeRun, pending, errorMessage, isCsv, canClas
           ))}
         </fieldset>
       )}
-      <div className="mt-3 grid gap-3 md:grid-cols-2">
-        <label className="block text-sm">
-          <span className="mb-1.5 block font-medium">Keywords</span>
-          <textarea
-            value={keywordText}
-            onChange={(event) => setKeywordText(event.target.value)}
-            rows={3}
-            placeholder="interest, FX fee"
-            aria-describedby="run-again-keyword-help"
-            className="input w-full resize-none"
-          />
-          <span id="run-again-keyword-help" className="mt-1 block text-xs text-muted">
-            Separate with commas or new lines. Up to {HINT_MAX_KEYWORDS} keywords of {HINT_KEYWORD_MAX_LENGTH} characters.
-          </span>
-        </label>
-        <label className="block text-sm">
-          <span className="mb-1.5 block font-medium">Note</span>
-          <textarea
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            rows={3}
-            maxLength={HINT_NOTE_MAX_LENGTH}
-            placeholder="What should the parser look at?"
-            className="input w-full resize-none"
-          />
-          <span className="mt-1 block text-xs text-muted">{note.length} / {HINT_NOTE_MAX_LENGTH}</span>
-        </label>
-      </div>
+      {takesHints && (
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <label className="block text-sm">
+            <span className="mb-1.5 block font-medium">Keywords</span>
+            <textarea
+              value={keywordText}
+              onChange={(event) => setKeywordText(event.target.value)}
+              rows={3}
+              placeholder="interest, FX fee"
+              aria-describedby="run-again-keyword-help"
+              className="input w-full resize-none"
+            />
+            <span id="run-again-keyword-help" className="mt-1 block text-xs text-muted">
+              Separate with commas or new lines. Up to {HINT_MAX_KEYWORDS} keywords of {HINT_KEYWORD_MAX_LENGTH} characters.
+            </span>
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1.5 block font-medium">Note</span>
+            <textarea
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              rows={3}
+              maxLength={HINT_NOTE_MAX_LENGTH}
+              placeholder="What should the parser look at?"
+              className="input w-full resize-none"
+            />
+            <span className="mt-1 block text-xs text-muted">{note.length} / {HINT_NOTE_MAX_LENGTH}</span>
+          </label>
+        </div>
+      )}
       {problem && <p role="alert" className="mt-2 text-sm text-[var(--error)]">{problem}</p>}
       {activeRun && <p role="status" className="mt-2 text-sm text-muted">A run is in progress. You can run again when it ends.</p>}
       {errorMessage && <p role="alert" className="mt-2 text-sm text-[var(--error)]">{errorMessage}</p>}
