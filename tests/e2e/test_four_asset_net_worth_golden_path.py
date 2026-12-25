@@ -8,14 +8,8 @@ import httpx
 import pytest
 from common.testing import money_amount
 from playwright.async_api import Page, expect
-from tests.fixtures.provider_review import (
-    FixtureDisposition,
-    FixtureEnvelope,
-    approve_statement_with_fixture_review,
-)
 
 from tests.e2e._journey_helpers import (
-    api_url,
     auth_headers,
     create_manual_valuation,
     e2e_tls_verify,
@@ -23,7 +17,6 @@ from tests.e2e._journey_helpers import (
     get_url,
     import_brokerage_and_holdings,
     line_total,
-    reconcile_twice_and_assert_clean,
     unique_pdf_copy,
     upload_statement,
     wait_for_statement,
@@ -37,20 +30,6 @@ BANK_CASH, PROPERTY_VALUE, MORTGAGE_BALANCE, ESOP_VALUE = (
     Decimal("42000.00"),
 )
 DASHBOARD_NET_WORTH_LABEL = "Net Worth"
-BANK_DISPOSITIONS = {
-    "Four Asset Salary": FixtureDisposition(
-        intent="income",
-        account_type="INCOME",
-        category="SALARY",
-        rationale="The synthetic fixture declares this row as salary income.",
-    ),
-    "Four Asset Rent": FixtureDisposition(
-        intent="expense",
-        account_type="EXPENSE",
-        category="RENT",
-        rationale="The synthetic fixture declares this row as rent expense.",
-    ),
-}
 
 
 def _dashboard_amount(amount: Decimal) -> str:
@@ -101,27 +80,11 @@ async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique:
             client,
             bank_id,
             poll_seconds=5,
-            target_statuses=("parsed",),
+            target_statuses=("approved",),
             gate_name="bank CSV",
             require_transactions=True,
         )
         assert len(parsed_bank["transactions"]) == 2
-        approval = await approve_statement_with_fixture_review(
-            client,
-            api_url=api_url,
-            statement_id=bank_id,
-            transactions=parsed_bank["transactions"],
-            dispositions=BANK_DISPOSITIONS,
-            envelope=FixtureEnvelope(
-                currency="SGD",
-                period_start=report_date,
-                period_end=report_date,
-                opening_balance=Decimal("0.00"),
-                closing_balance=Decimal("2500.00"),
-                rationale="The four-asset bank CSV header declares these source facts.",
-            ),
-        )
-        assert approval["journal_entries_created"] + approval["reviewed_dispositions"] == 2
         bank_account_id = (await get_json(client, f"/statements/{bank_id}")).get("account_id")
         assert bank_account_id
         journal_payload = await get_json(client, "/journal-entries?limit=6")
@@ -130,7 +93,6 @@ async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique:
             and {i["status"].lower() for i in journal_payload["items"]} == {"posted"}
             and {i["memo"] for i in journal_payload["items"]} == {"Four Asset Salary", "Four Asset Rent"}
         )
-        await reconcile_twice_and_assert_clean(client, bank_id)
 
         pdf_path = unique_pdf_copy(generated_pdf_path("moomoo", period_end=report_date))
         brokerage_id = await upload_statement(
@@ -145,7 +107,7 @@ async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique:
             client,
             brokerage_id,
             poll_seconds=5,
-            target_statuses=("parsed",),
+            target_statuses=("parsed", "approved"),
             gate_name="brokerage PDF",
         )
         _, holdings = await import_brokerage_and_holdings(client, parsed_brokerage["id"])

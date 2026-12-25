@@ -5,6 +5,7 @@ import json
 import re
 import time
 import uuid
+from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -23,15 +24,15 @@ from tests.e2e.journey_checkpoint import checkpoint
 from tests.e2e.pdf_fixture_paths import committed_fixture_pdf
 
 EXPECTED_PATH = Path(__file__).resolve().parents[2] / "tests/fixtures/pdf/generated/gxs_statement_fixture_expected.json"
-DISPOSITIONS = {
-    "Interest Earned": ("income", "INTEREST"),
-    "PayNow from ALVIN GOH": ("income", "OTHER_INCOME"),
-    "Payment to GrabPay Wallet": ("expense", "TRANSPORT"),
-    "PayNow to MERCHANT HAWKER": ("expense", "DINING"),
+CATEGORIES = {
+    "Interest Earned": "INTEREST",
+    "PayNow from ALVIN GOH": "OTHER_INCOME",
+    "Payment to GrabPay Wallet": "TRANSPORT",
+    "PayNow to MERCHANT HAWKER": "DINING",
 }
 
 
-@pytest.mark.uc("UC-05", "UC-13", "UC-21", "UC-42", "UC-45", "UC-46")
+@pytest.mark.uc("UC-05", "UC-21", "UC-42", "UC-45", "UC-46")
 @pytest.mark.e2e
 @pytest.mark.tier3
 @pytest.mark.critical
@@ -59,82 +60,39 @@ async def test_gxs_browser_upload_to_saved_package(
     record_property("source_statement_id", statement_id)
     checkpoint(record_property, "UC-05")
 
-    source = await poll_statement_via_page(page, statement_id)
-    assert source["status"] in ("parsed", "approved"), source.get("validation_error")
+    source = await poll_statement_via_page(page, statement_id, target_statuses=("approved",))
+    assert source["status"] == "approved", source.get("validation_error")
     assert_statement_rows_equal(source["transactions"], expected["events"])
     checkpoint(record_property, "UC-05")
 
+    # The file proved itself and is in the books. The owner says what each payer's money was.
     await page.goto(get_url(f"/statements/{statement_id}"))
-    await page.get_by_role("link", name="Review transaction classifications").click()
-    created_types: set[str] = set()
-    for row in expected["events"]:
-        transaction = page.get_by_role(
-            "button",
-            name=re.compile(re.escape(row["description"]) + ".*" + re.escape(row["date"]), re.S),
-        )
-        await transaction.click()
-        detail = page.get_by_text("Transaction Review", exact=True).locator("..")
-        await expect(detail).to_contain_text(row["date"])
-        intent, category = DISPOSITIONS[row["description"]]
-        await page.get_by_label("Transaction type").select_option(intent)
-        await page.get_by_label("Report category").fill(category)
-        await page.get_by_label("Review rationale").fill(
-            "The independent generated GXS fixture declares this economic meaning."
-        )
-        if intent not in created_types:
-            await page.get_by_role("button", name="+ Create counter account", exact=True).click()
-            dialog = page.get_by_role("dialog", name="New Account", exact=True)
-            await expect(dialog.get_by_label("Type *", exact=True)).to_have_value(intent.upper())
-            await dialog.get_by_placeholder("e.g., Cash on Hand").fill(f"Generated {intent.upper()}")
-            async with page.expect_response(
-                lambda r: "/api/accounts" in r.url and r.request.method == "POST"
-            ) as pending:
-                await dialog.get_by_role("button", name="Create Account", exact=True).click()
-            assert (await pending.value).status == 201
-            await expect(dialog).not_to_be_visible()
-            await expect(detail).to_contain_text(row["date"])
-            for label, val in (
-                ("Transaction type", intent),
-                ("Report category", category),
-                ("Counter account", ""),
-            ):
-                await expect(page.get_by_label(label)).to_have_value(val)
-            await expect(page.get_by_role("button", name="Confirm and Post", exact=True)).to_be_disabled()
-            created_types.add(intent)
-        await page.get_by_label("Counter account").select_option(label=f"Generated {intent.upper()} · {intent.upper()}")
+    books = page.get_by_role("region", name="Transactions")
+    for text, category in CATEGORIES.items():
+        choice = books.get_by_label(f"Category of {text}", exact=True).first
+        if await choice.input_value() == category:
+            continue
         async with page.expect_response(
-            lambda r: "/reviewed-dispositions" in r.url and r.request.method == "POST"
+            lambda r: "/book/judgements" in r.url and r.request.method == "PUT"
         ) as pending:
-            await page.get_by_role("button", name="Confirm and Post", exact=True).click()
-        assert (await pending.value).status == 200
-        await expect(transaction).not_to_be_visible()
-
-    for k, v in {
-        "browser_created_counter_accounts": len(created_types),
-        "browser_counter_account_entry": "inline classification review",
-        "browser_economic_review_decisions": len(expected["events"]),
-    }.items():
-        record_property(k, v)
-    await page.get_by_role("link", name="Return to statement review").first.click()
-    await page.get_by_role("button", name="Approve", exact=True).click()
-    async with page.expect_response(lambda r: "/approvals" in r.url) as pending:
-        await page.get_by_role("dialog").get_by_role("button", name="Approve", exact=True).click()
-    assert (await pending.value).status == 200
-    checkpoint(record_property, "UC-13")
+            await choice.select_option(category)
+        assert (await pending.value).status == 204
+    for text, category in CATEGORIES.items():
+        for choice in await books.get_by_label(f"Category of {text}", exact=True).all():
+            await expect(choice).to_have_value(category)
+    record_property("browser_economic_review_decisions", len(CATEGORIES))
 
     entries_resp = await page.request.get(get_url("/api/journal-entries?limit=100"))
     assert entries_resp.status == 200
     entries = (await entries_resp.json())["items"]
-    for txn in source["transactions"]:
-        effects = [e for e in entries if e["source_id"] == txn["id"] and e["status"] in {"posted", "reconciled"}]
-        assert len(effects) == 1 and effects[0]["decision_anchor_id"]
-    checkpoint(record_property, "UC-13", "UC-21", "UC-26")
+    booked = Counter(e["memo"] for e in entries if e["source_type"] == "book" and e["status"] == "posted")
+    assert all(booked[text] == count for text, count in Counter(t["description"] for t in source["transactions"]).items())
+    checkpoint(record_property, "UC-21", "UC-26")
 
     # The package is trusted once the owner has confirmed the statement's own account, for which "bank account" was
-    # only the suggestion of the statement (#3508). The two counter accounts stay unclassified: the categories of
-    # the reviewed rows place their lines.
+    # only the suggestion of the statement (#3508). The accounts of the categories are classified already.
     await page.goto(get_url("/settings?tab=accounts"))
-    await page.get_by_role("button", name="Review 3 accounts", exact=True).click()
+    await page.get_by_role("button", name="Review 1 account", exact=True).click()
     natures = page.get_by_role("dialog", name="What are these accounts?", exact=True)
     await natures.get_by_role("button", name="Confirm 1 account", exact=True).click()
     await expect(natures).not_to_be_visible()
@@ -170,7 +128,6 @@ async def test_gxs_browser_upload_to_saved_package(
         and source_manifest[0]["target_version"] == source_review["source_result_digest"]
         and f"account:{source_review['account_id']}" in manifest_refs
         and any(r.startswith("source_document:") for r in source_manifest[0]["input_refs"])
-        and {f"journal_entry:{e['id']}" for e in entries} <= manifest_refs
     )
     snaps_list_resp = await page.request.get(get_url("/api/reports/package/snapshots"))
     assert snaps_list_resp.status == 200

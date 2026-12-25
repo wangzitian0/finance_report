@@ -30,9 +30,13 @@ EXPECTED_PATH = Path(__file__).resolve().parents[2] / "tests/fixtures/pdf/genera
 LIVE_ENTRY_STATUSES = {"posted", "reconciled"}
 
 
-def _live_entries_by_source(entries: list[dict], transaction_ids: set[str]) -> Counter[str]:
+def _live_entries_of_rows(entries: list[dict], statement: dict) -> Counter[str]:
+    """The entries of the books that carry the text of a row of the statement, counted by that text."""
+    texts = {t["description"] for t in statement["transactions"]}
     return Counter(
-        e["source_id"] for e in entries if e["source_id"] in transaction_ids and e["status"] in LIVE_ENTRY_STATUSES
+        e["memo"]
+        for e in entries
+        if e["source_type"] == "book" and e["memo"] in texts and e["status"] in LIVE_ENTRY_STATUSES
     )
 
 
@@ -43,7 +47,7 @@ async def _wait_until_every_row_has_its_effect(
         payload = await get_json(client, "/journal-entries", limit=100)
         assert payload["total"] == len(payload["items"])
         entries = payload["items"]
-        return len(_live_entries_by_source(entries, {t["id"] for t in statement["transactions"]})) == rows, entries
+        return sum(_live_entries_of_rows(entries, statement).values()) == rows, entries
 
     return await wait_for_auto_approved_statement(
         client,
@@ -109,9 +113,8 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
         )
         checkpoint(record_property, "UC-05")
 
-        txn_ids = {t["id"] for t in statement["transactions"]}
-        effects = _live_entries_by_source(entries, txn_ids)
-        assert set(effects) == txn_ids and set(effects.values()) == {1}
+        texts = Counter(t["description"] for t in statement["transactions"])
+        assert _live_entries_of_rows(entries, statement) == texts
         checkpoint(record_property, "UC-13", "UC-21", "UC-26")
         assert not [
             r
@@ -169,14 +172,11 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
             and Decimal(cf_sum["beginning_cash"]) + Decimal(cf_sum["net_cash_flow"]) == Decimal(cf_sum["ending_cash"])
         )
 
-        names, by_txn = (
-            {a["id"]: a["name"] for a in accounts},
-            {t["id"]: t["description"] for t in statement["transactions"]},
-        )
+        names = {a["id"]: a["name"] for a in accounts}
         for entry in entries:
-            if (desc := by_txn.get(entry["source_id"])) is not None:
+            if entry["memo"] in texts:
                 record_property(
-                    f"booked {entry['source_id'][:8]} {desc[:24]}",
+                    f"booked {entry['id'][:8]} {entry['memo'][:24]}",
                     ", ".join(
                         sorted(
                             names.get(ln["account_id"], "hidden system account")

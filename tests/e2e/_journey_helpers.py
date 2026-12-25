@@ -734,26 +734,6 @@ async def create_manual_valuation(
     )
 
 
-async def reconcile_twice_and_assert_clean(
-    client: httpx.AsyncClient, statement_id: str, *, base_url: str = APP_URL
-) -> None:
-    for _ in range(2):
-        assert await post_json(
-            client,
-            "/reconciliation/runs",
-            json={"statement_id": statement_id},
-            expected_status=(200,),
-            base_url=base_url,
-        ) == {
-            "matches_created": 0,
-            "auto_accepted": 0,
-            "pending_review": 0,
-            "unmatched": 0,
-        }
-    queue = await get_json(client, "/reconciliation/review-queue", base_url=base_url)
-    assert queue["pending_matches"] == [] and queue["has_unresolved_checks"] is False
-
-
 async def import_brokerage_and_holdings(
     client: httpx.AsyncClient, statement_id: str, *, base_url: str = APP_URL
 ) -> tuple[int, list[dict[str, Any]]]:

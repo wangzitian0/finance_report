@@ -155,7 +155,7 @@ async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_p
                     client,
                     sid,
                     poll_seconds=5,
-                    target_statuses=("parsed",),
+                    target_statuses=("parsed", "approved"),
                     gate_name="brokerage OCR/import",
                     base_url=app_url,
                     timeout_formatter=_statement_poll_failure_message,

@@ -226,3 +226,30 @@ async def test_a_card_bill_keeps_its_receipt_when_the_bank_file_is_removed(clien
 
     assert removed.status_code == 204, removed.text
     assert (await _balances(client))["Citi Card"] == Decimal("200.00")
+
+
+@pytest.mark.uc("UC-24")
+async def test_a_payroll_split_typed_by_hand_is_the_salary_row_of_the_bank(client: AsyncClient) -> None:
+    """5500.00 gross: 500.00 goes to tax, 1000.00 to the retirement fund, and the bank receives 4000.00."""
+    books = {
+        name: await _account(client, label, kind)
+        for name, label, kind in [
+            ("dbs", "DBS Savings", "ASSET"),
+            ("cpf", "Retirement Fund", "ASSET"),
+            ("tax", "Income Tax Paid", "EXPENSE"),
+            ("pay", "Gross Salary", "INCOME"),
+        ]
+    }
+    # The fund is not money that can be spent, so the cash-flow statement does not count it as cash.
+    fund = await client.put(f"/accounts/{books['cpf']}", json={"nature": "retirement_and_insurance"})
+    assert fund.status_code == 200, fund.text
+    split = [("DEBIT", "dbs", "4000.00"), ("DEBIT", "cpf", "1000.00"), ("DEBIT", "tax", "500.00")]
+    await _type(client, books, [*split, ("CREDIT", "pay", "5500.00")])
+
+    await _statement(client, books["dbs"], "1000.00", "5000.00", [("2026-05-08", "ACME PAYROLL", "", "4000.00")])
+
+    balances = await _balances(client)
+    assert (balances["Gross Salary"], balances["Income Tax Paid"]) == (Decimal("5500.00"), Decimal("500.00"))
+    assert (balances["DBS Savings"], balances["Retirement Fund"]) == (Decimal("5000.00"), Decimal("1000.00"))
+    # The row is the net salary that the entry already holds, so no second entry books it.
+    assert [entry["memo"] for entry in (await _get(client, "/journal-entries"))["items"]].count("ACME PAYROLL") == 0
