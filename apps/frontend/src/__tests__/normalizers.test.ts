@@ -17,6 +17,7 @@ it("normalizers", () => {
     direction: "CREDIT",
     reference: "R1",
     currency: "SGD",
+    to_confirm: false,
     created_at: ts,
     updated_at: ts,
   };

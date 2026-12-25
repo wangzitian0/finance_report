@@ -440,33 +440,14 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
     assert refreshed_stmt.stage1_status == Stage1Status.PENDING_REVIEW
 
 
-@pytest.mark.parametrize(
-    "page_one_count,reread_rows,page_four_names,key,gets_account,candidate",
-    [
-        pytest.param(2, 2, (1, 2, 3, 4), "page", True, True, id="pages-the-call-did-not-receive-are-ignored"),
-        pytest.param(3, 2, (4,), "page", True, False, id="an-outvoted-count-binds-but-never-auto-approves"),
-        pytest.param(3, 1, (4,), "page", False, False, id="a-reread-that-differs-keeps-the-break"),
-        pytest.param(3, 1, (4,), "page_number", False, False, id="entries-keyed-page_number-are-read"),
-        pytest.param(2, 2, (1,), "page", False, False, id="a-call-that-names-none-of-its-pages-is-not-agreement"),
-    ],
-)
-async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconciled_statement(
-    db,
-    test_user,
-    page_one_count: int,
-    reread_rows: int,
-    page_four_names: tuple[int, ...],
-    key: str,
-    gets_account: bool,
-    candidate: bool,
-) -> None:
-    """The model's row counts are the weakest evidence: they must not hold back an account that the rows prove."""
-    pdf_bytes = _make_multipage_pdf(4)
+async def _read_pages(db, test_user, pages: int, fake_model) -> tuple[StatementSummary, StatementRun, int]:
+    """Read a PDF of that many pages with the model's answers: the statement, its finished run, the number of rows."""
+    pdf_bytes = _make_multipage_pdf(pages)
     doc = UploadedDocument(
         user_id=test_user.id,
-        file_path="statements/four-page.pdf",
-        file_hash=DocumentSource.resolve(path=Path("four-page.pdf"), content=pdf_bytes).content_hash,
-        original_filename="four-page.pdf",
+        file_path="statements/pages.pdf",
+        file_hash=DocumentSource.resolve(path=Path("pages.pdf"), content=pdf_bytes).content_hash,
+        original_filename="pages.pdf",
         document_type="bank_statement",
     )
     db.add(doc)
@@ -491,40 +472,6 @@ async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconc
     )
     await db.commit()
 
-    header = {
-        "institution": "Example Bank",
-        "account_last4": "4321",
-        "currency": "SGD",
-        "period_start": "2026-01-01",
-        "period_end": "2026-01-31",
-        "opening_balance": "1000.00",
-        "closing_balance": "1200.00",
-    }
-    rows = [
-        {"page": page, "date": day, "description": text, "amount": amount, "direction": direction}
-        for page, day, text, amount, direction in (
-            (1, "2026-01-02", "Deposit A", "100.00", "IN"),
-            (1, "2026-01-03", "Deposit B", "50.00", "IN"),
-            (2, "2026-01-10", "Deposit C", "100.00", "IN"),
-            (3, "2026-01-18", "Fee D", "50.00", "OUT"),
-        )
-    ]
-    counts = [{key: page, "row_count": count} for page, count in ((1, page_one_count), (2, 1), (3, 1))]
-
-    async def fake_model(*, messages, model, **kwargs):
-        text = messages[0]["content"][0]["text"]
-        if "PAGE CHECKPOINTS CALIBER ONLY" in text:
-            if "(pages 1, 2, 3 " in text:
-                return {"page_checkpoints": counts}
-            return {"page_checkpoints": [{key: page, "row_count": 0} for page in page_four_names]}
-        if "TARGETED PAGE VERIFICATION" in text:
-            return {"transactions": rows[:reread_rows]}
-        if "PARTIAL DOCUMENT (1/2):" in text:
-            return {**header, "transactions": rows}
-        if "PARTIAL DOCUMENT (2/2):" in text:
-            return {**header, "transactions": []}
-        return dict(header)
-
     service = ExtractionService()
     service.api_key = "test-key"
     service.multimodal_model = "test-vision-model"
@@ -545,21 +492,116 @@ async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconc
             run_id=run.id,
             storage_key=doc.file_path,
             file_hash=doc.file_hash,
-            filename="four-page.pdf",
+            filename="pages.pdf",
             institution="Example Bank",
             account_id=None,
         ),
         content=pdf_bytes,
     )
-    assert outcome.transactions_count == 4
-
     statement_id, run_id = stmt.id, run.id
     db.expire_all()
-    refreshed = await db.get(StatementSummary, statement_id)
-    finished = await db.get(StatementRun, run_id)
-    assert refreshed is not None and refreshed.balance_validated is True
+    statement, finished = await db.get(StatementSummary, statement_id), await db.get(StatementRun, run_id)
+    assert statement is not None and finished is not None
+    return statement, finished, outcome.transactions_count
+
+
+HEADER = {
+    "institution": "Example Bank",
+    "account_last4": "4321",
+    "currency": "SGD",
+    "period_start": "2026-01-01",
+    "period_end": "2026-01-31",
+    "opening_balance": "1000.00",
+    "closing_balance": "1200.00",
+}
+
+
+@pytest.mark.parametrize(
+    "page_one_count,reread_rows,page_four_names,key,gets_account,candidate",
+    [
+        pytest.param(2, 2, (1, 2, 3, 4), "page", True, True, id="pages-the-call-did-not-receive-are-ignored"),
+        pytest.param(3, 2, (4,), "page", True, True, id="an-outvoted-count-holds-nothing-back"),
+        pytest.param(3, 1, (4,), "page", False, False, id="a-reread-that-differs-keeps-the-break"),
+        pytest.param(3, 1, (4,), "page_number", False, False, id="entries-keyed-page_number-are-read"),
+        pytest.param(2, 2, (1,), "page", False, False, id="a-call-that-names-none-of-its-pages-is-not-agreement"),
+    ],
+)
+async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconciled_statement(
+    db,
+    test_user,
+    page_one_count: int,
+    reread_rows: int,
+    page_four_names: tuple[int, ...],
+    key: str,
+    gets_account: bool,
+    candidate: bool,
+) -> None:
+    """The model's row counts are the weakest evidence: they must not hold back an account that the rows prove."""
+    rows = [
+        {"page": page, "date": day, "description": text, "amount": amount, "direction": direction}
+        for page, day, text, amount, direction in (
+            (1, "2026-01-02", "Deposit A", "100.00", "IN"),
+            (1, "2026-01-03", "Deposit B", "50.00", "IN"),
+            (2, "2026-01-10", "Deposit C", "100.00", "IN"),
+            (3, "2026-01-18", "Fee D", "50.00", "OUT"),
+        )
+    ]
+    counts = [{key: page, "row_count": count} for page, count in ((1, page_one_count), (2, 1), (3, 1))]
+
+    async def fake_model(*, messages, model, **kwargs):
+        text = messages[0]["content"][0]["text"]
+        if "PAGE CHECKPOINTS CALIBER ONLY" in text:
+            if "(pages 1, 2, 3 " in text:
+                return {"page_checkpoints": counts}
+            return {"page_checkpoints": [{key: page, "row_count": 0} for page in page_four_names]}
+        if "TARGETED PAGE VERIFICATION" in text:
+            return {"transactions": rows[:reread_rows]}
+        if "PARTIAL DOCUMENT (1/2):" in text:
+            return {**HEADER, "transactions": rows}
+        if "PARTIAL DOCUMENT (2/2):" in text:
+            return {**HEADER, "transactions": []}
+        return dict(HEADER)
+
+    refreshed, finished, row_count = await _read_pages(db, test_user, 4, fake_model)
+
+    assert row_count == 4
+    assert refreshed.balance_validated is True
     assert (refreshed.account_id is not None) is gets_account
-    assert finished is not None and finished.result_summary["auto_approve_candidate"] is candidate
+    assert finished.result_summary["auto_approve_candidate"] is candidate
+
+
+def _day(day: str, amount: str, direction: str, balance: str | None = None) -> dict:
+    return {"date": day, "description": "ROW", "amount": amount, "direction": direction, "balance_after": balance}
+
+
+ONE_BALANCE_A_DAY = [
+    _day("2026-01-05", "300.00", "IN", "1250.00"),
+    _day("2026-01-05", "50.00", "OUT"),
+    _day("2026-01-09", "50.00", "OUT", "1200.00"),
+]
+
+
+@pytest.mark.parametrize(
+    "rows,closing,closing_of_the_rows,candidate",
+    [
+        pytest.param([], "1000.00", "1000.00", True, id="an-account-at-rest"),
+        pytest.param([], "1200.00", "1200.00", False, id="no-row-explains-the-balances"),
+        pytest.param([], "1000.00", "1200.00", False, id="the-two-readings-disagree"),
+        pytest.param(ONE_BALANCE_A_DAY, "1200.00", "1200.00", True, id="one-balance-a-day"),
+    ],
+)
+async def test_a_statement_that_adds_up_waits_for_nobody(
+    db, test_user, rows: list[dict], closing: str, closing_of_the_rows: str, candidate: bool
+) -> None:
+    async def fake_model(*, messages, model, **kwargs):
+        if "TRANSACTION ROWS EXTRACTION" in messages[0]["content"][0]["text"]:
+            return {**HEADER, "closing_balance": closing_of_the_rows, "transactions": rows}
+        return {**HEADER, "closing_balance": closing, "transactions": rows}
+
+    statement, finished, _ = await _read_pages(db, test_user, 1, fake_model)
+
+    assert finished.result_summary["auto_approve_candidate"] is candidate
+    assert (statement.validation_error is None) is candidate
 
 
 @pytest.mark.no_db

@@ -177,13 +177,13 @@ describe("StatementReviewPage", () => {
   });
 
   it("creates the account of a card statement as a liability that a person still classifies (#3508)", async () => {
-    const posted = mv.inlineAcc("Amex Credit Card");
+    const posted = mv.inlineAcc("Amex", "LIABILITY");
     renP();
     const create = await fBtn(R.createAcc);
     await act(async () => {});
     fireEvent.click(create);
     await wFor(() =>
-      eq(posted(), { name: "Amex Credit Card account", type: "LIABILITY", currency: "SGD" }),
+      eq(posted(), { name: "Amex account", type: "LIABILITY", currency: "SGD" }),
     );
   });
 

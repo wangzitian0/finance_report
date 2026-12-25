@@ -128,6 +128,8 @@ async def upload_statement(
     persist_exc: Exception | None = None
     async with maker() as db:
         try:
+            if not await _pkg.release_file_of_removed_statements(db, user_id, file_hash):
+                raise ConflictError("Duplicate statement upload")
             statement = await _pkg.create_uploading_statement(
                 db,
                 statement_id=statement_id,

@@ -39,6 +39,7 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     NAMED_BY_TAG,
+    TO_CONFIRM_TAG,
     PROCESSING_ACCOUNT_CODE,
     AccountLike,
     AccountNature,
@@ -393,6 +394,7 @@ async def _plan_entry_command(
     counter_account: AccountLike | None = None,
     split_accounts: Sequence[AccountLike] = (),
     named_by_person: bool = False,
+    to_confirm: bool = False,
 ) -> PlannedEntryCommand:
     if txn.user_id != user_id:
         raise ValidationFailedError("Transaction does not belong to user")
@@ -503,9 +505,10 @@ async def _plan_entry_command(
     bank_line = _line(bank_account.id, Direction.DEBIT if incoming else Direction.CREDIT, txn.amount)
     counter_direction = Direction.CREDIT if incoming else Direction.DEBIT
     counter_lines = [_line(leg.counter_account_id, counter_direction, leg.amount, leg.category) for leg in legs]
-    if named_by_person:
+    marks = {**({NAMED_BY_TAG: "person"} if named_by_person else {}), **({TO_CONFIRM_TAG: True} if to_confirm else {})}
+    if marks:
         for line in counter_lines:
-            line["tags"] = {**line.get("tags", {}), NAMED_BY_TAG: "person"}
+            line["tags"] = {**line.get("tags", {}), **marks}
     # Debits first.
     lines_data = [bank_line, *counter_lines] if incoming else [*counter_lines, bank_line]
     return PlannedEntryCommand(
@@ -660,6 +663,7 @@ class StatementEntryRequest:
     source_decision: TraceRecord
     source_type: JournalEntrySourceType
     named_by_person: bool = False
+    to_confirm: bool = False
 
 
 async def create_entries_from_txns(
@@ -694,6 +698,7 @@ async def create_entries_from_txns(
                 disposition=request.disposition,
                 counter_account=request.counter_account,
                 named_by_person=request.named_by_person,
+                to_confirm=request.to_confirm,
             )
             for request in requests
         ]

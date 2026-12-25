@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy import desc, or_, select, tuple_, update
@@ -610,14 +611,17 @@ async def confirm_reviewed_statement_envelope(
     source_parent = await trace_emitter.repository.get(TraceScope.tenant(user_id), source_record.source_trace_record_id)
     if source_parent is None:
         raise ValidationFailedError("Current source result audit anchor is unavailable")
-    trace_records = _build_review_trace_records(
-        user_id=user_id,
-        statement_id=statement.id,
-        source_result=source_result,
-        command=command,
-        source_parent=source_parent,
+    trace_records = await trace_emitter.emit_after_earlier(
+        partial(
+            _build_review_trace_records,
+            user_id=user_id,
+            statement_id=statement.id,
+            source_result=source_result,
+            command=command,
+            source_parent=source_parent,
+            occurred_at=datetime.now(UTC),
+        )
     )
-    await trace_emitter.emit_many(trace_records)
 
     envelope = ReviewedStatementEnvelope(
         user_id=user_id,
@@ -691,15 +695,16 @@ def _validate_command_against_source(
 
 
 def _build_review_trace_records(
+    supersedes: Mapping[TraceLineage, UUID | None],
     *,
     user_id: UUID,
     statement_id: UUID,
     source_result: StatementExtractionResult,
     command: ReviewedStatementEnvelopeCommand,
     source_parent: TraceRecord,
+    occurred_at: datetime,
 ) -> tuple[TraceRecord, ...]:
     execution_id = f"statement:{statement_id}:reviewed-envelope:{command.digest}"
-    occurred_at = datetime.now(UTC)
     target = VersionedTraceRef("reviewed_statement_envelope", str(source_result.result_id), command.digest)
     scope = TraceScope.tenant(user_id)
     operator = TraceRecord.observation(
@@ -732,20 +737,23 @@ def _build_review_trace_records(
         score=Ratio(Decimal("1")),
         reason_code="reviewed_envelope_invariants_satisfied",
     )
+    guard_policy, decision_policy = ReviewedEnvelopeInvariantTracePolicy(), ReviewedEnvelopeDecisionTracePolicy()
     guard = TraceRecord.decision(
         scope=scope,
         target=target,
-        policy=ReviewedEnvelopeInvariantTracePolicy(),
+        policy=guard_policy,
         execution_id=execution_id,
         occurred_at=occurred_at,
         parents=(invariant,),
+        supersedes_id=supersedes.get(TraceLineage.from_refs(target, guard_policy.assertion)),
     )
     decision = TraceRecord.decision(
         scope=scope,
         target=target,
-        policy=ReviewedEnvelopeDecisionTracePolicy(),
+        policy=decision_policy,
         execution_id=execution_id,
         occurred_at=occurred_at,
         parents=(source_parent, operator, guard),
+        supersedes_id=supersedes.get(TraceLineage.from_refs(target, decision_policy.assertion)),
     )
     return operator, invariant, guard, decision

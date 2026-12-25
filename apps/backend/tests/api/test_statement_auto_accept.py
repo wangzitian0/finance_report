@@ -24,6 +24,7 @@ from src.reconciliation.orm.classification import TransactionClassification
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
     Direction,
+    rows_to_confirm,
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
@@ -70,6 +71,10 @@ def _automatic_path(monkeypatch):
     monkeypatch.setattr(settings, "ai_api_key", "test-key")
 
 
+async def _to_confirm(db, user_id) -> list[str]:
+    return sorted(row.description for row in await rows_to_confirm(db, user_id))
+
+
 async def _install_and_classify(db, monkeypatch, statement, answers, *, fail: bool = False):
     model = _Model(answers, fail=fail)
     install_fake_model(monkeypatch, model.reply)
@@ -102,28 +107,42 @@ async def test_one_approval_posts_every_row_of_the_statement(client: AsyncClient
     )
 
     response = await client.post(f"/statements/{statement.id}/approvals")
-    assert response.status_code == 409 and (await db.execute(select(func.count(JournalEntry.id)))).scalar_one() == 0
-
-    fill_resp = await client.post(f"/statements/{statement.id}/approvals", json={"auto_fill_default_categories": True})
-    assert fill_resp.status_code == 200 and (
-        fill_resp.json()["status"],
-        fill_resp.json()["validation_error"],
-        fill_resp.json()["journal_entries_created"],
+    assert response.status_code == 200 and (
+        response.json()["status"],
+        response.json()["validation_error"],
+        response.json()["journal_entries_created"],
     ) == (BankStatementStatus.APPROVED.value, None, 4)
     for txn, expected in zip(
-        txns, ({"Income - Interest"}, {"Income - Other"}, {"Expense - Dining"}, {"General Expense (SGD)"})
+        txns, ({"Income - Interest"}, {"Income - Other"}, {"Expense - Dining"}, {"General Expense (SGD)"}), strict=True
     ):
         assert await counter_account_names(db, txn, bank.id) == expected
+    # The model answered 40 of 100, so nobody knows what the row is: the general account holds it, marked.
+    assert await _to_confirm(db, test_user.id) == ["Opaque"]
     assert set(
         (await db.execute(select(JournalEntry.source_type).where(JournalEntry.source_id.is_not(None)))).scalars()
-    ) == {JournalEntrySourceType.AUTO_PARSED, JournalEntrySourceType.USER_CONFIRMED}
+    ) == {JournalEntrySourceType.AUTO_PARSED}
 
 
 @pytest.mark.uc("UC-19")
-@pytest.mark.parametrize("case", ["outage", "setting_off", "observe"])
-async def test_outage_setting_off_and_observe_mode_do_not_post(
-    client: AsyncClient, db, test_user, monkeypatch, case: str
+async def test_an_approval_while_the_model_is_down_books_the_row_and_marks_it(
+    client: AsyncClient, db, test_user, monkeypatch
 ):
+    statement, bank = await create_statement_with_bank(db, test_user.id, "auto_outage", closing="85.00", confidence=70)
+    lunch = await add_txn(
+        db, statement, txn_date=date(2025, 1, 4), description="Lunch", amount=Decimal("15.00"), direction="OUT"
+    )
+    model = await _install_and_classify(db, monkeypatch, statement, {}, fail=True)
+
+    response = await client.post(f"/statements/{statement.id}/approvals")
+
+    assert (response.status_code, response.json()["journal_entries_created"], model.calls) == (200, 1, 1)
+    assert await counter_account_names(db, lunch, bank.id) == {"General Expense (SGD)"}
+    assert await _to_confirm(db, test_user.id) == ["Lunch"]
+
+
+@pytest.mark.uc("UC-19")
+@pytest.mark.parametrize("case", ["setting_off", "observe"])
+async def test_setting_off_and_observe_mode_do_not_post(client: AsyncClient, db, test_user, monkeypatch, case: str):
     if case == "setting_off":
         test_user.ai_settings = {"auto_accept_ai_suggestions": False}
     elif case == "observe":
@@ -134,25 +153,13 @@ async def test_outage_setting_off_and_observe_mode_do_not_post(
     desc, amt = ("Payment to GrabPay Wallet", Decimal("20.00")) if case == "observe" else ("Lunch", Decimal("15.00"))
     await add_txn(db, statement, txn_date=date(2025, 1, 4), description=desc, amount=amt, direction="OUT")
     await db.commit()
-    model = (
-        _Model({}, fail=True)
-        if case == "outage"
-        else _Model({"Payment to GrabPay Wallet": ("TRANSFER", 90)} if case == "observe" else {"Lunch": ("DINING", 66)})
-    )
-    install_fake_model(monkeypatch, model.reply)
-    if case == "outage":
-        await classify_statement_rows(db, statement)
-        await db.commit()
+    answers = {"Payment to GrabPay Wallet": ("TRANSFER", 90)} if case == "observe" else {"Lunch": ("DINING", 66)}
+    install_fake_model(monkeypatch, _Model(answers).reply)
 
     assert (err := await client.post(f"/statements/{statement.id}/approvals")).status_code == 409 and (
         await db.execute(select(JournalEntry.id).where(JournalEntry.source_id.is_not(None)))
     ).first() is None
-    if case == "outage":
-        assert (
-            model.calls == 1
-            and (await db.execute(select(Account.id).where(Account.name.like("General %")))).first() is None
-        )
-    elif case == "setting_off":
+    if case == "setting_off":
         assert err.json()["detail"] == "Economic review required: intent_missing"
     else:
         assert (await db.execute(select(ReconciliationMatch.id))).first() is None and (
@@ -278,7 +285,9 @@ async def test_high_confidence_statement_posts_when_parsed(db, test_user, monkey
     )
 
 
-async def test_leg_survives_review_stop_and_only_fill_posts_the_rest(client: AsyncClient, db, test_user, monkeypatch):
+async def test_a_row_without_an_answer_does_not_keep_the_transfer_out_of_the_books(
+    client: AsyncClient, db, test_user, monkeypatch
+):
     statement, bank = await create_statement_with_bank(
         db, test_user.id, "auto_leg_then_retry", closing="65.00", confidence=70
     )
@@ -297,31 +306,18 @@ async def test_leg_survives_review_stop_and_only_fill_posts_the_rest(client: Asy
         db, monkeypatch, statement, {"Payment to GrabPay Wallet": ("TRANSFER", 90), "Lunch": None}
     )
 
-    posted_sources = lambda: db.execute(select(JournalEntry.source_id).where(JournalEntry.source_id.is_not(None)))
-    assert (await client.post(f"/statements/{statement.id}/approvals")).status_code == 409
-    assert (await db.execute(select(func.count(ReconciliationMatch.id)))).scalar_one() == 0 and (
-        await posted_sources()
-    ).scalars().all() == []
-
     answering = _Model({"Payment to GrabPay Wallet": ("TRANSFER", 90), "Lunch": ("DINING", 66)})
     install_fake_model(monkeypatch, answering.reply)
-    retry = await client.post(f"/statements/{statement.id}/approvals")
-    assert (
-        retry.status_code == 409
-        and retry.json()["detail"].startswith("Economic review required:")
-        and answering.calls == 0
-        and (await posted_sources()).scalars().all() == []
-    )
-
-    response = await client.post(f"/statements/{statement.id}/approvals", json={"auto_fill_default_categories": True})
+    response = await client.post(f"/statements/{statement.id}/approvals")
     assert response.status_code == 200 and (response.json()["status"], response.json()["journal_entries_created"]) == (
         BankStatementStatus.APPROVED.value,
         2,
     )
     assert answering.calls == 0 and (await db.execute(select(func.count(ReconciliationMatch.id)))).scalar_one() == 1
-    assert sorted((await posted_sources()).scalars().all()) == sorted(
-        [wallet.id, lunch.id]
-    ) and await counter_account_names(db, lunch, bank.id) == {"General Expense (SGD)"}
+    posted = select(JournalEntry.source_id).where(JournalEntry.source_id.is_not(None))
+    assert sorted((await db.execute(posted)).scalars().all()) == sorted([wallet.id, lunch.id])
+    assert await counter_account_names(db, lunch, bank.id) == {"General Expense (SGD)"}
+    assert await _to_confirm(db, test_user.id) == ["Lunch"]
 
 
 async def test_corrected_suggestion_posts_as_manual_decision(client: AsyncClient, db, test_user, monkeypatch):
@@ -371,9 +367,7 @@ async def _async_proposals(txns, proposal):
     return [proposal for _ in txns]
 
 
-async def test_zero_confidence_and_generic_fallback_blocked_without_auto_fill(
-    client: AsyncClient, db, test_user
-) -> None:
+async def test_zero_confidence_and_generic_fallback_are_booked_and_marked(client: AsyncClient, db, test_user) -> None:
     statement, _bank = await create_statement_with_bank(
         db, test_user.id, "zero_conf_block", closing="85.00", confidence=80
     )
@@ -425,8 +419,8 @@ async def test_zero_confidence_and_generic_fallback_blocked_without_auto_fill(
     await db.commit()
 
     resp = await client.post(f"/statements/{statement.id}/approvals")
-    assert resp.status_code == 409
-    assert (await db.execute(select(func.count(JournalEntry.id)))).scalar_one() == 0
+    assert (resp.status_code, resp.json()["journal_entries_created"]) == (200, 2)
+    assert await _to_confirm(db, test_user.id) == ["Fallback Item", "Zero Conf Coffee"]
 
 
 async def test_card_liability_custody_and_investment_trade_anchor(

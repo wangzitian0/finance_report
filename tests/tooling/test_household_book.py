@@ -1048,7 +1048,12 @@ def test_the_form_preselects_only_an_account_that_shows_the_stated_number(
     accounts = {"items": [{**held, "currency": "SGD"}], "total": 1}
     household = _household(lambda request: httpx.Response(200, json=accounts))
 
-    assert household.preselected_account("dbs_savings", "SGD", number) == chosen
+    review = {
+        "currency": "SGD",
+        "account_last4": number,
+        "custody_account_type": "ASSET",
+    }
+    assert household.preselected_account("dbs_savings", review) == chosen
 
 
 @pytest.mark.parametrize(
@@ -1069,7 +1074,9 @@ def test_flagged_rows_are_answered_as_the_dialog_says(
         if request.method == "POST":
             posts.append(request.url.path)
             return httpx.Response(200, json={})
-        return httpx.Response(200, json={"other_statement_matches": [match]})
+        return httpx.Response(
+            200, json={"other_statement_matches": [match], "resolved": False}
+        )
 
     household = _household(product)
     household.sources["old"] = matched_account
@@ -1770,6 +1777,10 @@ def _card_product(answers: dict[str, httpx.Response]) -> httpx.MockTransport:
             return httpx.Response(200, json={"items": [], "total": 0})
         if path.endswith("/review"):
             return httpx.Response(200, json={"account_id": None, "currency": "SGD"})
+        if path.endswith("/conflicts"):
+            return httpx.Response(
+                200, json={"other_statement_matches": [], "resolved": False}
+            )
         if path.endswith("/approvals"):
             approved.append(True)
         status = "approved" if approved else "parsed"

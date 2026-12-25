@@ -1,4 +1,5 @@
-import { beforeEach, describe, it, vi } from "vitest";
+import { screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LowConfidenceReviewModal } from "@/components/statements/StatementReview";
 import { PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
 import * as F from "./helpers/statementTestFixtures";
@@ -31,6 +32,26 @@ describe("LowConfidenceReviewModal", () => {
     hasC(toast, L.ok, "success"); cN(onSuccess, 1); cN(onClose, 1);
     await F.wEn(L.save); clk(L.save); await F.wFor(() => txtIs(F.alrt(), L.dbErr)); hasC(toast, L.dbErr, "error");
     await F.wEn(L.save); await selOpt(sel(), ""); sub(sel()); txtIs(await F.fAlrt(), L.emptyErr); cN(api, 2);
+  });
+
+  it("books a card repayment on the card that the person names", async () => {
+    const accounts = [["card-1", "Citi Card", "SGD"], ["card-2", "Amex Dollar", "USD"]].map(([id, name, currency]) => ({ id, name, currency }));
+    api.mockImplementation(async (operation: string) => (operation === "list_accounts_accounts_get" ? { items: accounts, total: 2 } : { id: "e1" }));
+    const onSuccess = vi.fn(); ren(M({ onSuccess }));
+    await selOpt(sel(), "CARD_REPAYMENT");
+    const card = await screen.findByLabelText("Which card (optional)") as HTMLSelectElement;
+    expect([...card.options].map((option) => option.text)).toEqual(["Find it from my other statements", "Citi Card"]);
+
+    await selOpt(card, "card-1"); clk(L.save); await F.wFor(() => cN(onSuccess, 1));
+
+    expect(api).toHaveBeenCalledWith("submit_unmatched_reviewed_disposition_reconciliation_unmatched__txn_id__reviewed_dispositions_post", {
+      path: { txn_id: "txn-123" },
+      body: { intent: "card_repayment", counter_account_id: "card-1", rationale: "Statement review" },
+    });
+    expect(api).not.toHaveBeenCalledWith(F.OP.CORR, expect.anything());
+    // No card named: the books look for it.
+    await F.wEn(L.save); await selOpt(card, ""); clk(L.save); await F.wFor(() => cN(onSuccess, 2));
+    expect(api).toHaveBeenCalledWith(F.OP.CORR, { body: { transaction_id: "txn-123", corrected_category: "CARD_REPAYMENT" } });
   });
 
   it("in-flight, Ask AI, Escape, IN chips", () => F.lowModalCloseFlow(api as never, toast, push, M, PENDING_CHAT_PROMPT_KEY));

@@ -87,22 +87,10 @@ pytestmark = pytest.mark.integration
     reason="The journey ends with one transfer leg that no other leg pairs. It books a USD line with no market rate: "
     "the cash flow refuses the period, and the balance sheet answers with the USD account as 0.00, unbalanced, with a warning",
 )
-async def test_s1_review_required_unclassified_card_and_sequential_transfer_clearing(
-    db: AsyncSession, test_user
-) -> None:
-    """S1/S2: REVIEW_REQUIRED atomicity, UNCLASSIFIED auto-fill block, card LIABILITY, and ±2d FX clearing."""
+async def test_s1_unclassified_card_and_sequential_transfer_clearing(db: AsyncSession, test_user) -> None:
+    """S1/S2: UNCLASSIFIED auto-fill block, card LIABILITY, and ±2d FX clearing."""
     uid = test_user.id
 
-    # (a) Unconfirmed transfer blocks statement posting atomically (0 posted JournalEntry rows).
-    stmt, _bank = await create_statement_with_bank(db, uid, "seam_s1_review_req", closing="75.00", confidence=90)
-    txn_transfer = await add_txn(
-        db,
-        stmt,
-        txn_date=date(2026, 2, 10),
-        description="WIRE TO BROKERAGE",
-        amount=Decimal("25.00"),
-        direction="OUT",
-    )
     rule = ClassificationRule(
         user_id=uid,
         created_by=uid,
@@ -114,35 +102,8 @@ async def test_s1_review_required_unclassified_card_and_sequential_transfer_clea
     )
     db.add(rule)
     await db.flush()
-    db.add(
-        TransactionClassification(
-            atomic_txn_id=txn_transfer.id,
-            rule_version_id=rule.id,
-            account_id=None,
-            confidence_score=95,
-            status=ClassificationStatus.DRAFT,
-            tags={"category": "TRANSFER"},
-        )
-    )
-    await db.flush()
-    approved_stmt, approved_txns = await approve_statement_with_transactions(db, stmt.id, uid)
 
-    async def _no_exclusions(_db, _ids):
-        return set()
-
-    from dataclasses import replace
-
-    outcome = await auto_create_posted_entries_for_statement(
-        db,
-        approved_stmt,
-        uid,
-        dependencies=replace(posting_dependencies(), transfer_exclusions=_no_exclusions),
-        transactions=approved_txns,
-    )
-    assert (outcome.status, outcome.created_count) == (StatementPostingStatus.REVIEW_REQUIRED, 0)
-    assert list((await db.execute(select(JournalEntry.id).where(JournalEntry.user_id == uid))).scalars()) == []
-
-    # (b) DispositionPolicy blocks UNCLASSIFIED/confidence=0 machine proposals, and non-PnL TRANSFER never leaks to Expense.
+    # (a) DispositionPolicy blocks UNCLASSIFIED/confidence=0 machine proposals, and non-PnL TRANSFER never leaks to Expense.
     zero_policy = DispositionPolicy(version="disposition-v1-accept-any-score", authoritative_threshold=Decimal("0"))
     policy_txn = StatementTransaction(
         transaction_id=uuid4(),
@@ -205,7 +166,7 @@ async def test_s1_review_required_unclassified_card_and_sequential_transfer_clea
     )
     assert is_before_card["net_income"] == Decimal("0.00")
 
-    # (c) Credit card LIABILITY statement increases Liabilities/Expenses, keeping Cash Asset = 0.00.
+    # (b) Credit card LIABILITY statement increases Liabilities/Expenses, keeping Cash Asset = 0.00.
     card_liab = await AccountFactory.create_async(
         db, user_id=uid, name="Citi Visa", code="2100", type=AccountType.LIABILITY
     )
@@ -238,7 +199,7 @@ async def test_s1_review_required_unclassified_card_and_sequential_transfer_clea
     assert bs_card["total_liabilities"] == Decimal("620.00")
     assert bs_card["net_income"] == Decimal("-120.00")
 
-    # (d) Sequential Bank A (USD, day 20) -> 1199 -> Bank B (SGD, day 22, different description) pairs & clears 1199.
+    # (c) Sequential Bank A (USD, day 20) -> 1199 -> Bank B (SGD, day 22, different description) pairs & clears 1199.
     fx_user = await UserFactory.create_async(db)
     fx_uid = fx_user.id
     usd_bank = await AccountFactory.create_async(

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
+from types import MappingProxyType
 from uuid import UUID
 
 from src.audit import (
@@ -15,6 +17,8 @@ from src.audit import (
     TraceCausality,
     TraceDecisionOutcome,
     TraceDecisionPolicyRegistry,
+    TraceEmitter,
+    TraceLineage,
     TraceRecord,
     TraceResult,
     TraceScope,
@@ -158,6 +162,7 @@ def build_multi_caliber_extraction_traces(
     execution_id: str,
     occurred_at: datetime,
     caliber_results: Sequence[StatementExtractionResult] = (),
+    supersedes: Mapping[TraceLineage, UUID | None] = MappingProxyType({}),
 ) -> tuple[tuple[TraceRecord, ...], TraceRecord, dict[UUID, TraceRecord]]:
     """Build TraceRecords for multi-caliber observations folded monotonically into one promotion decision."""
     scope = TraceScope.tenant(user_id)
@@ -201,25 +206,51 @@ def build_multi_caliber_extraction_traces(
         score=Ratio(Decimal("1")),
         reason_code="result_schema_and_digest_valid",
     )
+    integrity_policy, promotion_policy = ExtractionInvariantTracePolicy(), ExtractionPromotionTracePolicy()
     integrity_dec = TraceRecord.decision(
         scope=scope,
         target=target,
-        policy=ExtractionInvariantTracePolicy(),
+        policy=integrity_policy,
         execution_id=execution_id,
         occurred_at=occurred_at,
         parents=(integrity_obs,),
+        supersedes_id=supersedes.get(TraceLineage.from_refs(target, integrity_policy.assertion)),
     )
     promotion_parents = (*caliber_observations, integrity_dec) if caliber_observations else (result_obs, integrity_dec)
     promotion_dec = TraceRecord.decision(
         scope=scope,
         target=target,
-        policy=ExtractionPromotionTracePolicy(),
+        policy=promotion_policy,
         execution_id=execution_id,
         occurred_at=occurred_at,
         parents=promotion_parents,
+        supersedes_id=supersedes.get(TraceLineage.from_refs(target, promotion_policy.assertion)),
     )
     all_records = (*caliber_observations, result_obs, integrity_obs, integrity_dec, promotion_dec)
     return all_records, result_obs, caliber_obs_by_result_id
+
+
+async def emit_extraction_traces(
+    emitter: TraceEmitter,
+    result: StatementExtractionResult,
+    *,
+    user_id: UUID,
+    statement_id: UUID,
+    occurred_at: datetime,
+    caliber_results: Sequence[StatementExtractionResult] = (),
+) -> tuple[TraceRecord, dict[UUID, TraceRecord]]:
+    """Record the reading. A file that was removed and comes back is read as before, for another statement."""
+    build = partial(
+        build_multi_caliber_extraction_traces,
+        result,
+        user_id=user_id,
+        execution_id=f"statement:{statement_id}:result:{result.result_id}",
+        occurred_at=occurred_at,
+        caliber_results=caliber_results,
+    )
+    await emitter.emit_after_earlier(lambda supersedes: build(supersedes=supersedes)[0])
+    _, result_observation, caliber_observations = build()
+    return result_observation, caliber_observations
 
 
 def build_extraction_trace_records(

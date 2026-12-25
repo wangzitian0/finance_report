@@ -31,9 +31,9 @@ from src.extraction import (
     create_statement_account_from_confirmation,
     create_uploading_statement,
     current_reviewed_statement_envelope,
+    custody_account_type_of,
     fail_run,
     find_other_account_statement_matches,
-    find_statement_review_conflicts,
     get_account_statement_coverage,
     statements_of_one_history,
     get_active_statement_by_id,
@@ -53,6 +53,7 @@ from src.extraction import (
     resolve_statement_posting_account,
     resolve_statement_transactions,
     resolve_uploaded_document as _resolve_uploaded_document,
+    release_file_of_removed_statements,
     retire_statement,
     start_user_classify_run,
     start_user_extract_run,
@@ -60,7 +61,7 @@ from src.extraction import (
     track_parse_task as _track_task,
     validate_balance_chain,
 )
-from src.ledger import account_service
+from src.ledger import account_service, rows_to_confirm
 from src.observability import ErrorIds, ensure_request_id, get_logger, safe_error_message
 from src.platform import ContentTooLargeError, ResourceNotFoundError
 from src.reconciliation import (
@@ -135,8 +136,19 @@ async def _compose_statement_response(
 ) -> BankStatementResponse:
     uploaded_document = await _resolve_uploaded_document(db, statement, user_id)
     transactions = await resolve_statement_transactions(db, statement)
-    suggestions = await classification_suggestions(db, [t.id for t in transactions])
-    return compose_statement_response(statement, uploaded_document, transactions, suggestions=suggestions)
+    row_ids = [t.id for t in transactions]
+    return compose_statement_response(
+        statement,
+        uploaded_document,
+        transactions,
+        suggestions=await classification_suggestions(db, row_ids),
+        to_confirm=await _to_confirm(db, user_id, row_ids),
+    )
+
+
+async def _to_confirm(db: AsyncSession, user_id: UUID, row_ids: list[UUID]) -> set[UUID]:
+    """The rows of these that are in the books with a category that nobody is sure of."""
+    return {row.row_id for row in await rows_to_confirm(db, user_id, row_ids=row_ids)} if row_ids else set()
 
 
 async def _get_statement_or_404(db: AsyncSession, statement_id: UUID, user_id: UUID) -> StatementSummaryView:
@@ -291,11 +303,11 @@ __all__ = [
     "create_statement_run",
     "create_uploading_statement",
     "current_reviewed_statement_envelope",
+    "custody_account_type_of",
     "delete_statement",
     "ensure_request_id",
     "fail_run",
     "find_other_account_statement_matches",
-    "find_statement_review_conflicts",
     "get_account_statement_coverage",
     "statements_of_one_history",
     "get_active_statement_by_id",
@@ -332,6 +344,7 @@ __all__ = [
     "resolve_statement_conflicts",
     "resolve_statement_posting_account",
     "resolve_statement_transactions",
+    "release_file_of_removed_statements",
     "retire_statement",
     "review",
     "router",

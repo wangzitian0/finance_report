@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -78,6 +78,9 @@ class AtomicTransactionResponse(BaseModel):
     proposed_category: TransactionCategory | None = None
     confidence_score: int | None = None
     confidence_tier: Literal["HIGH", "MEDIUM", "LOW"] | None = None
+    to_confirm: bool = Field(
+        default=False, description="The row is in the books with a category that nobody is sure of."
+    )
     created_at: datetime
     updated_at: datetime
     model_config = ConfigDict(from_attributes=True)
@@ -89,6 +92,7 @@ class AtomicTransactionResponse(BaseModel):
         statement_id: UUID | None = None,
         suggestion: ClassificationSuggestion | None = None,
         source_row: int | None = None,
+        to_confirm: bool = False,
     ) -> AtomicTransactionResponse:
         category: TransactionCategory | None = None
         confidence_score: int | None = None
@@ -100,7 +104,9 @@ class AtomicTransactionResponse(BaseModel):
                 category = None
             confidence_score = 100 if suggestion.corrected else suggestion.confidence
             confidence_tier = (
-                "HIGH"
+                "LOW"
+                if to_confirm
+                else "HIGH"
                 if suggestion.corrected or suggestion.applied or confidence_score >= 85
                 else "MEDIUM"
                 if confidence_score >= 60
@@ -121,6 +127,7 @@ class AtomicTransactionResponse(BaseModel):
             proposed_category=category,
             confidence_score=confidence_score,
             confidence_tier=confidence_tier,
+            to_confirm=to_confirm,
             created_at=txn.created_at,
             updated_at=txn.updated_at,
         )
@@ -243,6 +250,7 @@ def compose_statement_response(
     uploaded_document: UploadedDocumentView | None,
     atomic_txns: Sequence[AtomicTransactionView],
     suggestions: Mapping[UUID, ClassificationSuggestion] | None = None,
+    to_confirm: Collection[UUID] = (),
 ) -> BankStatementResponse:
     base_item = compose_statement_list_item_response(summary, uploaded_document)
     raw_quarantined = (getattr(summary, "extraction_metadata", None) or {}).get("quarantined_transactions")
@@ -259,6 +267,7 @@ def compose_statement_response(
                 summary.id,
                 suggestion=suggestions.get(txn.id) if suggestions else None,
                 source_row=getattr(txn, "source_row", idx + 1),
+                to_confirm=txn.id in to_confirm,
             )
             for idx, txn in enumerate(atomic_txns)
         ],
@@ -427,6 +436,8 @@ class StatementReviewResponse(BankStatementResponse):
     source_result_digest: str | None = None
     source_missing_facts: list[str] = default_list()
     source_envelope_reviewable: bool = False
+    #: The type of the account that the statement is of: a liability for a card, else an asset.
+    custody_account_type: Literal["ASSET", "LIABILITY"] = "ASSET"
     reviewed_envelope: ReviewedStatementEnvelopeResponse | None = None
     caliber_observations: list[CaliberObservationResponse] = default_list()
     caliber_reconciliation: CaliberReconciliationResponse | None = None
@@ -458,14 +469,6 @@ class Stage1ApprovalResponse(BaseModel):
     journal_entries_created: int = 0
 
 
-class ReviewConflictCandidate(BaseModel):
-    id: UUID
-    txn_date: date
-    description: str
-    amount: Decimal
-    direction: str
-
-
 class OtherStatementMatchResponse(BaseModel):
     """An approved statement of another account whose rows equal the rows of this statement (#2917)."""
 
@@ -476,8 +479,6 @@ class OtherStatementMatchResponse(BaseModel):
 
 
 class ReviewConflictsResponse(BaseModel):
-    duplicates: list[ReviewConflictCandidate] = default_list()
-    transfer_pairs: list[ReviewConflictCandidate] = default_list()
     other_statement_matches: list[OtherStatementMatchResponse] = default_list()
     resolved: bool = False
 

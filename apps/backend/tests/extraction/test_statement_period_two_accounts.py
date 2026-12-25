@@ -30,7 +30,6 @@ from src.extraction.base.result import (
     StatementSourceType,
 )
 from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
-from src.extraction.extension.statement_validation import find_statement_review_conflicts
 from src.extraction.extension.statement_workflow import approve_statement_workflow
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import STAGE1_CONFLICT_RESOLUTION_META_KEY, StatementSummary
@@ -318,25 +317,6 @@ async def test_an_envelope_that_changes_account_currency_or_period_ends_the_conf
     _apply_envelope_to_statement(statement, SimpleNamespace(**facts))
 
     assert (statement.stage1_conflicts_resolved_at is not None) is kept
-
-
-@pytest.mark.uc("UC-15")
-async def test_multi_row_duplicates_and_transfer_pairs_are_all_flagged_once():
-    """#2966: 3+ identical rows or asymmetric multi-row transfer pairs are each flagged once."""
-    d = date(2025, 1, 15)
-    t1 = AtomicTransaction(txn_date=d, description="Coffee", amount=Decimal("10.00"), direction="OUT")
-    t2 = AtomicTransaction(txn_date=d, description="Coffee", amount=Decimal("10.00"), direction="OUT")
-    t3 = AtomicTransaction(txn_date=d, description="Coffee", amount=Decimal("10.00"), direction="OUT")
-    duplicates, transfer_pairs = find_statement_review_conflicts([t1, t2, t3])
-    assert duplicates == [t1, t2, t3]
-    assert transfer_pairs == []
-
-    p1 = AtomicTransaction(txn_date=d, description="In 1", amount=Decimal("250.00"), direction="IN")
-    p2 = AtomicTransaction(txn_date=d, description="In 2", amount=Decimal("250.00"), direction="IN")
-    p3 = AtomicTransaction(txn_date=d, description="Out 1", amount=Decimal("250.00"), direction="OUT")
-    duplicates2, transfer_pairs2 = find_statement_review_conflicts([p1, p2, p3])
-    assert duplicates2 == []
-    assert transfer_pairs2 == [p1, p2, p3]
 
 
 async def test_resolve_statement_conflicts_guards_status_digest_and_persists_sibling_ids(

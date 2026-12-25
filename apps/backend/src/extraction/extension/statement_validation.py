@@ -509,11 +509,6 @@ async def acquire_user_statement_approval_lock(db: AsyncSession, user_id: UUID) 
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
 
 
-def _has_unresolved_statement_conflicts(transactions: list[AtomicTransaction]) -> bool:
-    duplicates, transfer_pairs = find_statement_review_conflicts(transactions)
-    return bool(duplicates or transfer_pairs)
-
-
 # A month that is approved on one account and uploaded again on another account of the user posts each row twice:
 # the row identity holds the account, so no unique key sees it (#2917). These two numbers define "the same month".
 # The share is of the statement with fewer rows: a quarter that holds an approved month matches too.
@@ -734,10 +729,6 @@ async def _raise_if_statement_conflicts_unresolved(
     current_result_digest: str | None = None,
 ) -> None:
     conflicts_confirmed = conflict_resolution_is_current(statement, current_result_digest)
-    if (not conflicts_confirmed) and _has_unresolved_statement_conflicts(transactions):
-        raise ValidationFailedError(
-            "Cannot approve statement while unresolved duplicate or transfer-pair candidates remain"
-        )
     matches = await find_other_account_statement_matches(db, statement, transactions)
     unconfirmed = matches if not conflicts_confirmed else other_account_matches_not_confirmed(statement, matches)
     for match in unconfirmed:
@@ -892,33 +883,3 @@ async def resolve_statement_conflicts(
     statement.extraction_metadata = meta
     await db.flush()
     return statement
-
-
-def find_statement_review_conflicts(
-    transactions: list[AtomicTransaction],
-) -> tuple[list[AtomicTransaction], list[AtomicTransaction]]:
-    """Identify duplicate and opposite-direction transfer-pair candidates within a statement."""
-    dup_groups: dict[tuple[Any, ...], list[AtomicTransaction]] = {}
-    transfer_groups: dict[tuple[Any, ...], list[AtomicTransaction]] = {}
-    for txn in transactions:
-        direction = _direction_val(txn.direction)
-        balance_key = None if txn.balance_after is None else txn.balance_after.normalize()
-        dedup_key = (txn.txn_date, txn.description.casefold(), txn.amount.copy_abs(), direction, balance_key)
-        dup_groups.setdefault(dedup_key, []).append(txn)
-
-        transfer_key = (txn.txn_date, txn.amount.copy_abs())
-        transfer_groups.setdefault(transfer_key, []).append(txn)
-
-    duplicate_ids: set[int] = set()
-    for group in dup_groups.values():
-        if len(group) > 1:
-            duplicate_ids.update(id(txn) for txn in group)
-
-    transfer_ids: set[int] = set()
-    for group in transfer_groups.values():
-        if len({_direction_val(txn.direction) for txn in group}) > 1:
-            transfer_ids.update(id(txn) for txn in group)
-
-    duplicates = [txn for txn in transactions if id(txn) in duplicate_ids]
-    transfer_pairs = [txn for txn in transactions if id(txn) in transfer_ids]
-    return duplicates, transfer_pairs

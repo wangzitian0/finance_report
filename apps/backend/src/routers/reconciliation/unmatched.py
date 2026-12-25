@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 
 import src.routers.reconciliation as _pkg
-from src.composition import compose_reviewed_disposition_dependencies, settle_transfers
+from src.composition import compose_decision_callbacks, compose_reviewed_disposition_dependencies
 from src.deps import Ctx, Pagination, ReadCtx
 from src.observability import log_financial_mutation
 from src.reconciliation import (
@@ -14,6 +14,7 @@ from src.reconciliation import (
     ReviewedSplitCommand,
     apply_reconciliation_adjustment,
     build_entry_summary,
+    decide_row,
     detect_anomalies,
     get_owned_adjustment_account,
     get_owned_reconciliation_transaction,
@@ -21,7 +22,6 @@ from src.reconciliation import (
     list_pending_processing_transfers_page,
     list_unmatched_transactions_page,
     load_journal_entry_summary_by_id,
-    submit_reviewed_disposition,
 )
 from src.schemas.reconciliation import (
     AnomalyResponse,
@@ -65,7 +65,7 @@ async def submit_unmatched_reviewed_disposition(
     *,
     ctx: Ctx,
 ) -> JournalEntrySummary:
-    """Post one unmatched source transaction from explicit reviewed economic meaning."""
+    """Post a source transaction as a person names it, in place of the entry that the books have for it."""
     db, user_id = ctx.db, ctx.user_id
     command: ReviewedDispositionCommand | ReviewedSplitCommand
     if payload.legs is not None:
@@ -87,15 +87,15 @@ async def submit_unmatched_reviewed_disposition(
             rationale=payload.rationale,
         )
     base_currency = await ctx.get_base_currency()
-    entry = await submit_reviewed_disposition(
+    entry = await decide_row(
         db,
         transaction_id=txn_id,
         user_id=user_id,
         command=command,
         dependencies=compose_reviewed_disposition_dependencies(db),
         base_currency=base_currency,
+        **compose_decision_callbacks(),
     )
-    await settle_transfers(db, user_id, base_currency=base_currency)
     response = JournalEntrySummary.model_validate(
         await load_journal_entry_summary_by_id(db, entry.id), from_attributes=True
     )

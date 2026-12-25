@@ -104,8 +104,9 @@ function ReportsReadinessCockpit({
   packageHref: string;
 }) {
   const coverage = readiness?.input_coverage;
-  const unprovenInputCount = coverage?.unproven_input_count ?? 0;
   const blockers = readiness?.blockers ?? [];
+  const toConfirmCount = blockers.find((b) => b.code === "transactions_to_confirm")?.count ?? 0;
+  const unprovenInputCount = (coverage?.unproven_input_count ?? 0) + toConfirmCount;
 
   if (loadState === "error") {
     return (

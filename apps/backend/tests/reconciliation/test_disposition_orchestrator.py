@@ -22,17 +22,27 @@ from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import (
     AccountType,
     Direction,
+    rows_to_confirm,
 )
 from src.ledger.orm.account import Account
-from src.ledger.orm.journal import JournalLine
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.reconciliation import (
     orchestrate_statement_disposition,
 )
 
 
-async def test_low_confidence_classification_routes_to_stage2_review_instead_of_misc_expense(
-    db: AsyncSession, test_user
-) -> None:
+async def _counter_account(db: AsyncSession, txn: AtomicTransaction, bank: Account) -> str:
+    return (
+        await db.execute(
+            select(Account.name)
+            .join(JournalLine, JournalLine.account_id == Account.id)
+            .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
+            .where(JournalEntry.source_id == txn.id, Account.id != bank.id)
+        )
+    ).scalar_one()
+
+
+async def test_a_low_score_is_booked_in_general_and_marked(db: AsyncSession, test_user) -> None:
     bank_acc = Account(
         user_id=test_user.id,
         name="DBS Savings *4321",
@@ -40,14 +50,7 @@ async def test_low_confidence_classification_routes_to_stage2_review_instead_of_
         currency="SGD",
         is_active=True,
     )
-    misc_acc = Account(
-        user_id=test_user.id,
-        name="Miscellaneous Expense",
-        type=AccountType.EXPENSE,
-        currency="SGD",
-        is_active=True,
-    )
-    db.add_all([bank_acc, misc_acc])
+    db.add(bank_acc)
     await db.flush()
 
     stmt = StatementSummary(
@@ -96,8 +99,8 @@ async def test_low_confidence_classification_routes_to_stage2_review_instead_of_
             id=uuid4(),
             atomic_txn_id=txn.id,
             rule_version_id=rule.id,
-            account_id=misc_acc.id,
-            confidence_score=45,  # < 60: must NEVER auto-book into Miscellaneous Expense
+            confidence_score=45,  # < 60: nobody is sure
+            tags={"category": "DINING"},
             status=ClassificationStatus.APPLIED,
         )
     )
@@ -113,11 +116,12 @@ async def test_low_confidence_classification_routes_to_stage2_review_instead_of_
         preloaded_bank_account=bank_acc,
         base_currency="SGD",
     )
-    assert outcome.status.value == "review_required"
-    assert any("low_confidence" in reason for reason in outcome.review_reasons)
+    assert (outcome.status.value, outcome.created_count) == ("posted", 1)
+    assert [row.row_id for row in await rows_to_confirm(db, test_user.id)] == [txn.id]
+    assert await _counter_account(db, txn, bank_acc) == "General Expense (SGD)"
 
 
-async def test_unscored_classification_fails_closed_to_stage2_review(db: AsyncSession, test_user) -> None:
+async def test_a_suggestion_without_a_score_is_not_taken(db: AsyncSession, test_user) -> None:
     bank_acc = Account(
         user_id=test_user.id, name="DBS Unscored *1111", type=AccountType.ASSET, currency="SGD", is_active=True
     )
@@ -191,5 +195,6 @@ async def test_unscored_classification_fails_closed_to_stage2_review(db: AsyncSe
         preloaded_bank_account=bank_acc,
         base_currency="SGD",
     )
-    assert outcome.status.value == "review_required"
-    assert any("low_confidence_requires_stage2_review" in reason for reason in outcome.review_reasons)
+    assert (outcome.status.value, outcome.created_count) == ("posted", 1)
+    assert [row.row_id for row in await rows_to_confirm(db, test_user.id)] == [txn.id]
+    assert await _counter_account(db, txn, bank_acc) == "General Expense (SGD)"

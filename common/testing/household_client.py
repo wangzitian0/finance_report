@@ -320,12 +320,11 @@ class _Household:
             return self.account_ids[key]
         return None
 
-    def preselected_account(self, key: str, currency: str, number: str | None) -> str | None:
+    def preselected_account(self, key: str, review: dict[str, Any]) -> str | None:
         """The account the form for the source facts selects by itself, as the page does."""
-        account = self.ledger.accounts[key]
-        matches = [a for a in self.pages("/accounts") if a["currency"] == currency]
-        expected_type = "LIABILITY" if account.card else "ASSET"
-        matches = [a for a in matches if a["type"] == expected_type] or matches
+        account, number = self.ledger.accounts[key], review.get("account_last4")
+        matches = [a for a in self.pages("/accounts") if a["currency"] == review["currency"]]
+        matches = [a for a in matches if a["type"] == review["custody_account_type"]] or matches
         named = [a for a in matches if account.institution.lower() in a["name"].lower()]
         if number:  # only an account that shows the number that the statement states
             named = [a for a in named if _carries_account_number(a["name"], number)]
@@ -335,23 +334,17 @@ class _Household:
         return matches[0]["id"] if len(matches) == 1 else None
 
     def flagged_rows(self, source: Statement, base: str) -> str:
-        """Answer the "possible duplicates" dialog. A non-empty answer ends the review.
+        """Answer the dialog about rows that an approved statement of another account holds.
 
-        The dialog selects nothing by itself. Its one forward button says the rows are different
-        transactions. For rows that an approved statement of another account holds, it says to
-        reject the statement if that is the same account; the household knows whether it is.
+        A non-empty answer ends the review. The dialog says to reject the statement if that is the same
+        account; the household knows whether it is. Its one forward button says that it is not.
         """
         conflicts = self.get(f"{base}/conflicts")
-        kinds = [k for k in ("duplicates", "transfer_pairs", "other_statement_matches") if conflicts.get(k)]
-        if not kinds or conflicts.get("resolved"):
+        matches = conflicts["other_statement_matches"]
+        if not matches or conflicts["resolved"]:
             return ""
-        for kind in kinds:
-            self.books.steps[f"flagged: {kind.replace('_', ' ')}"] += 1
-        same_account = any(
-            self.sources.get(match["statement_id"]) == source.account
-            for match in conflicts.get("other_statement_matches") or []
-        )
-        if same_account:
+        self.books.steps["flagged: other statement matches"] += 1
+        if any(self.sources.get(match["statement_id"]) == source.account for match in matches):
             self.books.steps["rejected as the same account"] += 1
             _ok(self.client.post(f"{base}/rejections", json={"notes": "The same account."}), "POST rejections")
             return "rejected: an approved statement of the same account holds its rows"
@@ -499,7 +492,7 @@ class _Household:
             chosen = (
                 chosen
                 or review.get("account_id")
-                or self.preselected_account(source.account, review["currency"], review.get("account_last4"))
+                or self.preselected_account(source.account, review)
                 or self.create_account(source.account)
             )
             self.books.steps["source facts confirmed"] += 1

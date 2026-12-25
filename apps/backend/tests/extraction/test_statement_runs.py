@@ -671,7 +671,7 @@ async def test_non_split_parse_documents_runs_without_db_session(db, db_engine, 
         extraction_service_factory=NonSplitService,
         posting_dependencies=compose_statement_posting_dependencies(),
         brokerage_router=no_router,
-        trace_emitter_factory=lambda _db: SimpleNamespace(emit_many=lambda *_a, **_kw: asyncio.sleep(0)),
+        trace_emitter_factory=lambda _db: SimpleNamespace(emit_after_earlier=lambda _build: asyncio.sleep(0)),
         clock=lambda: 0.0,
         sleep=lambda _d: asyncio.sleep(0),
     )

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Body
 
 import src.routers.statements as _pkg
 from src.deps import Ctx, ReadCtx
-from src.extraction import AtomicTransactionView, ReviewedStatementEnvelopeCommand, RunHints, StatementSummaryView
+from src.extraction import ReviewedStatementEnvelopeCommand, RunHints, StatementSummaryView
 from src.platform import PreconditionFailedError, ServiceUnavailableError
 from src.runtime import StorageError
 from src.schemas import BankStatementResponse, StatementDecisionRequest
@@ -23,7 +23,6 @@ from src.schemas.extraction import (
     CaliberReconciliationResponse,
     OtherStatementMatchResponse,
     ResolveConflictsRequest,
-    ReviewConflictCandidate,
     ReviewedStatementEnvelopeRequest,
     ReviewedStatementEnvelopeResponse,
     ReviewConflictsResolveResponse,
@@ -162,8 +161,14 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
         statement.extraction_metadata if isinstance(statement.extraction_metadata, dict) else None,
     )
 
-    suggestions = await _pkg.classification_suggestions(db, [t.id for t in transactions]) if transactions else {}
-    base_response = compose_statement_response(statement, uploaded_document, transactions, suggestions=suggestions)
+    row_ids = [t.id for t in transactions]
+    base_response = compose_statement_response(
+        statement,
+        uploaded_document,
+        transactions,
+        suggestions=await _pkg.classification_suggestions(db, row_ids) if row_ids else {},
+        to_confirm=await _pkg._to_confirm(db, user_id, row_ids),
+    )
     source_missing_facts = list(source_result.missing_required_facts) if source_result is not None else []
     merged_issue_codes = list(base_response.issue_codes)
     if source_missing_facts:
@@ -193,6 +198,11 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
         reviewed_envelope=_envelope_response(reviewed_envelope, source_result_digest or "")
         if reviewed_envelope is not None
         else None,
+        custody_account_type=(
+            await _pkg.custody_account_type_of(
+                db, statement, filename=uploaded_document.original_filename if uploaded_document else None
+            )
+        ).value,
         balance_validation_result=BalanceValidationResult.model_validate(validation_result),
         caliber_observations=caliber_observations,
         caliber_reconciliation=caliber_reconciliation,
@@ -294,21 +304,11 @@ async def reject_statement_stage1(
 
 @router.get("/{statement_id}/conflicts", response_model=ReviewConflictsResponse)
 async def get_review_conflicts(statement_id: UUID, ctx: ReadCtx) -> ReviewConflictsResponse:
-    """Return duplicate and transfer-pair candidates for a statement."""
+    """Return the approved statements of other accounts that hold the rows of this one."""
     db, user_id = ctx.db, ctx.user_id
     statement = await _pkg._get_statement_or_404(db, statement_id, user_id)
     transactions = await _pkg.resolve_statement_transactions(db, statement)
 
-    def _candidate(txn: AtomicTransactionView) -> ReviewConflictCandidate:
-        return ReviewConflictCandidate(
-            id=txn.id,
-            txn_date=txn.txn_date,
-            description=txn.description,
-            amount=txn.amount,
-            direction=txn.direction.value if hasattr(txn.direction, "value") else str(txn.direction),
-        )
-
-    duplicates, transfer_pairs = _pkg.find_statement_review_conflicts(transactions)
     other_matches = await _pkg.find_other_account_statement_matches(db, statement, transactions)
     current_result = (
         await _pkg.get_current_statement_extraction_result(
@@ -319,8 +319,6 @@ async def get_review_conflicts(statement_id: UUID, ctx: ReadCtx) -> ReviewConfli
     )
     current_digest = current_result.content_digest if current_result is not None else None
     return ReviewConflictsResponse(
-        duplicates=[_candidate(txn) for txn in duplicates],
-        transfer_pairs=[_candidate(txn) for txn in transfer_pairs],
         other_statement_matches=[
             OtherStatementMatchResponse(
                 statement_id=match.statement_id,
@@ -341,7 +339,7 @@ async def resolve_review_conflicts(
     ctx: Ctx,
     request: Annotated[ResolveConflictsRequest | None, Body()] = None,
 ) -> ReviewConflictsResolveResponse:
-    """Record that the reviewer saw the Stage-1 candidates and confirms different transactions (#962, #2958)."""
+    """Record that the reviewer saw the equal rows of another account and says they are different transactions."""
     db, user_id = ctx.db, ctx.user_id
     statement = await _pkg.resolve_statement_conflicts(
         db,

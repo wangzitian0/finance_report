@@ -37,8 +37,12 @@ describe("FlowStepBanner", () => {
   it("shows a next-step hint for the current step", () => {
     render(<FlowStepBanner current="upload" />);
     expect(
-      screen.getByText(/Next: once we parse your statement/i),
+      screen.getByText(/Next: we read your statement and your reports update/i),
     ).toBeInTheDocument();
+  });
+  it("says how many rows a statement in the reports still has to confirm", () => {
+    render(<FlowStepBanner current="reports" toConfirm={2} />);
+    expect(screen.getByText("In your reports. 2 transactions below still to confirm.")).toBeInTheDocument();
   });
   it("uses semantic icons instead of unicode status glyphs", () => {
     const { container } = render(<FlowStepBanner current="reports" />);

@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.audit import TraceEmitter
 from src.config import settings
 from src.extraction.base.issue_codes import build_redacted_diagnostics, classify_run_failure_code
-from src.extraction.base.validation import AccountExtractionSlice
+from src.extraction.base.validation import READING_PROVEN, AccountExtractionSlice
 from src.extraction.base.result import (
     SCHEMA_VERSION,
     StatementEvidenceType,
@@ -49,8 +49,7 @@ from src.extraction.extension.prompts.statement import (
 from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
 from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
 from src.extraction.extension.extraction_trace import (
-    build_extraction_trace_records,
-    build_multi_caliber_extraction_traces,
+    emit_extraction_traces,
 )
 from src.extraction.extension.result_contract import build_caliber_observation_result
 from src.extraction.extension.reviewed_statement_envelope import (
@@ -692,14 +691,14 @@ async def _materialize_non_split_results(
 
         is_brokerage = res.source_type is StatementSourceType.BROKERAGE
         is_position_snapshot = is_brokerage and res.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
-        if (
+        reading_proven = (
             not is_position_snapshot
-            and res.balance_validated
+            and res.balance_validated is True
             and not res.review_reasons
             and not res.missing_required_facts
             and target.confidence_score >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
-            and target.account_id is not None
-        ):
+        )
+        if reading_proven and target.account_id is not None:
             target.status = BankStatementStatus.APPROVED
         else:
             target.status = BankStatementStatus.PARSED
@@ -729,7 +728,11 @@ async def _materialize_non_split_results(
             file_path=source_doc.path,
             original_filename=display_filename,
             document_type=DocumentType.BROKERAGE_STATEMENT if is_brokerage else DocumentType.BANK_STATEMENT,
-            extraction_metadata={"is_brokerage": is_brokerage, "result_id": str(res.result_id)},
+            extraction_metadata={
+                "is_brokerage": is_brokerage,
+                "result_id": str(res.result_id),
+                READING_PROVEN: reading_proven,
+            },
             envelope_only=False,
             new_result_payload=res.to_payload(),
         )
@@ -888,14 +891,14 @@ async def _persist_statement_ingestion_phase(
                             evidence_type=extraction_result.evidence_type,
                         )
                     )
-            trace_records, primary_obs, caliber_obs_map = build_multi_caliber_extraction_traces(
+            primary_obs, caliber_obs_map = await emit_extraction_traces(
+                trace_emitter_factory(session),
                 extraction_result,
                 user_id=job.user_id,
-                execution_id=f"statement:{statement.id}:result:{extraction_result.result_id}",
+                statement_id=statement.id,
                 occurred_at=occurred_at,
                 caliber_results=caliber_results,
             )
-            await trace_emitter_factory(session).emit_many(trace_records)
             for cal_res in caliber_results:
                 await persist_caliber_observation_result(
                     session,
@@ -999,18 +1002,18 @@ async def _persist_statement_ingestion_phase(
                     sib_occurred_at = sibling.created_at or occurred_at
                     if sib_occurred_at.tzinfo is None:
                         sib_occurred_at = sib_occurred_at.replace(tzinfo=UTC)
-                    sib_traces = build_extraction_trace_records(
+                    sib_observation, _ = await emit_extraction_traces(
+                        trace_emitter_factory(session),
                         sib_result,
                         user_id=job.user_id,
-                        execution_id=f"statement:{sibling.id}:result:{sib_result.result_id}",
+                        statement_id=sibling.id,
                         occurred_at=sib_occurred_at,
                     )
-                    await trace_emitter_factory(session).emit_many(sib_traces)
                     await persist_statement_extraction_result(
                         session,
                         statement=sibling,
                         result=sib_result,
-                        source_trace_record_id=sib_traces[0].record_id,
+                        source_trace_record_id=sib_observation.record_id,
                     )
                     sib_resolved_model_id = sib_result.provenance.model or settings.multimodal_model
                     sibling.extraction_metadata = {

@@ -79,6 +79,7 @@ export default function StatementDetailPage() {
   const activeRequestRef = useRef<{ controller: AbortController; requestId: number } | null>(null);
   const approvedNow = approvedEntries !== null && statement?.status === "approved";
   const isParsed = statement?.status === "parsed";
+  const isApproved = statement?.status === "approved";
   // The backend holds an approval while a hand-typed journal entry may already be one of the rows.
   const awaitsMatchDecision = Boolean(statement?.validation_error?.includes("match_pending"));
   const awaitsOnlyMatchDecision = statement?.validation_error === "Economic review required: match_pending";
@@ -232,10 +233,8 @@ export default function StatementDetailPage() {
   const extractActive = Boolean(runs?.some((run) => run.kind === "extract" && isRunActive(run)));
 
   const pendingStatements = pendingStatementsData?.items || [];
-  const duplicateCandidates = conflicts?.duplicates || [];
-  const transferPairCandidates = conflicts?.transfer_pairs || [];
   const otherStatementMatches = conflicts?.other_statement_matches || [];
-  const conflictCount = duplicateCandidates.length + transferPairCandidates.length + otherStatementMatches.length;
+  const conflictCount = otherStatementMatches.length;
   const sourceMissingFacts = review?.source_missing_facts || [];
   const sourceEnvelopeReviewable = Boolean(review?.source_envelope_reviewable);
   const requiresEnvelopeConfirmation = isParsed && sourceEnvelopeReviewable && !review?.reviewed_envelope;
@@ -266,23 +265,6 @@ export default function StatementDetailPage() {
     },
     enabled: needsCustodyAccountSelection,
   });
-
-  const isCreditCardStatement = useMemo(() => {
-    const label = `${statement?.institution ?? ""} ${statement?.original_filename ?? ""}`.toLowerCase();
-    if (/(credit[\s_-]?card|card statement|mastercard|visa|amex|american express|discover card)/.test(label)) {
-      return true;
-    }
-    const open = Number(review?.opening_balance ?? statement?.opening_balance);
-    const close = Number(review?.closing_balance ?? statement?.closing_balance);
-    return Number.isFinite(open) && Number.isFinite(close) && open < 0 && close <= 0;
-  }, [
-    review?.closing_balance,
-    review?.opening_balance,
-    statement?.closing_balance,
-    statement?.institution,
-    statement?.opening_balance,
-    statement?.original_filename,
-  ]);
 
   const refreshAfterReview = async () => {
     await fetchStatement({ supersede: true });
@@ -391,7 +373,7 @@ export default function StatementDetailPage() {
     mutationFn: (name: string) =>
       apiOperation("create_account_accounts_post", {
         // Card or bank is a guess from the statement, so no nature is stated: a person confirms it (#3508).
-        body: { name, type: isCreditCardStatement ? "LIABILITY" : "ASSET", currency: envelopeDraft.currency },
+        body: { name, type: review?.custody_account_type ?? "ASSET", currency: envelopeDraft.currency },
       }),
     onSuccess: async (account) => {
       await queryClient.invalidateQueries({ queryKey: ["statement-review-custody-accounts", statementId] });
@@ -443,7 +425,7 @@ export default function StatementDetailPage() {
   useEffect(() => {
     if (!review || !requiresEnvelopeConfirmation) return;
     const targetCurrency = (review.currency || statement?.currency || "").toUpperCase();
-    const expectedType = isCreditCardStatement ? "LIABILITY" : "ASSET";
+    const expectedType = review.custody_account_type;
     const currencyMatches = targetCurrency
       ? (custodyAccountsData?.items ?? []).filter((a) => a.currency?.toUpperCase() === targetCurrency)
       : [];
@@ -468,7 +450,7 @@ export default function StatementDetailPage() {
       closingBalance: review.closing_balance?.toString() || current.closingBalance || "",
       rationale: current.rationale || "",
     }));
-  }, [review, requiresEnvelopeConfirmation, custodyAccountsData?.items, statement?.currency, statement?.institution, isCreditCardStatement]);
+  }, [review, requiresEnvelopeConfirmation, custodyAccountsData?.items, statement?.currency, statement?.institution]);
 
   const runAgainMutation = useMutation({
     mutationFn: ({ kind, hints }: { kind: StatementRunKind; hints: StatementRunHints }) => apiOperation("create_statement_run_statements__statement_id__runs_post", { path: { statement_id: statementId }, body: { kind, hints } }),
@@ -576,7 +558,7 @@ export default function StatementDetailPage() {
   const approvalBlockedReason = hasActiveRun ? "Wait for the active run to end before approving this statement."
     : requiresEnvelopeConfirmation ? "Confirm the source facts before approving this statement."
     : requiresOtherSourceReview ? "This source has facts that a cash statement check cannot confirm."
-    : hasUnresolvedConflicts ? "Review the possible duplicates before approval" : null;
+    : hasUnresolvedConflicts ? "Look at the same rows on another account before approval" : null;
   const currentIndex = pendingStatements.findIndex((s) => s.id === statementId);
   const prevId = currentIndex > 0 ? pendingStatements[currentIndex - 1].id : null;
   const nextId = currentIndex >= 0 && currentIndex < pendingStatements.length - 1 ? pendingStatements[currentIndex + 1].id : null;
@@ -597,7 +579,10 @@ export default function StatementDetailPage() {
           </div>
         )}
       </div>
-      <div className="mb-6"><FlowStepBanner current="review" /></div>
+      <div className="mb-6"><FlowStepBanner
+        current={isApproved ? "reports" : "review"}
+        toConfirm={isApproved ? statement.transactions.filter((txn) => txn.to_confirm).length : 0}
+      /></div>
       {pollingStoppedReason && (
         <div className="mb-4 p-4 border border-[var(--error)]/30 bg-[var(--error-muted)] rounded-lg">
           <div className="font-medium text-[var(--error)] mb-1">Auto-refresh Stopped</div>
@@ -786,7 +771,7 @@ export default function StatementDetailPage() {
         </div>
       </div>
       <LowConfidenceReviewModal isOpen={reviewingTxn !== null} onClose={() => setReviewingTxn(null)} transaction={reviewingTxn} currency={reviewingTxn?.currency || statement.currency || "SGD"} onSuccess={() => { void refreshAfterReview(); }} />
-      <ConflictResolutionDialog isOpen={conflictDialogOpen} onClose={() => setConflictDialogOpen(false)} duplicateCandidates={duplicateCandidates} transferPairCandidates={transferPairCandidates} otherStatementMatches={otherStatementMatches} onResolve={() => resolveConflictsMutation.mutate()} isResolving={resolveConflictsMutation.isPending} />
+      <ConflictResolutionDialog isOpen={conflictDialogOpen} onClose={() => setConflictDialogOpen(false)} otherStatementMatches={otherStatementMatches} onResolve={() => resolveConflictsMutation.mutate()} isResolving={resolveConflictsMutation.isPending} />
       <ConfirmDialog isOpen={approveDialogOpen} onCancel={() => !approveMutation.isPending && setApproveDialogOpen(false)} onConfirm={() => approveMutation.mutate(hasUnclassifiedPendingTxns ? { autoFill: true } : undefined)} title="Approve Statement" message={(hasUnclassifiedPendingTxns ? "Transactions without a category will be filed under default categories. " : "") + (review?.account_id || envelopeDraft.accountId ? "This will approve the statement with balance validation. Proceed?" : "This will create and map an asset account for this statement, then approve it with balance validation. Proceed?")} confirmLabel="Approve" loading={approveMutation.isPending} />
       <ConfirmDialog isOpen={rejectDialogOpen} onCancel={() => !rejectMutation.isPending && setRejectDialogOpen(false)} onConfirm={handleReject} title="Reject Statement" message="Parsed transactions can't be edited. To fix a mis-parse, reject this statement with a reason. The reason guides the next parse, or run it again with hints on this page. This will mark the statement as rejected." confirmLabel="Reject" confirmVariant="danger" input={{ label: "Rejection Reason (optional)", placeholder: "Enter reason for rejection...", maxLength: 500 }} loading={rejectMutation.isPending} />
       <ConfirmDialog isOpen={deleteDialogOpen} title="Delete Statement" message="Are you sure you want to delete this statement? This action cannot be undone and will remove all associated parsed transactions and errors." confirmLabel="Delete" confirmVariant="danger" loading={deleteLoading} onConfirm={handleDeleteStatement} onCancel={() => setDeleteDialogOpen(false)} />

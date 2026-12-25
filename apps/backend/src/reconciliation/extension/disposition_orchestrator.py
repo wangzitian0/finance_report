@@ -39,6 +39,7 @@ from src.extraction import (
     StatementPostingStatus,
     StatementSummaryView,
     StatementTransaction,
+    TransactionDirection,
     clear_statement_economic_review_notice,
     create_entries_from_txns,
     current_statement_disposition_policy_snapshot,
@@ -67,10 +68,12 @@ from src.reconciliation.extension.transaction_classification import (
 from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.ledger import (
     AccountLike,
+    AccountType,
     JournalEntryLike,
     ProcessingCurrencyConflictError,
     TransferAccountCurrencyMismatchError,
     TransferEntryRequest,
+    account_service,
     create_transfer_entries_batch,
     find_processing_account,
     find_transfer_pairs,
@@ -97,6 +100,7 @@ from src.reconciliation.extension.phases.transfer_detection import post_transfer
 
 _DEFAULT_POST_TRANSFER_LEG = post_transfer_leg
 from src.reconciliation.extension.repository import SqlReconciliationRepository, rows_awaiting_a_match_decision
+from src.reconciliation.extension.reviewed_disposition import ReviewedDispositionDependencies, book_as_a_person_decided
 from src.reconciliation.extension.scoring import score_description
 from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
 from src.reconciliation.orm.reconciliation import DispositionKind, ReconciliationMatch, ReconciliationStatus
@@ -679,6 +683,49 @@ async def applied_rows_the_policy_accepts(
     return accepted
 
 
+def _nobody_is_sure(proposal: IntentProposal | None) -> bool:
+    if proposal is None or proposal.origin is IntentProposalOrigin.BEST_GUESS:
+        return True
+    return (
+        proposal.origin is IntentProposalOrigin.LIVE_LLM
+        and proposal.confidence is not None
+        and proposal.confidence < MIN_AUTO_DISPOSITION_CONFIDENCE
+    )
+
+
+async def _best_guess(
+    db: AsyncSession,
+    user_id: UUID,
+    txn: AtomicTransactionView,
+    transaction: StatementTransaction,
+    policy: DispositionPolicy,
+) -> tuple[AtomicTransactionView, IntentProposal, DispositionDecision, AccountLike, StatementTransaction]:
+    """General money in or out: the direction is all that is known of a row that nobody can place."""
+    incoming = txn.direction == TransactionDirection.IN
+    account = await account_service.get_or_create_default_account(
+        db,
+        user_id=user_id,
+        account_type=AccountType.INCOME if incoming else AccountType.EXPENSE,
+        currency=txn.currency,
+        nature=None,
+    )
+    guess = IntentProposal(
+        schema_version="1",
+        policy_version="best-guess-v1",
+        origin=IntentProposalOrigin.BEST_GUESS,
+        intent=EconomicIntent.INCOME if incoming else EconomicIntent.EXPENSE,
+        category="General Income" if incoming else "General Expense",
+        confidence=Decimal("0"),
+        evidence=("nobody-is-sure",),
+    )
+    decision = policy.decide(
+        transaction,
+        proposal=guess,
+        context=DispositionContext(counter_account_id=account.id, counter_account_type=account.type.value),
+    )
+    return txn, guess, decision, account, transaction
+
+
 async def orchestrate_statement_disposition(
     db: AsyncSession,
     *,
@@ -697,8 +744,12 @@ async def orchestrate_statement_disposition(
 ) -> StatementPostingOutcome:
     """Reconciliation's unified disposition orchestrator for approved statements.
 
-    ``compare_with_hand_entries`` is False when a row that was booked before is posted again: whether it is a
-    hand-recorded payment was settled when it was first booked.
+    ``compare_with_hand_entries`` is False when a correction posts a booked row again: whether it is a hand-recorded
+    payment was settled when it was first booked, and the correction replaces what a person had decided before.
+
+    A row that nobody is sure of is booked as general income or expense and marked ``to_confirm``, so that one such
+    row does not keep the whole statement out of the reports. A user who turned off the automatic acceptance of
+    suggestions decides such rows first.
     """
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
@@ -734,9 +785,21 @@ async def orchestrate_statement_disposition(
         return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
 
     resolved_base_currency = require_base_currency(base_currency)
-    # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.
-    # An accepted match covers its row; a suggestion holds the approval below.
+    decided: set[UUID] = set()
     if compare_with_hand_entries:
+        decided = await book_as_a_person_decided(
+            db,
+            user_id=user_id,
+            transactions=txns_to_post,
+            dependencies=ReviewedDispositionDependencies(trace_emitter, DispositionPolicy()),
+            base_currency=resolved_base_currency,
+        )
+        txns_to_post = [txn for txn in txns_to_post if txn.id not in decided]
+        if not txns_to_post:
+            clear_statement_economic_review_notice(statement)
+            return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=len(decided))
+        # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.
+        # An accepted match covers its row; a suggestion holds the approval below.
         await match_rows_with_hand_entries(
             db, user_id=user_id, transactions=txns_to_post, currency=resolved_base_currency
         )
@@ -892,6 +955,31 @@ async def orchestrate_statement_disposition(
             rows_planned.append((txn, proposal, decision, counter_account, transaction))
         return rows_planned
 
+    async def _with_best_guesses(
+        rows_planned: Sequence[
+            tuple[
+                AtomicTransactionView,
+                IntentProposal | None,
+                DispositionDecision,
+                AccountLike | None,
+                StatementTransaction,
+            ]
+        ],
+    ) -> list[
+        tuple[
+            AtomicTransactionView, IntentProposal | None, DispositionDecision, AccountLike | None, StatementTransaction
+        ]
+    ]:
+        if not is_auto_accept or disposition_mode is not DispositionMode.ENFORCE:
+            return list(rows_planned)
+        guessed = []
+        for row in rows_planned:
+            txn, _, decision, _, transaction = row
+            if decision.status is DispositionStatus.REVIEW and txn.id not in awaiting_decision:
+                row = await _best_guess(db, user_id, txn, transaction, policy)
+            guessed.append(row)
+        return guessed
+
     def _collect_early_reasons(
         rows_planned: Sequence[
             tuple[
@@ -959,7 +1047,7 @@ async def orchestrate_statement_disposition(
     source_decisions: dict[UUID, TraceRecord] = {}
 
     if not has_pre_posting_work:
-        planned = _build_planned(all_classifications, accounts_by_id, transfer_txn_ids)
+        planned = await _with_best_guesses(_build_planned(all_classifications, accounts_by_id, transfer_txn_ids))
         early_reasons = _collect_early_reasons(planned)
         source_decisions, missing_reasons = await _emit_traces_and_collect_missing(planned)
         all_reasons = [*early_reasons, *missing_reasons]
@@ -994,7 +1082,7 @@ async def orchestrate_statement_disposition(
                 cls_map, acct_map = await _applied_classifications(
                     db, [txn.id for txn in txns_to_post], user_id=user_id, include_drafts=include_drafts
                 )
-                planned = _build_planned(cls_map, acct_map, transfer_txn_ids)
+                planned = await _with_best_guesses(_build_planned(cls_map, acct_map, transfer_txn_ids))
                 early_reasons = _collect_early_reasons(planned)
                 if early_reasons:
                     raise _ReviewRequiredRollback(early_reasons, planned)
@@ -1031,6 +1119,7 @@ async def orchestrate_statement_disposition(
                     JournalEntrySourceType.USER_CONFIRMED if is_accepted else JournalEntrySourceType.AUTO_PARSED
                 ),
                 named_by_person=is_accepted and txn.id not in filled_by_default,
+                to_confirm=_nobody_is_sure(proposal),
             )
         )
     entries = await create_entries_from_txns(
@@ -1050,4 +1139,6 @@ async def orchestrate_statement_disposition(
         await ensure_txn_source_document_links(db, user_id=user_id, transactions=[txn for _, txn in postings])
 
     clear_statement_economic_review_notice(statement)
-    return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=legs_posted + len(postings))
+    return StatementPostingOutcome(
+        status=StatementPostingStatus.POSTED, created_count=len(decided) + legs_posted + len(postings)
+    )

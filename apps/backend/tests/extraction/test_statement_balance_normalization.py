@@ -208,6 +208,30 @@ def test_running_balance_endpoints_evidence_type_and_chain_break_detector():
     )
 
 
+DAY_OF_TWO = [("2014-05-15", "10000.00", "IN"), ("2014-05-15", "31.15", "OUT"), ("2014-05-19", "46645.86", "OUT")]
+
+
+@pytest.mark.parametrize(
+    "printed,broken_at",
+    [
+        pytest.param(["52566.22", None, "5920.36"], None, id="beside-the-first-row-of-the-day"),
+        pytest.param([None, "52566.22", "5920.36"], None, id="beside-the-last-row-of-the-day"),
+        pytest.param([None, None, "5920.36"], None, id="only-at-the-end"),
+        pytest.param(["52597.37", "52566.22", "5920.36"], None, id="beside-every-row"),
+        pytest.param(["52560.00", None, "5920.36"], 0, id="a-day-that-does-not-add-up"),
+        # Only the rest of the same day may be in a balance already.
+        pytest.param([None, "5920.36", None], 1, id="a-row-of-a-later-day"),
+    ],
+)
+def test_a_balance_that_is_printed_once_a_day_is_no_break(printed, broken_at):
+    rows = [
+        {"date": day, "amount": amount, "direction": direction, "balance_after": balance}
+        for (day, amount, direction), balance in zip(DAY_OF_TWO, printed, strict=True)
+    ]
+    found = detect_balance_chain_break(rows, opening_balance=Decimal("42597.37"))
+    assert (found.index if found else None) == broken_at
+
+
 async def test_extraction_3112_missing_printed_opening_never_self_validates_or_auto_approves():
     """#3112: A statement without printed opening_balance must not derive opening from row 1 and mark balance_validated=True."""
     from pathlib import Path
