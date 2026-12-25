@@ -158,7 +158,7 @@ async def test_dual_write_persists_brokerage_extraction_metadata(db, test_user):
     )
     assert bundle.anchor is not None
     node = bundle.anchor
-    expected_meta = {"is_brokerage": True, "result_id": str(res.result_id), "reading_proven": False}
+    expected_meta = {"is_brokerage": True, "result_id": str(res.result_id)}
     assert (
         txns,
         bool(res.positions),

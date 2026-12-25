@@ -17,7 +17,6 @@ from src.extraction import (
     effective_statement_transaction_filter,
 )
 from src.extraction.extension import statement_parsing_supervisor as supervisor, statement_pipeline
-from src.extraction.extension.statement_posting import is_high_confidence_auto_approve_candidate
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.identity.extension.sql import User
@@ -28,7 +27,7 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.mark.no_db
-async def test_build_statement_storage_key_and_high_confidence_guards() -> None:
+async def test_build_statement_storage_key_and_parse_task_wait() -> None:
     sid = uuid4()
     assert (
         statements_router.build_statement_storage_key(
@@ -40,17 +39,6 @@ async def test_build_statement_storage_key_and_high_confidence_guards() -> None:
     ) == (f"statements/{sid}/abcdef1234567890.pdf", f"statements/{sid}/abcdef1234567890.bin")
     statement_pipeline.PENDING_PARSE_TASKS.clear()
     await statement_pipeline.wait_for_parse_tasks()
-
-    stmt = build_statement(uuid4(), "hash_candidate_true", 85)
-    stmt.status = BankStatementStatus.APPROVED
-    r1 = is_high_confidence_auto_approve_candidate(stmt)
-    stmt.confidence_score = 84
-    r2 = is_high_confidence_auto_approve_candidate(stmt)
-    stmt.confidence_score, stmt.balance_validated = 90, False
-    r3 = is_high_confidence_auto_approve_candidate(stmt)
-    stmt.balance_validated, stmt.status = True, BankStatementStatus.PARSED
-    r4 = is_high_confidence_auto_approve_candidate(stmt)
-    assert (r1, r2, r3, r4) == (True, False, False, False)
 
 
 async def test_rejected_statement_transactions_excluded_and_user_isolation(db, test_user) -> None:

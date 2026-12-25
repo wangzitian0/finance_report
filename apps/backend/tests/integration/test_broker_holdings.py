@@ -15,7 +15,7 @@ from src.extraction import wait_for_parse_tasks
 from src.pricing.orm.market_data import FxRate
 from tests._support.fake_llm import install_fake_model
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_user_case_journeys import _approve, _bank_csv, _get
+from tests.integration.test_user_case_journeys import _get
 
 MARCH = ("2026-03-01", "2026-03-31")
 APRIL = ("2026-04-01", "2026-04-30")
@@ -168,32 +168,25 @@ async def test_delete_takes_the_holdings_of_the_file_away(client, upload):
 
 
 @NO_ENTRY
-async def test_a_file_whose_holdings_do_not_add_up_waits_for_a_person(client, upload):
+async def test_a_holding_that_cannot_be_stored_is_named_and_the_others_are_held(client, upload):
     statement = await upload(_file(MARCH, _holding("NVDA", "50", None), _holding("VOO", "20", "10200.00")))
-    assert await _held(client) == {}
 
-    approved = await _approve(client, statement, create_account_if_missing=True)
-    assert approved.status_code == 200, approved.text
     # What can be stored is held. The file says what was left out.
     assert await _held(client) == {"VOO": "10200.00"}
     review = await _get(client, f"/statements/{statement}/review")
     assert "'NVDA' was left out" in review["validation_error"]
 
 
-async def test_a_file_whose_rows_do_not_lead_to_its_printed_closing_waits_for_a_person(client, upload):
+async def test_a_broker_file_whose_rows_do_not_lead_to_its_printed_closing_is_booked(client, upload):
     rows = [_row("2026-03-04", "CASH DIVIDEND", "185.50", "IN")]
     holding = _holding("VOO", "20", "10200.00")
     statement = await upload(_file(MARCH, holding, opening="10000.00", closing="10500.00", rows=rows))
     review = await _get(client, f"/statements/{statement}/review")
-    assert (review["status"], await _held(client), await _total(client)) == ("parsed", {}, "0.00")
-    assert "do not add up to it" in review["validation_error"]
 
-    approved = await _approve(client, statement, create_account_if_missing=True)
-
-    assert approved.status_code == 200, approved.text
+    assert review["status"] == "approved"
     # The holdings and the row are in. No printed balance is.
     assert (await _held(client), await _total(client)) == ({"VOO": "10200.00"}, "10385.50")
-    assert "do not add up to it" in (await _get(client, f"/statements/{statement}/review"))["validation_error"]
+    assert "do not add up to it" in review["validation_error"]
 
 
 @NO_ENTRY
@@ -210,21 +203,6 @@ async def test_a_file_with_another_refused_balance_approves_itself(client, uploa
 
     assert (await _held(client), await _total(client)) == ({"VOO": "10200.00"}, "10200.00")
     assert why in (await _get(client, f"/statements/{statement}/review"))["validation_error"]
-
-
-@NO_ENTRY
-async def test_a_bank_file_without_balances_is_not_approved(client):
-    content = _bank_csv(*MARCH, "", "", [("2026-03-02", "TRANSFER OUT", "5000.00", "")])
-    response = await client.post(
-        "/statements", files={"file": ("dbs.csv", content, "text/csv")}, data={"institution": "DBS"}
-    )
-    await wait_for_parse_tasks()
-    statement = response.json()["id"]
-
-    refused = await _approve(client, statement, create_account_if_missing=True)
-
-    assert refused.status_code == 400, refused.text
-    assert (await _get(client, f"/statements/{statement}/review"))["status"] != "approved"
 
 
 async def test_a_typed_trade_on_the_brokers_account_does_not_disappear_with_the_next_list(client, upload):

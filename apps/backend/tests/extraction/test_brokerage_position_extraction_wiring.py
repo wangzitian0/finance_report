@@ -281,15 +281,11 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
     )
     db.expire_all()
     refreshed = await db.get(StatementSummary, statement_id)
-    assert len((await db.execute(select(AtomicPosition).where(AtomicPosition.user_id == user_id))).scalars().all()) == 0
     assert refreshed is not None and (refreshed.status, refreshed.stage1_status, refreshed.validation_error) == (
-        BankStatementStatus.PARSED,
-        Stage1Status.PENDING_REVIEW,
+        BankStatementStatus.APPROVED,
+        Stage1Status.APPROVED,
         None,
     )
-
-    await _approve(client, statement_id)
-    db.expire_all()
     by_id = {
         row.asset_identifier: row
         for row in (await db.execute(select(AtomicPosition).where(AtomicPosition.user_id == user_id))).scalars().all()

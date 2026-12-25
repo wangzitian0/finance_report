@@ -516,26 +516,25 @@ HEADER = {
 
 
 @pytest.mark.parametrize(
-    "page_one_count,reread_rows,page_four_names,key,gets_account,candidate",
+    "page_one_count,reread_rows,page_four_names,key,clean",
     [
-        pytest.param(2, 2, (1, 2, 3, 4), "page", True, True, id="pages-the-call-did-not-receive-are-ignored"),
-        pytest.param(3, 2, (4,), "page", True, True, id="an-outvoted-count-holds-nothing-back"),
-        pytest.param(3, 1, (4,), "page", False, False, id="a-reread-that-differs-keeps-the-break"),
-        pytest.param(3, 1, (4,), "page_number", False, False, id="entries-keyed-page_number-are-read"),
-        pytest.param(2, 2, (1,), "page", False, False, id="a-call-that-names-none-of-its-pages-is-not-agreement"),
+        pytest.param(2, 2, (1, 2, 3, 4), "page", True, id="pages-the-call-did-not-receive-are-ignored"),
+        pytest.param(3, 2, (4,), "page", True, id="an-outvoted-count-holds-nothing-back"),
+        pytest.param(3, 1, (4,), "page", False, id="a-reread-that-differs-keeps-the-break"),
+        pytest.param(3, 1, (4,), "page_number", False, id="entries-keyed-page_number-are-read"),
+        pytest.param(2, 2, (1,), "page", False, id="a-call-that-names-none-of-its-pages-is-not-agreement"),
     ],
 )
-async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconciled_statement(
+async def test_a_page_checkpoint_count_does_not_mark_a_reconciled_statement(
     db,
     test_user,
     page_one_count: int,
     reread_rows: int,
     page_four_names: tuple[int, ...],
     key: str,
-    gets_account: bool,
-    candidate: bool,
+    clean: bool,
 ) -> None:
-    """The model's row counts are the weakest evidence: they must not hold back an account that the rows prove."""
+    """The model's row counts are the weakest evidence: they must not mark a reading that the rows prove."""
     rows = [
         {"page": page, "date": day, "description": text, "amount": amount, "direction": direction}
         for page, day, text, amount, direction in (
@@ -565,8 +564,8 @@ async def test_a_page_checkpoint_count_does_not_withhold_the_account_of_a_reconc
 
     assert row_count == 4
     assert refreshed.balance_validated is True
-    assert (refreshed.account_id is not None) is gets_account
-    assert finished.result_summary["auto_approve_candidate"] is candidate
+    assert refreshed.account_id is not None
+    assert (refreshed.validation_error is None) is clean
 
 
 def _day(day: str, amount: str, direction: str, balance: str | None = None) -> dict:
@@ -581,7 +580,7 @@ ONE_BALANCE_A_DAY = [
 
 
 @pytest.mark.parametrize(
-    "rows,closing,closing_of_the_rows,candidate",
+    "rows,closing,closing_of_the_rows,clean",
     [
         pytest.param([], "1000.00", "1000.00", True, id="an-account-at-rest"),
         pytest.param([], "1200.00", "1200.00", False, id="no-row-explains-the-balances"),
@@ -589,18 +588,17 @@ ONE_BALANCE_A_DAY = [
         pytest.param(ONE_BALANCE_A_DAY, "1200.00", "1200.00", True, id="one-balance-a-day"),
     ],
 )
-async def test_a_statement_that_adds_up_waits_for_nobody(
-    db, test_user, rows: list[dict], closing: str, closing_of_the_rows: str, candidate: bool
+async def test_a_statement_that_adds_up_has_nothing_to_say(
+    db, test_user, rows: list[dict], closing: str, closing_of_the_rows: str, clean: bool
 ) -> None:
     async def fake_model(*, messages, model, **kwargs):
         if "TRANSACTION ROWS EXTRACTION" in messages[0]["content"][0]["text"]:
             return {**HEADER, "closing_balance": closing_of_the_rows, "transactions": rows}
         return {**HEADER, "closing_balance": closing, "transactions": rows}
 
-    statement, finished, _ = await _read_pages(db, test_user, 1, fake_model)
+    statement, _, _ = await _read_pages(db, test_user, 1, fake_model)
 
-    assert finished.result_summary["auto_approve_candidate"] is candidate
-    assert (statement.validation_error is None) is candidate
+    assert (statement.validation_error is None) is clean
 
 
 @pytest.mark.no_db

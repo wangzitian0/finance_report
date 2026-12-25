@@ -347,7 +347,7 @@ async def test_the_retry_route_and_its_request_schema_are_gone(client, db, test_
 @pytest.mark.parametrize(
     ("action", "payload", "race_status"),
     [
-        ("runs", {}, BankStatementStatus.APPROVED),
+        ("runs", {}, BankStatementStatus.RETIRED),
         ("rejections", {"notes": "check again"}, BankStatementStatus.RETIRED),
     ],
 )
@@ -356,9 +356,6 @@ async def test_status_change_after_initial_read_gives_409_and_no_write(
 ):
     statement = await _statement(db, test_user)
     values = {"status": race_status}
-    if race_status is BankStatementStatus.APPROVED:
-        values["account_id"] = (await create_statement_account(db, test_user.id)).id
-        await db.commit()
     jobs = _capture_dispatch(monkeypatch)
     maker, original = create_session_maker_from_db(db), statement_pipeline.resolve_uploaded_document
 

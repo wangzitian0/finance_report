@@ -436,8 +436,7 @@ async def test_parse_statement_background_brokerage_review_and_import(client, db
     assert (
         refreshed.status,
         refreshed.stage1_status,
-        len((await db.execute(select(AtomicPosition).where(AtomicPosition.user_id == uid))).scalars().all()),
-    ) == (BankStatementStatus.PARSED, Stage1Status.PENDING_REVIEW, 0)
+    ) == (BankStatementStatus.APPROVED, Stage1Status.APPROVED)
     if not with_import:
         assert refreshed.validation_error == "existing parser note"
         provenance = (refreshed.extraction_metadata or {}).get("artifact_provenance")
@@ -445,9 +444,7 @@ async def test_parse_statement_background_brokerage_review_and_import(client, db
         assert provenance["resolved_model_id"] == "fixture-model"
         assert len(provenance["artifact_dependency_digest"]) == 64
         return
-    assert (await client.get("/portfolio/holdings", params={"as_of_date": "2026-05-18"})).json()["items"] == []
-    await _approve(client, sid)
-    db.expire_all()
+
     managed, holdings, bs = (
         (await db.execute(select(ManagedPosition).where(ManagedPosition.user_id == uid))).scalars().all(),
         (await client.get("/portfolio/holdings", params={"as_of_date": "2026-05-18"})).json()["items"],

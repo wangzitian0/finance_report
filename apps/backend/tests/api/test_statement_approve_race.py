@@ -29,7 +29,7 @@ from src.extraction import (
     finish_run,
 )
 from src.extraction.extension.statement_parsing import handle_parse_failure
-from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
+from src.extraction.extension.statement_posting import book_read_statement
 from src.extraction.extension.statement_workflow import approve_statement_workflow as real_approve_statement_workflow
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
@@ -207,22 +207,11 @@ async def test_extraction_2994_87_an_approve_refuses_a_statement_with_an_active_
     assert (await _fresh(db, statement_id)).status is BankStatementStatus.PARSED
 
 
-async def _candidate_for_auto_approve(db, user):
-    """A statement that the parse marked as an auto-approve candidate: APPROVED, balanced, high confidence."""
-    statement_id = await _approvable_statement(db, user)
-    statement = await _fresh(db, statement_id)
-    statement.status = BankStatementStatus.APPROVED
-    statement.balance_validated = True
-    statement.confidence_score = 95
-    await db.commit()
-    return statement_id
-
-
-async def test_extraction_2994_87_the_auto_approve_with_its_own_run_exempt_still_posts(db, test_user):
-    statement_id = await _candidate_for_auto_approve(db, test_user)
+async def test_extraction_2994_87_the_booking_with_its_own_run_exempt_still_posts(db, test_user):
+    statement_id = await _approvable_statement(db, test_user)
     run_id = await _running_run(db, statement_id, test_user)
 
-    await try_auto_approve_high_confidence_statement(
+    await book_read_statement(
         db, statement_id, test_user.id, dependencies=compose_statement_posting_dependencies(), ignore_run_id=run_id
     )
     await finish_run(db, run_id)  # The worker ends the run in the same transaction as the approve.
@@ -232,15 +221,13 @@ async def test_extraction_2994_87_the_auto_approve_with_its_own_run_exempt_still
     assert (await _fresh(db, statement_id)).status is BankStatementStatus.APPROVED
 
 
-async def test_extraction_2994_87_the_auto_approve_of_a_still_running_run_posts_nothing(db, test_user):
-    statement_id = await _candidate_for_auto_approve(db, test_user)
+async def test_extraction_2994_87_the_booking_beside_a_running_run_posts_nothing(db, test_user):
+    statement_id = await _approvable_statement(db, test_user)
     run_id = await _running_run(db, statement_id, test_user)
     user_id = test_user.id
 
     with pytest.raises(ActiveRunExists) as caught:
-        await try_auto_approve_high_confidence_statement(
-            db, statement_id, user_id, dependencies=compose_statement_posting_dependencies()
-        )
+        await book_read_statement(db, statement_id, user_id, dependencies=compose_statement_posting_dependencies())
     await db.rollback()
 
     assert caught.value.active_run_id == run_id

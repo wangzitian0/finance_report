@@ -292,7 +292,8 @@ async def test_pending_review_and_decisions(client: AsyncClient, db, monkeypatch
         monkeypatch,
         test_user.id,
         confidence_score=lambda h: score_by_hash[h],
-        modifier=lambda s, _: setattr(s, "closing_balance", Decimal("100.00")),
+        # A reading with no row and no balance stays out until a person states what it holds.
+        modifier=lambda s, _: vars(s).update(opening_balance=None, closing_balance=None),
     )
     account = await create_statement_account(db, test_user.id, "Review Queue Account")
     await db.commit()
@@ -411,7 +412,7 @@ async def test_retry_statement_invalid_status(client: AsyncClient, db, test_user
     statement = await add_statement(db, test_user.id, "hash_inv_status", status=BankStatementStatus.UPLOADED)
     await db.commit()
     resp = await client.post(f"/statements/{statement.id}/runs", json={})
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST and "stuck parsing statements" in resp.json()["detail"]
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST and "stuck in parsing" in resp.json()["detail"]
 
 
 @pytest.mark.parametrize(
@@ -487,7 +488,7 @@ async def test_retry_statement_completion_and_failure(
         assert final.status == BankStatementStatus.REJECTED
         assert "Retry failed" in (final.validation_error or "")
     else:
-        assert final.status == BankStatementStatus.PARSED
+        assert final.status == BankStatementStatus.APPROVED
         assert final.confidence_score == 95
         assert final.validation_error is None
 

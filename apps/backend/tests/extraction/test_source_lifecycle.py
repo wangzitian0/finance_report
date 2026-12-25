@@ -17,7 +17,7 @@ from src.extraction.extension.source_lifecycle import (
     resolve_source_identity,
     retire_statement,
 )
-from src.extraction.extension.statement_validation import _raise_if_balance_chain_invalid, validate_balance_chain
+from src.extraction.extension.statement_validation import validate_balance_chain
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
@@ -82,8 +82,6 @@ async def test_extraction_source_lifecycle_1_approval_is_per_currency(
         assert {r["currency"] for r in result["per_currency"]} == {"SGD", "USD"} and all(
             r[check_key] is False for r in result["per_currency"]
         )
-    with pytest.raises(ValueError, match="currency"):
-        _raise_if_balance_chain_invalid(result)
 
 
 async def test_extraction_source_lifecycle_2_3_conflict_preserves_outer_session(

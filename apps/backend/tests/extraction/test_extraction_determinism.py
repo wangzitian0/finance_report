@@ -125,4 +125,4 @@ async def test_repeated_parse_determinism(db, test_user):
         False,
         2,
     )
-    assert stmt.validation_error and "Balance mismatch" in stmt.validation_error
+    assert stmt.validation_error and "but it prints" in stmt.validation_error

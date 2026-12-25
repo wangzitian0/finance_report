@@ -108,6 +108,6 @@ async def test_retry_loads_source_back_through_real_storage(real_s3, client: Asy
     db.expire_all()
     refreshed = await db.get(StatementSummary, result["id"])
     assert refreshed is not None
-    assert refreshed.status == BankStatementStatus.PARSED, (
-        "deleting source storage object should fail fast with 503 without corrupting parsed state"
+    assert refreshed.status == BankStatementStatus.APPROVED, (
+        "deleting source storage object should fail fast with 503 without corrupting the booked file"
     )

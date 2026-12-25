@@ -107,84 +107,47 @@ async def _cash_sections(client: AsyncClient, start: str, end: str) -> tuple[Dec
 
 
 @pytest.mark.uc("UC-16")
-async def test_bad_statement_is_kept_out_of_the_books_and_a_rejected_one_is_taken_back_out(
+async def test_a_file_with_a_wrong_balance_is_booked_and_removed_and_read_again(
     client: AsyncClient,
 ) -> None:
-    """A broken export never reaches the ledger, and a reject removes an approved statement's entries from it.
+    """A broken export is in the books with its difference on one line, a delete takes it out, a rejection reads it again.
 
-    Not covered, because the product does not do it: a rejection reason code, and keeping the note of a rejected CSV
-    that was never approved.
+    Not covered, because the product does not do it: a rejection reason code.
     """
     bank = await _account(client, "DBS Savings", "ASSET")
     april_rows = [("2026-04-02", "Salary", "", "5000.00"), ("2026-04-05", "Rent", "1500.00", "")]
-    april = await _upload(
-        client,
-        "april.csv",
-        _bank_csv("2026-04-01", "2026-04-30", "1000.00", "4500.00", april_rows),
-        "DBS",
-        account_id=bank,
-    )
-    approved = await _approve(client, april)
-    assert approved.status_code == 200, approved.text
+    april = _bank_csv("2026-04-01", "2026-04-30", "1000.00", "4500.00", april_rows)
+    await _upload(client, "april.csv", april, "DBS", account_id=bank)
     # The opening balance and one entry per row.
     assert (await _get(client, "/journal-entries"))["total"] == 3
     assert (await _balances(client))["DBS Savings"] == Decimal("4500.00")
 
-    # Triage: the May export declares a closing balance its own rows do not reach (4500 + 800 - 250 = 5050).
+    # The May export declares a closing balance its own rows do not reach (4500 + 800 - 250 = 5050).
     may_rows = [("2026-05-07", "Freelance Fee", "", "800.00"), ("2026-05-12", "Groceries", "250.00", "")]
-    broken = await _upload(
-        client,
-        "may_broken.csv",
-        _bank_csv("2026-05-01", "2026-05-31", "4500.00", "9999.00", may_rows),
-        "DBS",
-        account_id=bank,
-    )
+    content = _bank_csv("2026-05-01", "2026-05-31", "4500.00", "5150.00", may_rows)
+    broken = await _upload(client, "may_broken.csv", content, "DBS", account_id=bank)
     triage = await _get(client, f"/statements/{broken}/review")
-    assert (triage["status"], triage["balance_validated"], triage["issue_codes"]) == (
-        "parsed",
-        False,
-        ["BALANCE_CHAIN_MISMATCH"],
-    )
-    refused = await _approve(client, broken)
-    assert refused.status_code == 400, refused.text
-    assert refused.json()["error_id"] == "balance_chain_mismatch"
-    assert (await _get(client, "/journal-entries"))["total"] == 3
-
-    # The reviewer rejects it. The same bytes are read again, so it comes back for review, still out of the books.
-    rejected = await client.post(
-        f"/statements/{broken}/rejections", json={"notes": "The closing balance on this export is wrong"}
-    )
-    assert rejected.status_code == 200, rejected.text
-    await wait_for_parse_tasks()
-    runs = (await _get(client, f"/statements/{broken}/runs"))["items"]
-    reruns = [run for run in runs if run["trigger"] == "rerun"]
-    assert len(reruns) == 1
-    again = await _get(client, f"/statements/{broken}")
-    assert (again["status"], again["balance_validated"]) == ("parsed", False)
-    assert (await _get(client, "/journal-entries"))["total"] == 3
+    assert (triage["status"], triage["balance_validated"]) == ("approved", False)
+    assert "lead to 5050.00, but it prints 5150.00" in (await _get(client, f"/statements/{broken}"))["validation_error"]
+    assert (await _balances(client))["DBS Savings"] == Decimal("5150.00")
+    assert (await client.delete(f"/statements/{broken}")).status_code == 204
     assert (await _balances(client))["DBS Savings"] == Decimal("4500.00")
 
     # Recovery: the corrected export goes in.
-    fixed = await _upload(
-        client,
-        "may_fixed.csv",
-        _bank_csv("2026-05-01", "2026-05-31", "4500.00", "5050.00", may_rows),
-        "DBS",
-        account_id=bank,
-    )
-    approved = await _approve(client, fixed)
-    assert approved.status_code == 200, approved.text
+    fixed_content = _bank_csv("2026-05-01", "2026-05-31", "4500.00", "5050.00", may_rows)
+    fixed = await _upload(client, "may_fixed.csv", fixed_content, "DBS", account_id=bank)
     assert (await _balances(client))["DBS Savings"] == Decimal("5050.00")
     assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("800.00", "250.00", "550.00")
 
-    # It turns out to be the wrong file after all: rejecting the approved statement takes its entries back out.
-    withdrawn = await client.post(f"/statements/{fixed}/rejections", json={"notes": "Wrong month's export"})
-    assert withdrawn.status_code == 200, withdrawn.text
+    # A rejection with a note has it read again, and it is booked again.
+    again = await client.post(f"/statements/{fixed}/rejections", json={"notes": "Read the rows once more"})
+    assert again.status_code == 200, again.text
     await wait_for_parse_tasks()
-    assert (await _balances(client))["DBS Savings"] == Decimal("4500.00")
-    assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("0.00", "0.00", "0.00")
+    runs = (await _get(client, f"/statements/{fixed}/runs"))["items"]
+    assert [run["trigger"] for run in runs if run["kind"] == "extract"] == ["upload", "rerun"]
+    assert (await _get(client, f"/statements/{fixed}"))["status"] == "approved"
+    assert (await _balances(client))["DBS Savings"] == Decimal("5050.00")
     assert _totals(await _income(client, "2026-04-01", "2026-04-30")) == _money("5000.00", "1500.00", "3500.00")
-    assert (await _get(client, f"/statements/{fixed}"))["status"] == "parsed"
 
 
 @pytest.mark.uc("UC-22")
@@ -274,48 +237,6 @@ async def test_income_statement_compares_three_months_column_by_column(client: A
     }
 
 
-async def test_cash_flow_stops_claiming_proven_empty_once_an_asset_line_has_no_statement(
-    client: AsyncClient,
-) -> None:
-    """A positions export is a confirmed source with no cash account, so an empty cash flow is proven.
-
-    Cash booked by hand into an asset account is backed by no statement: the empty report is then not proven.
-    """
-    broker = await _account(client, "Moomoo Securities", "ASSET")
-    positions = (
-        b"Symbol,Quantity,Current Price,Market Value,Currency,As Of Date\nAAA,10,100.00,1000.00,SGD,2026-02-28\n"
-    )
-    statement = await _upload(client, "positions.csv", positions, "Moomoo")
-    review = await _get(client, f"/statements/{statement}/review")
-    envelope = await client.post(
-        f"/statements/{statement}/review-envelopes",
-        json={
-            "source_result_digest": review["source_result_digest"],
-            "account_id": broker,
-            "currency": "SGD",
-            "period_start": "2026-02-28",
-            "period_end": "2026-02-28",
-            "opening_balance": "0.00",
-            "closing_balance": "0.00",
-            "rationale": "Positions export of 28 February",
-        },
-    )
-    assert envelope.status_code == 200, envelope.text
-    approved = await _approve(client, statement)
-    assert approved.status_code == 200, approved.text
-
-    cash_flow_url = "/reports/cash-flow?start_date=2026-01-01&end_date=2026-03-31"
-    before = await _get(client, cash_flow_url)
-    assert (before["proof_state"], before["proof_reasons"]) == ("proven", [])
-
-    tin = await _account(client, "Petty Cash Tin", "ASSET")
-    side_job = await _account(client, "Side Job", "INCOME")
-    await _post_entry(client, "2026-03-10", tin, side_job, "75.00")
-
-    after = await _get(client, cash_flow_url)
-    assert (after["proof_state"], after["proof_reasons"]) == ("unproven", ["cash_identity_missing"])
-
-
 @pytest.mark.uc("UC-07")
 async def test_unfamiliar_column_names_are_mapped_and_the_amounts_and_dates_reach_the_books(
     client: AsyncClient, fake_llm
@@ -359,27 +280,12 @@ async def test_unfamiliar_column_names_are_mapped_and_the_amounts_and_dates_reac
         ("2026-05-13", "TOWN COUNCIL", "OUT", Decimal("81.35")),
         ("2026-05-28", "KOPITIAM", "OUT", Decimal("6.40")),
     ]
-    envelope = await client.post(
-        f"/statements/{statement}/review-envelopes",
-        json={
-            "source_result_digest": review["source_result_digest"],
-            "account_id": bank,
-            "currency": "SGD",
-            "period_start": "2026-05-01",
-            "period_end": "2026-05-31",
-            "opening_balance": "100.00",
-            "closing_balance": "3212.25",
-            "rationale": "Balances of the May passbook",
-        },
-    )
-    assert envelope.status_code == 200, envelope.text
-    approved = await _approve(client, statement)
-    assert approved.status_code == 200, approved.text
-    assert (await _balances(client))["Neighbourhood Savings"] == Decimal("3212.25")
+    # The export prints no balance: the account counts from its rows.
+    assert (await _balances(client))["Neighbourhood Savings"] == Decimal("3112.25")
     assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("3200.00", "87.75", "3112.25")
-    # The books check does not tell which accounts the cash flow treats as cash: 100.00 + 3200.00 - 81.35 - 6.40.
+    # The books check does not tell which accounts the cash flow treats as cash: 3200.00 - 81.35 - 6.40.
     cash = await _get(client, "/reports/cash-flow?start_date=2026-05-01&end_date=2026-05-31")
-    assert Decimal(cash["summary"]["ending_cash"]) == Decimal("3212.25")
+    assert Decimal(cash["summary"]["ending_cash"]) == Decimal("3112.25")
 
 
 async def _statuses(client: AsyncClient) -> dict[str, str]:
@@ -735,12 +641,11 @@ def _extraction(institution: str, rows: list[tuple[str, str, str, str]], **facts
     return json.dumps({"institution": institution, "currency": "SGD", **facts, "transactions": transactions})
 
 
-async def test_photographed_receipt_is_read_reviewed_and_booked(client: AsyncClient, fake_llm) -> None:
-    """The picture names no account and prints no balances: the reviewer supplies them before it can be booked.
+async def test_photographed_receipt_is_read_and_booked(client: AsyncClient, fake_llm) -> None:
+    """The picture names no account and prints no balances: its row is in the reports.
 
     No UC-12 mark: the camera capture on a phone is a page control, which the public API can not exercise.
     """
-    bank = await _account(client, "DBS Savings", "ASSET")
     photo = _document("NTUC FairPrice 14/05/2026 TOTAL 23.45", "png")
     asked = fake_llm(_extraction("NTUC FairPrice", [("2026-05-14", "NTUC FAIRPRICE", "23.45", "OUT")]))
     switched = await client.patch(
@@ -767,31 +672,9 @@ async def test_photographed_receipt_is_read_reviewed_and_booked(client: AsyncCli
         "OUT",
         Decimal("23.45"),
     )
-    assert (await _get(client, "/journal-entries"))["total"] == 0
-    refused = await _approve(client, statement)
-    assert refused.status_code == 400, refused.text
-    assert refused.json()["error_id"] == "custody_account_required"
+    assert _totals(await _income(client, "2026-05-14", "2026-05-14")) == _money("0.00", "23.45", "-23.45")
     original = await client.get(f"/statements/{statement}/document")
     assert (original.status_code, original.headers["content-type"], original.content) == (200, "image/png", photo)
-
-    envelope = await client.post(
-        f"/statements/{statement}/review-envelopes",
-        json={
-            "source_result_digest": review["source_result_digest"],
-            "account_id": bank,
-            "currency": "SGD",
-            "period_start": "2026-05-14",
-            "period_end": "2026-05-14",
-            "opening_balance": "500.00",
-            "closing_balance": "476.55",
-            "rationale": "Balances of the card account on the day of the receipt",
-        },
-    )
-    assert envelope.status_code == 200, envelope.text
-    approved = await _approve(client, statement)
-    assert approved.status_code == 200, approved.text
-    assert (await _balances(client))["DBS Savings"] == Decimal("476.55")
-    assert _totals(await _income(client, "2026-05-14", "2026-05-14")) == _money("0.00", "23.45", "-23.45")
 
 
 @pytest.mark.uc("UC-48")
