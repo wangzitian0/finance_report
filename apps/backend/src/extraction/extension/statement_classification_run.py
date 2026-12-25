@@ -145,7 +145,7 @@ async def execute_classify_run(
     if posting_dependencies.rebuild_book is not None:
         # A proven file is in the reports at once, as "to confirm". The answers of the model make it more right.
         if candidate:
-            await _approve(session_maker, run_id, statement_id, user_id, posting_dependencies)
+            posted = await _approve(session_maker, run_id, statement_id, user_id, posting_dependencies)
         failed: ClassifyOutcome | None = None
         summary: dict = {}
         try:
@@ -162,7 +162,7 @@ async def execute_classify_run(
             failed = ClassifyOutcome.TIMED_OUT if timed_out else ClassifyOutcome.FAILED
             logger.warning("statement.classification.payers_failed", run_id=str(run_id), error_type=type(exc).__name__)
         await _finish(session_maker, run_id, summary, failed)
-        return 0
+        return posted
     try:
         hints = RunHints.model_validate(run.hints)  # after the claim committed; the run row is immutable
 
@@ -604,16 +604,18 @@ async def _approve(
     statement_id: UUID,
     user_id: UUID,
     posting_dependencies: StatementPostingDependencies,
-) -> None:
+) -> int:
     """Approve a marked statement while its run goes on. If that fails with an error, the statement stays PARSED."""
     try:
         async with session_maker() as session:
-            await auto_approve_parsed_candidate(
+            posted = await auto_approve_parsed_candidate(
                 session, statement_id, user_id, dependencies=posting_dependencies, ignore_run_id=run_id
             )
             await session.commit()
+        return posted
     except Exception as exc:  # noqa: BLE001 - the statement stays PARSED, and the user approves it
         logger.warning("statement.auto_approve.failed", statement_id=str(statement_id), error_type=type(exc).__name__)
+        return 0
 
 
 async def _approve_and_finish(
