@@ -46,9 +46,7 @@ def diagnose_equation_imbalance(
             equation_delta=delta,
             primary_category=EquationDiagnosticCategory.UNPOSTED_DRAFT,
             confidence=0.95,
-            suggested_action=(
-                f"{unposted_draft_count} file(s) are not in the books. Each says why on its page."
-            ),
+            suggested_action=(f"{unposted_draft_count} file(s) are not in the books. Each says why on its page."),
             details={"pending_count": unposted_draft_count},
         )
 

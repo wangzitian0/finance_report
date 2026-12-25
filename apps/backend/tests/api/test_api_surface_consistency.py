@@ -214,9 +214,8 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
     )
     required = (("patch", "/statements/{statement_id}"),)
     assert all(old not in paths and new in paths for old, new in renamed.items())
-    assert (
-        not any(p in paths for p in mock_only)
-        and not any(p.startswith(("/classifications", "/reconciliation", "/statements/corrections")) for p in paths)
+    assert not any(p in paths for p in mock_only) and not any(
+        p.startswith(("/classifications", "/reconciliation", "/statements/corrections")) for p in paths
     )
     assert not [f"{m} {p}" for m, p in retired_ops if m in paths.get(p, {})] and all(
         m in paths.get(p, {}) for m, p in required

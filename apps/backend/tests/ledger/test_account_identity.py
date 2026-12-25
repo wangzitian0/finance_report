@@ -238,9 +238,7 @@ async def test_a_statement_path_waits_for_an_open_custody_binding_of_the_same_id
         statement = await _statement_awaiting_custody(statement_session, test_user.id, "DBS", "2468")
         pid = await backend_pid(statement_session)
         filling = asyncio.create_task(
-            create_statement_account(
-                statement_session, statement, test_user.id, settle_accounts=settle_accounts
-            )
+            create_statement_account(statement_session, statement, test_user.id, settle_accounts=settle_accounts)
         )
         waited = await backend_waits_for_a_lock(db_engine, pid)
         await binding_session.commit()

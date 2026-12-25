@@ -377,9 +377,7 @@ async def _book(db, statement_id, user_id) -> None:
     await db.commit()
 
 
-async def test_brokerage_cash_vs_securities_custody_separation_and_retire_cleanup(
-    db: AsyncSession, test_user
-) -> None:
+async def test_brokerage_cash_vs_securities_custody_separation_and_retire_cleanup(db: AsyncSession, test_user) -> None:
     """#2962: Custody codes exclude securities from cash flow, and retiring a file cleans its holdings."""
     from src.extraction import RetireStatementCommand
     from src.extraction.extension.source_lifecycle import retire_statement
@@ -419,9 +417,7 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_cleanu
     )
     db.add(mixed_stmt)
     await db.flush()
-    confirmed_cash_acct = await create_statement_account(
-        db, mixed_stmt, test_user.id, settle_accounts=settle_accounts
-    )
+    confirmed_cash_acct = await create_statement_account(db, mixed_stmt, test_user.id, settle_accounts=settle_accounts)
     assert confirmed_cash_acct.id != sec_acct.id and confirmed_cash_acct.code == "AUTO-BANK"
 
     # DELETE/retire cleans AtomicPosition & orphaned snapshot-only ManagedPosition

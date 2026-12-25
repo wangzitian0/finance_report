@@ -330,10 +330,7 @@ async def test_route_brokerage_for_review_paths(db, test_user, monkeypatch):
     )
     db.expire_all()
     refreshed = await db.get(StatementSummary, empty_id)
-    assert (
-        refreshed is not None
-        and "No holdings were read" in (refreshed.validation_error or "")
-    )
+    assert refreshed is not None and "No holdings were read" in (refreshed.validation_error or "")
 
     nested_stmt, events = _parsed_stmt(uid, "nested-broker-hash"), []
     db.add(nested_stmt)

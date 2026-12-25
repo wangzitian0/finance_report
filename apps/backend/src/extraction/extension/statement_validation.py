@@ -56,9 +56,7 @@ async def resolve_statement_transactions(
             raise ValidationFailedError("The current reading of this file is missing")
         payload = current_result.to_payload()
     elif isinstance(metadata, dict) and "statement_extraction_result" in metadata:
-        raise ValidationFailedError(
-            "This file was read before its readings were kept: run it again"
-        )
+        raise ValidationFailedError("This file was read before its readings were kept: run it again")
     facts = payload.get("transactions") if isinstance(payload, dict) else None
     if isinstance(facts, list):
         if not facts:
@@ -82,9 +80,7 @@ async def resolve_statement_transactions(
     )
     if isinstance(facts, list):
         if len(rows) != len(facts):
-            raise ValidationFailedError(
-                "The stored rows do not match the current reading of this file: run it again"
-            )
+            raise ValidationFailedError("The stored rows do not match the current reading of this file: run it again")
         alias_pairs = list(
             (
                 await db.execute(
@@ -208,9 +204,7 @@ async def lock_user_statements(db: AsyncSession, user_id: UUID) -> None:
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
 
 
-def stated_balances(
-    statement: StatementSummaryView, transactions: Sequence[AtomicTransaction]
-) -> list[dict[str, Any]]:
+def stated_balances(statement: StatementSummaryView, transactions: Sequence[AtomicTransaction]) -> list[dict[str, Any]]:
     """Each currency of a file: its opening and closing as printed, and what its rows lead to from the opening."""
     rows: Sequence[Any] = transactions or _quarantined_balance_rows(statement)
     nets: dict[str, Decimal] = {}

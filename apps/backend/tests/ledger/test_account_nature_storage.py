@@ -168,7 +168,9 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
             db, user_id=uid, institution=institution, account_last4=last4, currency="SGD", account_type=account_type
         )
     nameless = await add_statement(db, uid, "nature-nameless", institution="", account_last4=None, currency="SGD")
-    await custody_binding.resolve_secondary_currency_custody_account(db, statement=nameless, user_id=uid, currency="USD")
+    await custody_binding.resolve_secondary_currency_custody_account(
+        db, statement=nameless, user_id=uid, currency="USD"
+    )
 
     home = Account(user_id=uid, name="Home", type=AccountType.ASSET, currency="SGD")
     db.add(home)

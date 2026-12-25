@@ -57,9 +57,7 @@ CASH_FLOW_PROOF_REASON_TEXT: dict[str, str] = {
         "Your statements start after the first day of this period. "
         "Upload the earlier statements or choose a period that starts on or after your first statement."
     ),
-    "opening_position_unproven": (
-        "An opening balance has no current source. Set it again under Settings, Accounts."
-    ),
+    "opening_position_unproven": ("An opening balance has no current source. Set it again under Settings, Accounts."),
     "cash_identity_compatibility_fallback": (
         "No bank account is marked as cash from a statement. Upload a bank statement so its account becomes cash."
     ),

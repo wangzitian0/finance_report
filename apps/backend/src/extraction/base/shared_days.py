@@ -96,5 +96,3 @@ def shared_events(first: Listing, second: Listing) -> Counter[_Key] | None:
     if ends_first - {late.end} or ends_last - {early.end} or ends_first & ends_last:
         return None
     return both
-
-

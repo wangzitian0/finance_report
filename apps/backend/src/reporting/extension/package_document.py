@@ -467,7 +467,11 @@ async def _open_file_items(db: AsyncSession, user_id: UUID, as_of: date) -> list
     """What a file leaves open is said with a link to it. It does not block the report."""
     return [
         _blocker(
-            "file_left_open", of.says, label="Left open on a file", href=f"/statements/{of.statement_id}", severity="open"
+            "file_left_open",
+            of.says,
+            label="Left open on a file",
+            href=f"/statements/{of.statement_id}",
+            severity="open",
         )
         for of in await list_open_files(db, user_id, as_of)
     ]

@@ -541,7 +541,9 @@ async def resolve_bank_custody(
         allow_unproven=explicit is not None,
     )
     if len(history) > 1:
-        raise ExtractionError("Earlier files of this number are on more than one account. Say which account this file is of.")
+        raise ExtractionError(
+            "Earlier files of this number are on more than one account. Say which account this file is of."
+        )
     if explicit is not None and history and explicit.id not in history:
         raise ExtractionError("Explicit custody account contradicts historical source custody")
     account = explicit

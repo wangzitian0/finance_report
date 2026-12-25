@@ -266,9 +266,7 @@ async def _rows_kept_by_other_statements(
         members = await db.execute(
             select(AtomicTransaction.id).where(
                 AtomicTransaction.id.in_(row_ids),
-                effective_statement_transaction_filter(
-                    user_id, other_statement_id, include_waiting=not was_approved
-                ),
+                effective_statement_transaction_filter(user_id, other_statement_id, include_waiting=not was_approved),
             )
         )
         kept.update(members.scalars().all())
