@@ -1160,17 +1160,18 @@ async def verify_posted_cannot_be_superseded(db, test_user) -> None:
         JournalLine(account_id=account.id, direction=Direction.DEBIT, amount=row.amount, currency=row.currency),
         JournalLine(account_id=income.id, direction=Direction.CREDIT, amount=row.amount, currency=row.currency),
     ]
-    db.add(
-        JournalEntry(
-            user_id=test_user.id,
-            entry_date=row.txn_date,
-            memo="Posted row",
-            source_type=JournalEntrySourceType.USER_CONFIRMED,
-            source_id=row.id,
-            status=JournalEntryStatus.POSTED,
-            lines=lines,
-        )
+    journal = JournalEntry(
+        user_id=test_user.id,
+        entry_date=row.txn_date,
+        memo="Posted row",
+        source_type=JournalEntrySourceType.USER_CONFIRMED,
+        source_id=row.id,
+        status=JournalEntryStatus.DRAFT,
+        lines=lines,
     )
+    db.add(journal)
+    await db.flush()
+    journal.status = JournalEntryStatus.POSTED
     await db.flush()
     replacement = integrity_payload(
         closing_balance="120",
