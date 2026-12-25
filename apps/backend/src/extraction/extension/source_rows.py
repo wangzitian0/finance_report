@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.base.shared_days import ListedRow, Listing
 from src.extraction.base.source_vocabulary import BankStatementStatus
+from src.extraction.extension.brokerage_positions import broker_of
 from src.extraction.extension.custody_binding import custody_account_type_for_statement
 from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
 from src.extraction.orm.layer1 import UploadedDocument
@@ -46,6 +47,8 @@ class StatementRow:
     text: str
     position: int = 0
     balance_after: Decimal | None = None
+    # The broker whose statement prints the row. None: it is of a bank or a card.
+    broker: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +226,7 @@ def _row(row: SourceRow, of: StatementSummary, account_id: UUID | None, is_card:
         text=row.text,
         position=row.position,
         balance_after=row.balance_after,
+        broker=broker_of(of.institution) if (of.extraction_metadata or {}).get("is_brokerage") else None,
     )
 
 

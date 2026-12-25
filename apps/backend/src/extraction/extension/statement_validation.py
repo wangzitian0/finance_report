@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_BALANCE_TOLERANCE, InvariantResult, evaluate_promotion
 from src.audit.money.adopt import balance_check
+from src.extraction.base.result import StatementEvidenceType
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status, TransactionDirection
 from src.extraction.base.validation import evaluate_statement_balance
 from src.extraction.extension.reviewed_statement_envelope import (
@@ -737,7 +738,7 @@ async def _raise_if_statement_conflicts_unresolved(
         )
 
 
-def _raise_if_approved_envelope_incomplete(statement: StatementSummary) -> None:
+def _raise_if_approved_envelope_incomplete(statement: StatementSummary, *, lists_holdings: bool = False) -> None:
     if statement.account_id is None:
         raise ValidationFailedError(
             "Account mapping required before posting. Confirm the statement account before posting."
@@ -752,7 +753,7 @@ def _raise_if_approved_envelope_incomplete(statement: StatementSummary) -> None:
         )
     if statement.period_start > statement.period_end:
         raise ValidationFailedError("Statement period is invalid. Confirm the source date range before posting.")
-    if statement.opening_balance is None or statement.closing_balance is None:
+    if not lists_holdings and (statement.opening_balance is None or statement.closing_balance is None):
         raise ValidationFailedError(
             "Statement opening and closing balances required before approval. Confirm the source balances first."
         )
@@ -799,17 +800,22 @@ async def approve_statement_with_transactions(
             f"Statement cannot be approved while its status is {statement.status.value}. Reload the statement."
         )
     await require_current_statement_envelope_trust(db, statement=statement)
-    _raise_if_approved_envelope_incomplete(statement)
-    transactions = await resolve_statement_transactions(db, statement)
-    validation_result = await validate_balance_chain(
-        db,
-        statement_id,
-        statement=statement,
-        transactions=transactions,
-        include_previous_statement=False,
+    # A file that lists holdings states what is held. Its balances are booked only where they are cash, so none is asked.
+    lists_holdings = (
+        current_result is not None and current_result.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
     )
-
-    _raise_if_balance_chain_invalid(validation_result)
+    _raise_if_approved_envelope_incomplete(statement, lists_holdings=lists_holdings)
+    transactions = await resolve_statement_transactions(db, statement)
+    validation_result = None
+    if not lists_holdings:
+        validation_result = await validate_balance_chain(
+            db,
+            statement_id,
+            statement=statement,
+            transactions=transactions,
+            include_previous_statement=False,
+        )
+        _raise_if_balance_chain_invalid(validation_result)
     await _raise_if_statement_conflicts_unresolved(db, statement, transactions, current_result_digest=current_digest)
 
     statement.stage1_status = Stage1Status.APPROVED

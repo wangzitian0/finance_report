@@ -88,7 +88,9 @@ from src.extraction.extension._base import (
 from src.extraction.extension._coerce import _CoerceMixin
 from src.extraction.extension._csv import _CsvMixin
 from src.extraction.extension._media import _PDF_BATCH_SIZE_OVERRIDE_CV, _MediaMixin
+from src.extraction.base.brokerage_cash import printed_balance_not_cash
 from src.extraction.extension.brokerage_positions import (
+    BrokeragePositionSnapshot,
     brokerage_currency_balances,
     looks_like_brokerage_document,
     looks_like_brokerage_payload,
@@ -479,8 +481,11 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             is_brokerage_payload = looks_like_brokerage_payload(
                 extracted, filename=display_filename, institution=final_institution
             )
+            left_out: list[str] = []
             brokerage_positions = (
-                parse_brokerage_positions(extracted, filename=display_filename, institution=final_institution)
+                parse_brokerage_positions(
+                    extracted, filename=display_filename, institution=final_institution, left_out=left_out
+                )
                 if is_brokerage_payload
                 else []
             )
@@ -536,6 +541,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
             if currency_balances_value is not None:
                 statement.currency_balances = currency_balances_value
+            notes = left_out
+            if is_position_snapshot:
+                per_currency_invalid_note = None
+                notes += self._keep_only_cash(statement, extracted.get("transactions") or [], brokerage_positions)
 
             balance_result = evaluate_statement_balance(
                 opening=statement.opening_balance,
@@ -693,15 +702,23 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
 
             confidence = breakdown.score
-            reading_proven = (
-                not is_position_snapshot
-                and effective_balance_valid
-                and within_doc_collapse == 0
-                and not csv_balance_missing
-                and not source_fact_gaps
-                and source_review_reason is None
-                and confidence >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
-            )
+            if is_position_snapshot:
+                # The holdings add up (``check_brokerage_positions``, in the verdict), and whose and when are read.
+                reading_proven = (
+                    caliber_verdict is not None
+                    and caliber_verdict.agreed
+                    and within_doc_collapse == 0
+                    and not source_fact_gaps
+                )
+            else:
+                reading_proven = (
+                    effective_balance_valid
+                    and within_doc_collapse == 0
+                    and not csv_balance_missing
+                    and not source_fact_gaps
+                    and source_review_reason is None
+                    and confidence >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
+                )
             # No row is approved without an account. A proven reading gets one when it posts.
             status = (
                 BankStatementStatus.APPROVED
@@ -725,6 +742,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 statement.validation_error = source_review_reason
             elif csv_balance_missing:
                 statement.validation_error = "Source CSV does not declare opening and closing balances"
+
+            if notes:
+                statement.validation_error = "; ".join(filter(None, [statement.validation_error, *notes]))[:500]
 
             if within_doc_collapse > 0:
                 status = BankStatementStatus.PARSED
@@ -853,6 +873,45 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 raise
             logger.exception("Failed to parse document")
             raise ExtractionError(f"Failed to parse document: {e}") from e
+
+    def _keep_only_cash(
+        self,
+        statement: StatementSummary,
+        rows: list[dict[str, Any]],
+        positions: list[BrokeragePositionSnapshot],
+    ) -> list[str]:
+        """Take from a file with holdings the balances that are not cash, and say which."""
+        ladders = statement.currency_balances or [
+            {
+                "currency": statement.currency,
+                "opening": statement.opening_balance,
+                "closing": statement.closing_balance,
+            }
+        ]
+        refused: dict[str | None, str] = {}
+        for ladder in ladders:
+            currency = ladder["currency"]
+            moved = Decimal("0")
+            for txn in rows:
+                amount = self._safe_decimal(txn.get("amount"))
+                if amount is not None and (txn.get("currency") or statement.currency or "").upper() == currency:
+                    amount, direction = normalize_amount_direction(amount, txn.get("direction"))
+                    moved += amount if direction == "IN" else -amount
+            note = printed_balance_not_cash(
+                currency or "",
+                self._safe_decimal(ladder["opening"]),
+                self._safe_decimal(ladder["closing"]),
+                moved=moved,
+                holdings=[position.market_value for position in positions if position.currency == currency],
+            )
+            if note:
+                refused[currency] = note
+        if statement.currency in refused:
+            statement.opening_balance = statement.closing_balance = None
+        if statement.currency_balances:
+            kept = [ladder for ladder in statement.currency_balances if ladder["currency"] not in refused]
+            statement.currency_balances = kept or None
+        return list(refused.values())
 
     def _listing_of_reading(
         self, statement: StatementSummary, extracted: dict[str, Any], raw_statement_currency: str | None

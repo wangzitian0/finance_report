@@ -103,6 +103,7 @@ if TYPE_CHECKING:
         TRANSFER_OPENING_EVENT_TYPE,
         TRANSFER_SETTLEMENT_EVENT_TYPE,
         account_name_scalar_subquery,
+        account_balances_up_to,
         account_service,
         active_asset_account_ids_subquery,
         active_journal_entry_filter,
@@ -269,6 +270,7 @@ __all__ = [
     "UnbalancedEntryError",
     "ValidationError",
     "account_name_scalar_subquery",
+    "account_balances_up_to",
     "account_service",
     "active_asset_account_ids_subquery",
     "active_journal_entry_filter",
@@ -551,6 +553,7 @@ _LAZY_MODULES: dict[str, tuple[str, ...]] = {
         "owned_account_ids_subquery",
     ),
     "src.ledger.extension.reporting_reads": (
+        "account_balances_up_to",
         "aggregate_account_balances_sql",
         "aggregate_category_breakdown_buckets",
         "aggregate_net_income_buckets",

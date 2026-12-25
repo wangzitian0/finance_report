@@ -214,15 +214,13 @@ async def compute_personal_data_quality(
             has_date_gap = (s_next.period_start - s_prev.period_end).days > 1 or bool(missing_months)
             prev_close = s_prev.closing_balance
             next_open = s_next.effective_opening_balance()
-            if prev_close is not None and next_open is not None:
-                delta = next_open - prev_close
-                abs_delta = abs(delta)
-                scale = max(abs(prev_close), abs(next_open), Decimal("100"))
-                rel_ratio = Ratio.fraction(abs_delta, scale)
-            else:
-                delta = abs_delta = Decimal("0")
-                scale = Decimal("100")
-                rel_ratio = Ratio.zero()
+            if prev_close is None or next_open is None:
+                # A file that printed no balance proves nothing about the months between.
+                continue
+            delta = next_open - prev_close
+            abs_delta = abs(delta)
+            scale = max(abs(prev_close), abs(next_open), Decimal("100"))
+            rel_ratio = Ratio.fraction(abs_delta, scale)
 
             if not has_date_gap and abs_delta <= account_service.CROSS_PERIOD_GAP_PLUG_TOLERANCE:
                 continue

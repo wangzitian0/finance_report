@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit.money import Currency, InvalidCurrencyError
 from src.audit.money.currency import normalize_currency_code
 from src.audit.quantity import Quantity, Unit
-from src.extraction import list_latest_atomic_positions_by_asset_broker
+from src.extraction import first_held_dates, list_latest_atomic_positions_by_asset_broker
 from src.portfolio.orm.portfolio import (
     CostBasisMethod,
     DividendIncome,
@@ -94,6 +94,7 @@ class PositionService:
         result = ReconcileResult()
 
         latest_snapshots = await list_latest_atomic_positions_by_asset_broker(db, user_id)
+        first_held = await first_held_dates(db, user_id)
 
         for snap in latest_snapshots:
             # Validate snapshot data - defensive check against corrupted/legacy data
@@ -129,8 +130,10 @@ class PositionService:
                 account_id = account.id
             result.broker_account_ids[broker_name] = account_id
             snapshot_quantity = Quantity(quantity, ASSET_QUANTITY_UNIT).quantize()
+            since = first_held.get((snap.asset_identifier, snap.broker))
 
             if position:
+                position.acquisition_date = min(position.acquisition_date, since or position.acquisition_date)
                 position.currency = _resolve_snapshot_currency(
                     position.currency, asset_identifier=position.asset_identifier
                 ).code
@@ -169,8 +172,8 @@ class PositionService:
                         result.updated += 1
 
             else:
-                # Create position for non-zero quantities (positive or negative)
-                if not snapshot_quantity.is_zero():
+                # A position for what is held or was held: the latest list can be the one that no longer has it.
+                if since is not None:
                     logger.info("Creating new managed position", asset=snap.asset_identifier)
                     position = ManagedPosition(
                         user_id=user_id,
@@ -178,8 +181,9 @@ class PositionService:
                         asset_identifier=snap.asset_identifier,
                         quantity=quantity,
                         cost_basis=None,
-                        acquisition_date=snap.snapshot_date,
-                        status=PositionStatus.ACTIVE,
+                        acquisition_date=since,
+                        status=PositionStatus.DISPOSED if snapshot_quantity.is_zero() else PositionStatus.ACTIVE,
+                        disposal_date=snap.snapshot_date if snapshot_quantity.is_zero() else None,
                         currency=snapshot_currency.code,
                         position_metadata={
                             "broker": snap.broker,

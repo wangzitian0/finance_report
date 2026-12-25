@@ -17,7 +17,7 @@ from src.extraction import (
     get_or_create_custody_account,
     read_statement_files,
 )
-from src.ledger import AccountType, AccountView, list_user_accounts
+from src.ledger import NON_CASH_ASSET_CODES, AccountType, AccountView, list_user_accounts
 
 
 def _names(account: AccountView, bank: str) -> bool:
@@ -32,7 +32,12 @@ async def settle_accounts(db: AsyncSession, user_id: UUID, asking: UUID | None =
     taken before a new one is made.
     """
     files = {of.statement.id: of for of in await read_statement_files(db, user_id)}
-    accounts = {account.id: account for account in await list_user_accounts(db, user_id) if account.is_active}
+    # An account that holds securities never takes a file: its cash would be valued as a holding.
+    accounts = {
+        account.id: account
+        for account in await list_user_accounts(db, user_id)
+        if account.is_active and (account.code or "").strip().upper() not in NON_CASH_ASSET_CODES
+    }
 
     def known(of: StatementFile) -> UUID | None:
         stated = of.statement.account_last4 or of.statement.account_by_person

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -15,9 +16,10 @@ from src.book.base.postings import Book, Entry, Line, Side, without_hand_entries
 from src.book.base.resolution import LATEST, Event, events_of, judge, pair_transfers
 from src.book.extension.accounts import settle_accounts
 from src.book.orm.tables import Judgement, Resolution
-from src.extraction import read_statement_rows
+from src.extraction import StatementRow, read_statement_rows
 from src.identity import get_effective_base_currency
 from src.ledger import (
+    NON_CASH_ASSET_CODES,
     AccountNature,
     AccountType,
     DerivedEntry,
@@ -27,6 +29,7 @@ from src.ledger import (
     fit_journal_memo,
     get_or_create_processing_account,
     lines_by_hand,
+    list_user_accounts,
     replace_derived_entries,
 )
 from src.platform import ServiceUnavailableError
@@ -108,10 +111,28 @@ async def _account(db: AsyncSession, user_id: UUID, base: str, of: Side | Catego
     return account.id
 
 
-async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Entry]) -> list[DerivedEntry]:
+async def _securities_accounts(db: AsyncSession, user_id: UUID, rows: list[StatementRow]) -> dict[UUID, UUID]:
+    """For each row of a broker: the account that holds its securities, once the broker has holdings."""
+    if not any(row.broker for row in rows):
+        return {}
+    accounts = {
+        account.name: account.id
+        for account in await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
+        if account.is_active and (account.code or "").strip().upper() in NON_CASH_ASSET_CODES
+    }
+    return {row.id: accounts[row.broker] for row in rows if row.broker in accounts}
+
+
+async def _derived(
+    db: AsyncSession, user_id: UUID, base: str, entries: list[Entry], securities: dict[UUID, UUID]
+) -> list[DerivedEntry]:
     accounts: dict[tuple[Side | Category, str], UUID] = {}
 
-    async def line(of: Line, event_type: str | None, gap: tuple[str, str] | None) -> DerivedLine:
+    async def line(of: Line, source: UUID, event_type: str | None, gap: tuple[str, str] | None) -> DerivedLine:
+        if of.account is Category.INVESTMENT_TRADE and source in securities:
+            of = replace(of, account=securities[source])
+            category = Category.INVESTMENT_TRADE.value
+            return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, category, event_type, gap)
         if isinstance(of.account, UUID):
             return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, None, event_type, gap)
         key = (of.account, of.currency)
@@ -123,7 +144,7 @@ async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Ent
     derived = []
     for entry in entries:
         gap = None if entry.gap is None else (entry.gap[0].isoformat(), entry.gap[1].isoformat())
-        lines = tuple([await line(of, _event_type(entry), gap) for of in entry.lines])
+        lines = tuple([await line(of, entry.source, _event_type(entry), gap) for of in entry.lines])
         derived.append(DerivedEntry(entry.id, entry.on, fit_journal_memo(entry.memo), lines, entry.source))
     return derived
 
@@ -181,5 +202,6 @@ async def rebuild(db: AsyncSession, user_id: UUID) -> None:
                 for row in event.rows
             ],
         )
-    entries = await _derived(db, user_id, base, book.entries(new, printed, hand))
+    securities = await _securities_accounts(db, user_id, rows)
+    entries = await _derived(db, user_id, base, book.entries(new, printed, hand), securities)
     await replace_derived_entries(db, user_id, base, entries)

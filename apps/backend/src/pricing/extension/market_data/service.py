@@ -16,13 +16,11 @@ passes them in here.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
-from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.config
 from src.pricing.extension.market_data import _providers
@@ -517,58 +515,3 @@ async def get_market_data_status(
         )
 
     return statuses
-
-
-def brokerage_import_end_date(payload: Mapping[str, Any] | None) -> date:
-    """Resolve the effective end date from a brokerage import payload."""
-    if isinstance(payload, Mapping):
-        statement = payload.get("statement")
-        raw = (
-            (statement.get("period_end") if isinstance(statement, Mapping) else None)
-            or payload.get("period_end")
-            or payload.get("snapshot_date")
-        )
-        if isinstance(raw, date):
-            return raw
-        if isinstance(raw, str) and raw.strip():
-            try:
-                return date.fromisoformat(raw.strip()[:10])
-            except ValueError:
-                pass
-    return date.today()
-
-
-async def refresh_market_data_for_scopes(
-    session_maker: async_sessionmaker[AsyncSession],
-    *,
-    scope_loader: Callable[[AsyncSession], Awaitable[tuple[Sequence[str], Sequence[str]]]],
-    payload: Mapping[str, Any] | None = None,
-    user_id: UUID | None = None,
-    fetcher: Callable[[PlannedFreshnessSync], Awaitable[FetchedFreshnessSync]] = fetch_planned_freshness,
-) -> None:
-    """Best-effort freshness sync after a brokerage import write using short-lived transactions."""
-    end_date = brokerage_import_end_date(payload)
-    try:
-        async with session_maker() as read_db:
-            fx_pairs, stock_symbols = await scope_loader(read_db)
-            plan = await plan_market_data_freshness(
-                read_db,
-                fx_pairs=fx_pairs,
-                stock_symbols=stock_symbols,
-                end_date=end_date,
-            )
-        if not plan.has_work:
-            return
-        fetched = await fetcher(plan)
-        async with session_maker() as write_db, write_db.begin():
-            await persist_fetched_freshness(write_db, plan, fetched)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "Market-data freshness sync failed during brokerage import; keeping imported positions",
-            error=str(exc),
-            user_id=str(user_id) if user_id is not None else None,
-            end_date=str(end_date),
-            exc_info=True,
-        )

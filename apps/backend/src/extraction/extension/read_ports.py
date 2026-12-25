@@ -1,15 +1,14 @@
-"""Typed read and idempotent snapshot-insert ports for extraction persistence."""
+"""Typed read ports for extraction persistence, and the one write of the snapshots that files list."""
 
 from __future__ import annotations
 
 from collections.abc import Collection
-from datetime import date
-from decimal import Decimal
+from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import Numeric, String, func, select
-from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import ScalarSelect
 
@@ -19,8 +18,9 @@ from src.extraction.base.read_models import (
     StatementConfidenceRow,
     StatementDataQualityRow,
 )
-from src.extraction.base.source_vocabulary import AssetType, BankStatementStatus
+from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.orm.layer2 import AtomicPosition
+from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
 
 
@@ -59,49 +59,6 @@ def atomic_position_column_limits() -> AtomicPositionColumnLimits:
         str_lengths=str_lengths,
         numeric_precisions=numeric_precisions,
     )
-
-
-async def insert_atomic_position_if_absent(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    snapshot_date: date,
-    asset_identifier: str,
-    broker: str | None,
-    quantity: Decimal,
-    market_value: Decimal,
-    cost_basis: Decimal | None,
-    unit_cost: Decimal | None,
-    currency: str,
-    asset_type: AssetType | None,
-    sector: str | None,
-    geography: str | None,
-    dedup_hash: str,
-    source_documents: dict[str, Any],
-) -> bool:
-    """Insert an ``AtomicPosition`` snapshot when ``dedup_hash`` is absent."""
-    insert_result = await db.execute(
-        postgresql_insert(AtomicPosition)
-        .values(
-            user_id=user_id,
-            snapshot_date=snapshot_date,
-            asset_identifier=asset_identifier,
-            broker=broker,
-            quantity=quantity,
-            market_value=market_value,
-            cost_basis=cost_basis,
-            unit_cost=unit_cost,
-            currency=currency,
-            asset_type=asset_type,
-            sector=sector,
-            geography=geography,
-            dedup_hash=dedup_hash,
-            source_documents=source_documents,
-        )
-        .on_conflict_do_nothing(constraint="uq_atomic_positions_user_dedup_hash")
-        .returning(AtomicPosition.id)
-    )
-    return insert_result.scalar_one_or_none() is not None
 
 
 async def batch_latest_atomic_positions_by_asset(
@@ -207,6 +164,8 @@ async def get_latest_atomic_position_for_asset(
                 AtomicPosition.user_id == user_id,
                 AtomicPosition.asset_identifier == asset_identifier,
                 AtomicPosition.snapshot_date <= as_of_date,
+                # A broker that no longer holds it states no price.
+                AtomicPosition.quantity != 0,
             )
             .order_by(AtomicPosition.snapshot_date.desc())
             .limit(1)
@@ -235,61 +194,83 @@ async def list_atomic_position_asset_brokers_for_user(
     return {(str(asset_identifier), broker) for asset_identifier, broker in rows}
 
 
-async def release_atomic_positions_for_statement(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    statement_id: UUID,
-    uploaded_document_id: UUID | None = None,
+async def first_held_dates(db: AsyncSession, user_id: UUID) -> dict[tuple[str, str | None], date]:
+    """The first date on which a snapshot holds each ``(asset_identifier, broker)`` pair."""
+    rows = await db.execute(
+        select(AtomicPosition.asset_identifier, AtomicPosition.broker, func.min(AtomicPosition.snapshot_date))
+        .where(AtomicPosition.user_id == user_id, AtomicPosition.quantity != 0)
+        .group_by(AtomicPosition.asset_identifier, AtomicPosition.broker)
+    )
+    return {(asset_identifier, broker): first for asset_identifier, broker, first in rows}
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerFile:
+    """One brokerage statement, in any state."""
+
+    # The ids by which a snapshot can name this file.
+    ids: frozenset[str]
+    status: BankStatementStatus
+    institution: str | None
+    account_last4: str | None
+    on: date | None
+    uploaded_at: datetime
+    positions: tuple[dict[str, Any], ...]
+
+
+async def list_broker_files(db: AsyncSession, user_id: UUID) -> list[BrokerFile]:
+    """Every brokerage statement of the user with the holdings of its current reading."""
+    found = await db.execute(
+        select(StatementSummary, StatementExtractionResultRecord.payload)
+        .join(
+            StatementExtractionResultRecord,
+            StatementExtractionResultRecord.id == StatementSummary.current_extraction_result_id,
+        )
+        .where(
+            StatementSummary.user_id == user_id,
+            StatementExtractionResultRecord.payload["source_type"].astext == "brokerage_statement",
+        )
+    )
+    return [
+        BrokerFile(
+            ids=frozenset(str(value) for value in (of.id, of.uploaded_document_id) if value),
+            status=of.status,
+            institution=of.institution,
+            account_last4=of.account_last4,
+            on=of.period_end,
+            uploaded_at=of.created_at,
+            positions=tuple(payload.get("positions") or ()),
+        )
+        for of, payload in found
+    ]
+
+
+async def replace_file_positions(
+    db: AsyncSession, user_id: UUID, wanted: dict[str, dict[str, Any]], *, keep: Collection[str]
 ) -> list[tuple[str, str | None]]:
-    """Detach or delete ``AtomicPosition`` rows sourced from a retired/rejected statement."""
-    doc_ids_to_release = {str(statement_id)}
-    if uploaded_document_id is not None:
-        sibling_active_id = (
-            await db.execute(
-                select(StatementSummary.id)
-                .where(
-                    StatementSummary.user_id == user_id,
-                    StatementSummary.uploaded_document_id == uploaded_document_id,
-                    StatementSummary.id != statement_id,
-                    StatementSummary.status.notin_((BankStatementStatus.RETIRED, BankStatementStatus.REJECTED)),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-        if sibling_active_id is None:
-            doc_ids_to_release.add(str(uploaded_document_id))
+    """Make the snapshots that name a file equal ``wanted``, keyed by ``dedup_hash``.
 
-    rows = (await db.scalars(select(AtomicPosition).where(AtomicPosition.user_id == user_id).with_for_update())).all()
-    affected: set[tuple[str, str | None]] = set()
-    for row in rows:
-        raw_docs = row.source_documents
-        if isinstance(raw_docs, dict):
-            docs_list = raw_docs.get("documents", [])
-        elif isinstance(raw_docs, list):
-            docs_list = raw_docs
-        else:
+    A snapshot that names no file is typed and stays. So does one of a file in ``keep``. Returns the
+    ``(asset_identifier, broker)`` pairs that lost a snapshot.
+    """
+    wanted = dict(wanted)
+    gone: set[tuple[str, str | None]] = set()
+    for row in await db.scalars(select(AtomicPosition).where(AtomicPosition.user_id == user_id).with_for_update()):
+        stored = row.source_documents
+        documents = stored.get("documents", []) if isinstance(stored, dict) else stored or []
+        named = {str(item["doc_id"]) for item in documents if isinstance(item, dict) and item.get("doc_id")}
+        values = wanted.pop(row.dedup_hash, None)
+        if not named:
             continue
-        if not isinstance(docs_list, list) or not docs_list:
-            continue
-        remaining = [
-            item
-            for item in docs_list
-            if not (isinstance(item, dict) and str(item.get("doc_id") or "") in doc_ids_to_release)
-        ]
-        if len(remaining) == len(docs_list):
-            continue
-        affected.add((row.asset_identifier, row.broker))
-        if not remaining:
+        if values is not None:
+            for field, value in values.items():
+                setattr(row, field, value)
+        elif named.isdisjoint(keep):
+            gone.add((row.asset_identifier, row.broker))
             await db.delete(row)
-        elif isinstance(raw_docs, dict):
-            row.source_documents = {**raw_docs, "documents": remaining}
-        else:
-            row.source_documents = remaining
-
-    if affected:
-        await db.flush()
-    return sorted(affected, key=lambda pair: (pair[0], pair[1] or ""))
+    db.add_all(AtomicPosition(user_id=user_id, dedup_hash=key, **values) for key, values in wanted.items())
+    await db.flush()
+    return sorted(gone, key=lambda pair: (pair[0], pair[1] or ""))
 
 
 async def list_atomic_positions_for_user(
@@ -425,11 +406,13 @@ __all__ = [
     "batch_latest_atomic_positions_by_asset",
     "count_pending_statement_summaries",
     "get_latest_atomic_position_for_asset",
-    "insert_atomic_position_if_absent",
+    "first_held_dates",
+    "BrokerFile",
+    "list_broker_files",
+    "replace_file_positions",
     "list_active_statement_summaries_for_data_quality",
     "list_atomic_position_asset_brokers_for_user",
     "list_atomic_positions_for_user",
     "list_latest_atomic_positions_by_asset_broker",
     "list_statement_confidence_rows",
-    "release_atomic_positions_for_statement",
 ]

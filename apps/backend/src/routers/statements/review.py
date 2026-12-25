@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body
 
 import src.routers.statements as _pkg
 from src.deps import Ctx, ReadCtx
-from src.extraction import ReviewedStatementEnvelopeCommand, RunHints, StatementSummaryView
+from src.extraction import ReviewedStatementEnvelopeCommand, RunHints, StatementEvidenceType, StatementSummaryView
 from src.platform import PreconditionFailedError, ServiceUnavailableError
 from src.runtime import StorageError
 from src.schemas import BankStatementResponse, StatementDecisionRequest
@@ -180,6 +180,10 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
         if source_result is not None
         else None
     )
+    # A file that lists holdings has no balance to check, and asks for none when nothing else is missing.
+    lists_holdings = (
+        source_result is not None and source_result.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
+    )
     return StatementReviewResponse(
         **{**base_response.model_dump(), "issue_codes": merged_issue_codes},
         stage1_status=statement.stage1_status,
@@ -190,6 +194,7 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
         source_envelope_reviewable=_pkg.supports_reviewed_statement_envelope(
             source_result, promoted_authoritative=promoted_authoritative
         )
+        and not (lists_holdings and not source_missing_facts)
         if source_result is not None
         else False,
         reviewed_envelope=_envelope_response(reviewed_envelope, source_result_digest or "")
@@ -200,7 +205,7 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
                 db, statement, filename=uploaded_document.original_filename if uploaded_document else None
             )
         ).value,
-        balance_validation_result=BalanceValidationResult.model_validate(validation_result),
+        balance_validation_result=None if lists_holdings else BalanceValidationResult.model_validate(validation_result),
         caliber_observations=caliber_observations,
         caliber_reconciliation=caliber_reconciliation,
     )

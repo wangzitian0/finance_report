@@ -477,8 +477,6 @@ async def _historical_account_ids(
         if document is None or document.user_id != user_id or document.file_hash != statement.file_hash:
             raise ExtractionError("Historical custody source needs review before account adoption")
         if source is None:
-            if document.document_type is DocumentType.BROKERAGE_STATEMENT:
-                raise ExtractionError("Historical custody is a brokerage source, not a bank account")
             if statement.current_extraction_result_id is not None or not allow_unproven:
                 raise ExtractionError(
                     "Historical custody lacks immutable evidence; explicitly select its owned account to resolve"
@@ -494,14 +492,7 @@ async def _historical_account_ids(
                 result = StatementExtractionResult.from_payload(source.payload)
             except (ValueError, TypeError, KeyError) as exc:
                 raise ExtractionError("Historical custody source is not valid typed evidence") from exc
-            if document.document_type is DocumentType.BROKERAGE_STATEMENT:
-                if (
-                    result.source_type is not StatementSourceType.BROKERAGE
-                    or result.evidence_type is not StatementEvidenceType.TRANSACTION_LEDGER
-                    or bool(result.positions)
-                ):
-                    raise ExtractionError("Historical custody is a brokerage source, not a bank account")
-            elif (
+            if document.document_type is not DocumentType.BROKERAGE_STATEMENT and (
                 result.source_type is not StatementSourceType.BANK
                 or result.evidence_type is not StatementEvidenceType.TRANSACTION_LEDGER
             ):

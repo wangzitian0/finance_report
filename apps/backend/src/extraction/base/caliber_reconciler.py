@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.audit.base.promotion import STATEMENT_BALANCE_TOLERANCE
+from src.extraction.base.brokerage_cash import is_total_of_holdings
 from src.extraction.base.run_vocabulary import ExtractionCaliber
 from src.extraction.base.validation import (
     _safe_parse_decimal,
@@ -657,6 +658,11 @@ def reconcile_caliber_observations(
     currency = str(norm_view.get("currency") or "").strip().upper() or None
 
     evaluable = balance_is_evaluable(opening_val, closing_val, per_currency)
+    # A file that lists holdings may print their total where a bank prints its balance. No row explains that figure.
+    if is_brokerage and per_currency is None and positions:
+        values = [_safe_parse_decimal(position.get("market_value")) for position in positions]
+        if is_total_of_holdings(closing_val, [value for value in values if value is not None]):
+            evaluable, closing_val = False, None
     header_closing_match = None
     chain_break_index = None
 

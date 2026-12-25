@@ -384,7 +384,7 @@ async def require_current_statement_envelope_trust(db: AsyncSession, *, statemen
 
     if not source_result.requires_review and envelope is None:
         _require_projection_matches_source(statement, source_result)
-        if reviewable:
+        if reviewable and source_result.evidence_type is not StatementEvidenceType.POSITION_SNAPSHOT:
             raise ValidationFailedError(
                 "Current source requires explicit human confirmation before posting",
                 error_id="envelope_confirmation_required",

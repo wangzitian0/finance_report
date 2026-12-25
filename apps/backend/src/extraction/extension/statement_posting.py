@@ -35,7 +35,6 @@ from src.extraction.extension.custody_binding import (
 )
 from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
 from src.extraction.extension.reviewed_statement_envelope import get_current_statement_extraction_result
-from src.extraction.extension.read_ports import release_atomic_positions_for_statement
 from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids_batch
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
 from src.extraction.extension.shared_days import listings_of
@@ -85,7 +84,6 @@ from src.pricing import ExchangeRateLookup
 logger = get_logger(__name__)
 
 TraceEmitterFactory = Callable[[AsyncSession], TraceEmitter]
-PositionRelease = Callable[[AsyncSession, UUID, Sequence[tuple[str, str | None]]], Awaitable[int]]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
 AccountSettler = Callable[[AsyncSession, UUID, UUID | None], Awaitable[None]]
 
@@ -102,7 +100,6 @@ class StatementPostingDependencies:
     fx_rate_provider: ExchangeRateLookup
     fx_rate_error: type[Exception]
     trace_emitter_factory: TraceEmitterFactory
-    release_positions: PositionRelease
     base_currency_resolver: BaseCurrencyResolver
     # Makes the entries follow from all rows.
     rebuild_book: Callable[[AsyncSession, UUID], Awaitable[None]]
@@ -118,14 +115,13 @@ class StatementPostingDependencies:
 
 def is_high_confidence_auto_approve_candidate(statement: StatementSummary) -> bool:
     """True when parse marked the statement as an auto-approve candidate before any entry exists."""
-    proven_without_account = (
-        statement.status == BankStatementStatus.PARSED
-        and statement.account_id is None
-        and (statement.extraction_metadata or {}).get(READING_PROVEN) is True
-    )
-    return (
-        (statement.status == BankStatementStatus.APPROVED or proven_without_account)
-        and statement.balance_validated is True
+    proven = (statement.extraction_metadata or {}).get(READING_PROVEN) is True
+    proven_without_account = statement.status == BankStatementStatus.PARSED and statement.account_id is None and proven
+    if not (statement.status == BankStatementStatus.APPROVED or proven_without_account):
+        return False
+    # A proven reading of holdings prints no balance to check.
+    return proven or (
+        statement.balance_validated is True
         and statement.confidence_score is not None
         and statement.confidence_score >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
     )
@@ -494,14 +490,6 @@ async def release_statement_ledger_effects(
     await db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"statement-release:{user_id}"}
     )
-    affected_assets = await release_atomic_positions_for_statement(
-        db,
-        user_id=user_id,
-        statement_id=statement.id,
-        uploaded_document_id=statement.uploaded_document_id,
-    )
-    if affected_assets:
-        await dependencies.release_positions(db, user_id, affected_assets)
     owned = await statement_owned_transaction_ids(
         db, statement, user_id, was_approved=was_approved, tolerate_unresolved_rows=tolerate_unresolved_rows
     )

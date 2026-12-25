@@ -36,8 +36,6 @@ from src.portfolio.orm.portfolio import (
     InvestmentTransactionType,
 )
 from src.portfolio.extension import (
-    BrokerageImportResult,
-    BrokeragePositionImportService,
     InvestmentAccountingResult,
     InvestmentAccountingService,
     PortfolioService,
@@ -48,10 +46,10 @@ from src.portfolio.extension import (
     calculate_time_weighted_return,
     calculate_xirr,
     get_asset_class_allocation,
+    rebuild_holdings,
     get_geography_allocation,
     get_sector_allocation,
     held_on,
-    import_payload_brokerage_positions,
     known_user_asset_identifiers,
     list_dividend_incomes_in_period,
     load_portfolio_positions,
@@ -72,8 +70,6 @@ from src.portfolio.extension.positions import (
 
 __all__ = [
     "AssetNotFoundError",
-    "BrokerageImportResult",
-    "BrokeragePositionImportService",
     "CostBasisMethod",
     "DividendEvent",
     "DividendIncomeFact",
@@ -96,6 +92,7 @@ __all__ = [
     "PortfolioError",
     "PortfolioNotFoundError",
     "PortfolioService",
+    "rebuild_holdings",
     "PortfolioSummaryDashboardResponse",
     "PortfolioSummaryResponse",
     "PortfolioVerificationState",
@@ -118,7 +115,6 @@ __all__ = [
     "get_geography_allocation",
     "get_sector_allocation",
     "held_on",
-    "import_payload_brokerage_positions",
     "known_user_asset_identifiers",
     "list_dividend_incomes_in_period",
     "load_portfolio_positions",
