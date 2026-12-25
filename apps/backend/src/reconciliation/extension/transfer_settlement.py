@@ -96,7 +96,7 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
         )
 
     async def covered(transaction_ids: set[UUID]) -> dict[UUID, UUID]:
-        return await entries_that_stand_for_rows(db, transaction_ids)
+        return await entries_that_stand_for_rows(db, transaction_ids, user_id=user_id)
 
     async def matched(entry_ids: set[UUID]) -> set[tuple[UUID, UUID]]:
         return await rows_matched_with_entries(db, entry_ids)

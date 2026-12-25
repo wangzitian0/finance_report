@@ -572,7 +572,7 @@ async def _nonzero_balances(db: AsyncSession, user_id) -> dict[str, Decimal]:
 
 @pytest.mark.parametrize("decided", ["one-account", "split", "split-of-a-categorised-row"])
 async def test_auto_fill_leaves_a_voided_row_to_the_person(client: AsyncClient, db, test_user, decided):
-    """Default categories would replace the person's void with a guess. The other rows still post."""
+    """Default categories would replace the person's void with a guess. No row counts until the person decides."""
     user_id = test_user.id
     _bank_id, statement_id, txn_id, (dining, travel) = await _two_rows_in_review(db, user_id, f"hash_fill_{decided}")
     cafe_id = await db.scalar(select(AtomicTransaction.id).where(AtomicTransaction.description == "Cafe"))
@@ -602,17 +602,12 @@ async def test_auto_fill_leaves_a_voided_row_to_the_person(client: AsyncClient, 
         "Economic review required: voided_transaction_needs_decision",
     )
     unmatched = (await client.get(f"/reconciliation/unmatched?statement_id={statement_id}")).json()["items"]
-    assert [row["id"] for row in unmatched] == [str(txn_id)]
-    # The other row is booked. No entry books the voided row, and no opening balance or gap adjustment does.
+    assert {row["id"] for row in unmatched} == {str(txn_id), str(cafe_id)}
+    # The statement waits, so nothing of it is booked: no row, no opening balance and no gap adjustment.
     entries = await _every_entry(db, user_id)
     reversal_source = next(source for source, _status, reversal in entries if reversal)
-    assert entries == sorted(
-        [(cafe_id, "posted", False), (txn_id, "void", False), (reversal_source, "posted", True)], key=str
-    )
-    assert await _nonzero_balances(db, user_id) == {
-        "Fill Bank": Decimal("-12.00"),
-        "General Expense (SGD)": Decimal("12.00"),
-    }
+    assert entries == sorted([(txn_id, "void", False), (reversal_source, "posted", True)], key=str)
+    assert await _nonzero_balances(db, user_id) == {}
 
     # The person decides the row again, and the same approval then completes.
     again = await client.post(f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions", json=decision)

@@ -80,15 +80,28 @@ async def rows_matched_with_entries(db: AsyncSession, entry_ids: Collection[UUID
     return {(entry_id, txn_id) for txn_id, entry_id in matched}
 
 
-async def entries_that_stand_for_rows(db: AsyncSession, txn_ids: Collection[UUID]) -> dict[UUID, UUID]:
-    """For each row that needs no entry of its own: the entry it was matched with, or itself when a void settled it."""
+async def entries_that_stand_for_rows(
+    db: AsyncSession, txn_ids: Collection[UUID], *, user_id: UUID
+) -> dict[UUID, UUID]:
+    """For each row that needs no entry of its own: the entry it was matched with, or itself when a void settled it.
+
+    A void settles the row that the entry was posted from. It says nothing about a row that was matched with the
+    entry, such as one that a person typed in: another statement may still book the event of that row.
+    """
     matched = await db.execute(_accepted_matches(ReconciliationMatch.atomic_txn_id.in_(txn_ids)))
-    voided = await db.scalars(
-        select(ReconciliationMatch.atomic_txn_id).where(
-            ReconciliationMatch.atomic_txn_id.in_(txn_ids),
-            ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
+    released = (
+        await db.execute(
+            select(ReconciliationMatch.atomic_txn_id, ReconciliationMatch.journal_entry_ids).where(
+                ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+                ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
+            )
         )
+    ).all()
+    entries = await list_owned_journal_entries_by_ids(
+        db, user_id=user_id, entry_ids={UUID(entry_id) for _txn_id, entry_ids in released for entry_id in entry_ids}
     )
+    posted_from = {entry.source_id for entry in entries if entry.status == JournalEntryStatus.VOID}
+    voided = {txn_id for txn_id, _entry_ids in released if txn_id in posted_from}
     return {txn_id: txn_id for txn_id in voided} | {txn_id: entry_id for txn_id, entry_id in matched}
 
 

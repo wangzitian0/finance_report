@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import date
+from functools import partial
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -241,11 +242,6 @@ async def approve_statement_stage1(
         preloaded_account = await _pkg.create_statement_account_from_confirmation(db, statement, user_id)
     elif not statement.account_id:
         preloaded_account = await _pkg.resolve_statement_posting_account(db, statement, user_id)
-    auto_filled = (
-        await _pkg.auto_fill_default_statement_dispositions(db, statement, user_id)
-        if request and request.auto_fill_default_categories
-        else 0
-    )
     outcome = await _pkg.approve_statement_workflow(
         db,
         statement_id,
@@ -254,10 +250,14 @@ async def approve_statement_stage1(
         preloaded_bank_account=preloaded_account,
         base_currency=await ctx.get_base_currency(),
         expected_source_result_digest=request.expected_source_result_digest if request else None,
-        hold_released_rows=bool(request and request.auto_fill_default_categories),
+        fill_default_categories=(
+            partial(_pkg.auto_fill_default_statement_dispositions, db, statement, user_id)
+            if request and request.auto_fill_default_categories
+            else None
+        ),
     )
 
-    created_count = _pkg._posting_count_or_conflict(outcome) + auto_filled
+    created_count = _pkg._posting_count_or_conflict(outcome)
     return _approval_response(statement, created_count)
 
 

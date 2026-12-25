@@ -314,6 +314,92 @@ async def test_a_person_can_say_that_two_rows_are_two_events(client: AsyncClient
     assert await _flows(client) == _money("3010.00", "2110.00", "900.00")
 
 
+@pytest.mark.parametrize("voided", ["RENT", "RENT REF 7"], ids=["the-first", "the-second"])
+async def test_a_void_of_one_of_two_payments_leaves_the_other(
+    client: AsyncClient, model_names_rows, voided: str
+) -> None:
+    """The person said that the two rows are two payments. Now only one of them was a payment."""
+    model_names_rows(CATEGORIES)
+    statements = await _upload_all(client, CUTS["from-the-middle-of-may"])
+    await _void(client, "On another statement too: RENT REF 7")
+
+    await _void(client, voided)
+
+    assert await _flows(client) == _money("3010.00", "1100.00", "1910.00")
+    assert (await _balances(client))["DBS Savings"] == Decimal("2910.00")
+    # The voided one is decided again, so there are two once more.
+    row = await _row(client, statements[voided == "RENT REF 7"], voided)
+    decided = await client.post(
+        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "TRAVEL"}
+    )
+    assert decided.status_code == 201, decided.text
+    assert await _flows(client) == _money("3010.00", "2100.00", "910.00")
+
+
+async def test_a_refused_approval_books_nothing(client: AsyncClient, model_places_nothing) -> None:
+    """The second file holds a row that a person voided. Until they decide it, no other row of that file counts."""
+    account = await _account(client, "DBS Savings", "ASSET")
+    paid = [("2026-05-31", "KOPI", "5.00", ""), ("2026-05-31", "RENT", "100.00", "")]
+    again = [paid[0], ("2026-05-31", "RENT REF 7", "100.00", ""), ("2026-06-03", "GROCER", "90.00", "")]
+    await _post(client, "may.csv", _bank_csv("2026-05-01", "2026-05-31", "1000.00", "895.00", paid), "DBS", account)
+    await _void(client, "KOPI")
+    before = await _flows(client), await _balances(client)
+    assert before[0] == _money("0.00", "100.00", "-100.00")
+    later = _bank_csv("2026-05-31", "2026-06-30", "1000.00", "805.00", again)
+    second = await _upload(client, "later.csv", later, "DBS", account_id=account)
+
+    refused = await _approve(client, second, auto_fill_default_categories=True)
+
+    assert refused.status_code == 409 and "voided_transaction_needs_decision" in refused.text
+    assert (await _get(client, f"/statements/{second}/review"))["status"] == "parsed"
+    assert (await _flows(client), await _balances(client)) == before
+    # The person decides the row, and the same press takes the whole file in.
+    kopi = await _row(client, second, "KOPI")
+    food = {"counter_account_id": await _account(client, "Food", "EXPENSE"), "category": "Food"}
+    decided = await client.post(
+        f"/reconciliation/unmatched/{kopi['id']}/reviewed-dispositions",
+        json={"intent": "expense", "rationale": "Mine after all", **food},
+    )
+    assert decided.status_code == 200, decided.text
+    await _approve_if_waiting(client, second)
+    assert await _flows(client) == _money("0.00", "195.00", "-195.00")
+    assert (await _balances(client))["DBS Savings"] == Decimal("805.00")
+
+
+async def test_a_void_of_a_typed_entry_gives_the_row_its_own_entry_back(client: AsyncClient, model_names_rows) -> None:
+    """The first file is booked, the person types the rent in too and matches it with the row of the second file."""
+    model_names_rows(CATEGORIES)
+    books = {"dbs": await _account(client, "DBS Savings", "ASSET"), "rent": await _account(client, "Rent", "EXPENSE")}
+    paid = [("2026-05-08", "RENT", "100.00", "")]
+    first = await _post(
+        client, "may.csv", _bank_csv("2026-05-01", "2026-05-31", "1000.00", "900.00", paid), "DBS", books["dbs"]
+    )
+    typed = [("DEBIT", "rent", "100.00"), ("CREDIT", "dbs", "100.00")]
+    await _manual_entry(client, books, typed, memo="MY RENT")
+    again = _bank_csv("2026-05-01", "2026-06-30", "1000.00", "900.00", [("2026-05-08", "RENT REF 7", "100.00", "")])
+    second = await _upload(client, "later.csv", again, "DBS", account_id=books["dbs"])
+    await _approve(client, second)
+    [suggested] = (await _get(client, "/reconciliation/pending"))["items"]
+    accepted = await client.patch(f"/reconciliation/matches/{suggested['id']}", json={"action": "accept"})
+    assert accepted.status_code == 200, accepted.text
+    await _approve_if_waiting(client, second)
+    once = _money("0.00", "100.00", "-100.00")
+    assert await _flows(client) == once
+    row = await _row(client, first, "RENT")
+    correction = {"transaction_id": row["id"], "corrected_category": "TRAVEL"}
+    refused = await client.post("/statements/corrections", json=correction)
+    assert refused.status_code == 409 and "Void that entry in the journal" in refused.text
+
+    await _void(client, "MY RENT")
+
+    assert await _flows(client) == once
+    assert (await _balances(client))["DBS Savings"] == Decimal("900.00")
+    # What the refusal advised works now.
+    decided = await client.post("/statements/corrections", json=correction)
+    assert decided.status_code == 201, decided.text
+    assert await _flows(client) == once
+
+
 async def _account_id(client: AsyncClient, name: str) -> str:
     return next(item["id"] for item in (await _get(client, "/accounts"))["items"] if item["name"] == name)
 

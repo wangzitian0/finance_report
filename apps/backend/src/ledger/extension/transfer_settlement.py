@@ -153,10 +153,10 @@ async def _entries_that_repeat(
 ) -> dict[UUID, _RowEntry]:
     """The entries of the rows beyond the number of the events. The row whose entry says most about it stays.
 
-    ``kept_apart`` are the rows of which a person said that they are events of their own. ``covered_rows`` answers for
-    rows without an entry of their own: the entry that a person matched with the row, or the row itself when a person
-    voided its entry. That event is settled, and no other statement books it. ``matched_rows`` answers with each of
-    the entries and a row that it was matched with. An entry that is also another row, such as the receipt on the bill
+    ``kept_apart`` are the rows of which a person said that they are events of their own: they say nothing about the
+    events of the others. ``covered_rows`` answers for rows without an entry of their own: the entry that a person
+    matched with the row, or the row itself when a person voided its entry. That event is settled, and no other
+    statement books it. ``matched_rows`` answers with each of the entries and a row that it was matched with. An entry that is also another row, such as the receipt on the bill
     of a card, stays before any other: without it, the books lose that row too.
     """
     row_ids = {row_id for group in groups for row_id in group.row_ids}
@@ -165,7 +165,7 @@ async def _entries_that_repeat(
         by_row.setdefault(entry.row_id, []).append(entry)
     if not by_row:
         return {}
-    covered = await covered_rows(row_ids - by_row.keys())
+    covered = await covered_rows(row_ids - by_row.keys() - set(kept_apart))
     posted_from = {entry.entry_id: entry.row_id for entries in by_row.values() for entry in entries}
     legs = await evidence_of_legs(set(posted_from))
     is_also_another_row = {

@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
+from dataclasses import replace
 from uuid import UUID
 
 from infra2_sdk.config import EnvironmentTier
@@ -119,6 +122,10 @@ def request_tenant_statistics_refresh(db: AsyncSession) -> None:
         _refresh_task = asyncio.create_task(_refresh_tenant_statistics())
 
 
+class _ApprovalRefused(Exception):
+    """Internal signal that takes back what an approval filled and posted before it was refused."""
+
+
 async def approve_statement_workflow(
     db: AsyncSession,
     statement_id: UUID,
@@ -128,7 +135,7 @@ async def approve_statement_workflow(
     preloaded_bank_account: AccountLike | None = None,
     base_currency: str | None = None,
     expected_source_result_digest: str | None = None,
-    hold_released_rows: bool = False,
+    fill_default_categories: Callable[[], Awaitable[int]] | None = None,
 ) -> StatementPostingOutcome:
     """Approve a PARSED statement and post its journal entries as one committed unit.
 
@@ -138,46 +145,55 @@ async def approve_statement_workflow(
     Domain errors (``ValueError``) propagate uncommitted so the caller can map
     them to HTTP 400 (and roll back the surrounding session). A completed
     economic plan returns ``POSTED``; an incomplete plan is committed back to
-    pending review and returns ``REVIEW_REQUIRED``.
+    pending review and returns ``REVIEW_REQUIRED``. It posts nothing: a row of a
+    statement that waits would count beside the same row of an approved one.
 
-    ``hold_released_rows`` is set by an approval that fills default categories. A row that a void released and that
-    nobody has decided again is then posted by nothing here: the other rows post, the statement stays in review, and
-    no opening balance or gap adjustment is derived.
+    ``fill_default_categories`` posts the rows that nobody has placed, and answers with their number. A row that a
+    void released and that nobody has decided again is no such row: the approval is then refused.
     """
-    statement, transactions = await approve_statement_with_transactions(
-        db,
-        statement_id,
-        user_id,
-        expected_source_result_digest=expected_source_result_digest,
-        released_by_a_person=dependencies.void_released_txn_ids,
-    )
     resolved_base_currency = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies
     )
-    held: set[UUID] = set()
-    if hold_released_rows:
-        txn_ids = [txn.id for txn in transactions]
-        released = await dependencies.void_released_txn_ids(db, txn_ids)
-        held = set(released) - await ledger_covered_txn_ids(db, user_id, txn_ids, dependencies)
-        transactions = [txn for txn in transactions if txn.id not in held]
-    outcome = await auto_create_posted_entries_for_statement(
-        db,
-        statement,
-        user_id,
-        dependencies=dependencies,
-        transactions=transactions,
-        preloaded_bank_account=preloaded_bank_account,
-        base_currency=resolved_base_currency,
-    )
-    if held:
-        reasons = await mark_statement_economic_review_required(
-            db, statement, (*outcome.review_reasons, VOIDED_ROW_REVIEW_REASON)
-        )
-        outcome = StatementPostingOutcome(
-            status=StatementPostingStatus.REVIEW_REQUIRED,
-            created_count=outcome.created_count,
-            review_reasons=reasons,
-        )
+    try:
+        # Only what was filled has to be taken back: the posting undoes its own work when it is refused.
+        async with db.begin_nested() if fill_default_categories is not None else nullcontext():
+            filled = await fill_default_categories() if fill_default_categories is not None else 0
+            statement, transactions = await approve_statement_with_transactions(
+                db,
+                statement_id,
+                user_id,
+                expected_source_result_digest=expected_source_result_digest,
+                released_by_a_person=dependencies.void_released_txn_ids,
+            )
+            waiting: set[UUID] = set()
+            if fill_default_categories is not None:
+                txn_ids = [txn.id for txn in transactions]
+                released = await dependencies.void_released_txn_ids(db, txn_ids)
+                waiting = set(released) - await ledger_covered_txn_ids(db, user_id, txn_ids, dependencies)
+            if waiting:
+                outcome = StatementPostingOutcome(
+                    status=StatementPostingStatus.REVIEW_REQUIRED,
+                    created_count=0,
+                    review_reasons=(VOIDED_ROW_REVIEW_REASON,),
+                )
+            else:
+                outcome = await auto_create_posted_entries_for_statement(
+                    db,
+                    statement,
+                    user_id,
+                    dependencies=dependencies,
+                    transactions=transactions,
+                    preloaded_bank_account=preloaded_bank_account,
+                    base_currency=resolved_base_currency,
+                )
+            if filled and outcome.status is StatementPostingStatus.REVIEW_REQUIRED:
+                raise _ApprovalRefused
+    except _ApprovalRefused:
+        await db.refresh(statement)
+        filled = 0
+    if outcome.status is StatementPostingStatus.REVIEW_REQUIRED:
+        await mark_statement_economic_review_required(db, statement, outcome.review_reasons)
+    outcome = replace(outcome, created_count=outcome.created_count + filled)
     if outcome.status is not StatementPostingStatus.REVIEW_REQUIRED:
         await try_auto_post_statement_opening_balance(
             db,
