@@ -36,7 +36,7 @@ def only_owes(listing: Listing) -> bool:
     return all((held := held + moved[on]) <= 0 for on in sorted(moved))
 
 
-def _goes_on(one: Listing, other: Listing) -> bool:
+def listing_goes_on(one: Listing, other: Listing) -> bool:
     """Whether both are certainly of one account. Two empty accounts prove nothing by both holding 0.00."""
     early, late = sorted((one, other), key=lambda listing: (listing.start, listing.end))
     if late.start > early.end:
@@ -45,7 +45,7 @@ def _goes_on(one: Listing, other: Listing) -> bool:
     return shared is not None and (bool(shared) or not agree(late.opening, 0))
 
 
-def _is_another(one: Listing, other: Listing) -> bool:
+def is_another(one: Listing, other: Listing) -> bool:
     """Whether they cannot be of one account: they cover the same days, and most of what they show there differs."""
     if one.start > other.end or other.start > one.end or not (is_whole(one) and is_whole(other)):
         return False
@@ -61,7 +61,7 @@ def accounts_that_go_on[AccountKey: Hashable](
     listing: Listing, held: Mapping[AccountKey, Sequence[Listing]]
 ) -> list[AccountKey]:
     """The accounts with a statement that is certainly of the same account as this one."""
-    return [account for account, listings in held.items() if any(_goes_on(listing, other) for other in listings)]
+    return [account for account, listings in held.items() if any(listing_goes_on(listing, other) for other in listings)]
 
 
 def account_of_history[AccountKey: Hashable](
@@ -76,21 +76,21 @@ def account_of_history[AccountKey: Hashable](
     left = [other for other in waiting if other.statement_id != listing.statement_id]
     found = True
     while found:
-        found = [other for other in left if any(_goes_on(member, other) for member in of_one_account)]
+        found = [other for other in left if any(listing_goes_on(member, other) for member in of_one_account)]
         of_one_account += found
         left = [other for other in left if other not in found]
 
     going_on = [
         account
         for account, listings in held.items()
-        if any(_goes_on(member, other) for member in of_one_account for other in listings)
+        if any(listing_goes_on(member, other) for member in of_one_account for other in listings)
     ]
     if going_on:
         return going_on[0] if len(going_on) == 1 else AnotherAccount.NOT_KNOWN
     possible = [
         account
         for account, listings in held.items()
-        if not any(_is_another(member, other) for member in of_one_account for other in listings)
+        if not any(is_another(member, other) for member in of_one_account for other in listings)
     ]
     if not possible:
         return AnotherAccount.NEW

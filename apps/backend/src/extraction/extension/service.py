@@ -920,7 +920,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     if not allow_create:
                         return account_id, sanitized_account_last4, None
                     raise
-            elif account_id is None:
+            elif account_id is None and not settings.book_from_rows:
                 bindings = (
                     (
                         await db.execute(

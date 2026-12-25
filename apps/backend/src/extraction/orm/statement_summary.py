@@ -123,6 +123,8 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         nullable=True,
         comment="Custody account (DIM conform); set at statement confirmation",
     )
+    # A person chose the account. Any other choice is worked out again when another file says more.
+    account_by_person: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
 
     # Statement envelope (source facts).
     # NULL when the source states no institution; the reviewer states it in the envelope confirmation (#3167).

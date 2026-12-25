@@ -105,9 +105,14 @@ ReconciliationRelease = Callable[[AsyncSession, UUID, Sequence[UUID], str], Awai
 PositionRelease = Callable[[AsyncSession, UUID, Sequence[tuple[str, str | None]]], Awaitable[int]]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
 DispositionOrchestrator = Callable[..., Awaitable[StatementPostingOutcome]]
+AccountSettler = Callable[[AsyncSession, UUID, UUID | None], Awaitable[None]]
 TransferSettler = Callable[[AsyncSession, UUID, str], Awaitable[set[UUID]]]
 
 ECONOMIC_REVIEW_NOTICE = "Economic review required:"
+_WHICH_ACCOUNT = (
+    "The file does not state its account number, and it may be of more than one of your {} accounts. "
+    "Choose the account before posting."
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -129,6 +134,8 @@ class StatementPostingDependencies:
     # Makes the entries follow from all rows. With it, nothing here posts, joins or settles.
     rebuild_book: Callable[[AsyncSession, UUID], Awaitable[None]] | None = None
     ask_payers: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]] | None = None
+    # Says which own account a file without an account number is of, from all files together.
+    settle_accounts: AccountSettler | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -184,9 +191,12 @@ async def mark_statement_economic_review_required(
     return normalized
 
 
-async def assign_statement_account(db: AsyncSession, statement: StatementSummary, account_id: UUID) -> None:
+async def assign_statement_account(
+    db: AsyncSession, statement: StatementSummary, account_id: UUID, *, by_person: bool
+) -> None:
     """Assign ``account_id`` onto ``statement`` and flush within the caller's transaction."""
     statement.account_id = account_id
+    statement.account_by_person = by_person
     await db.flush()
 
 
@@ -204,6 +214,7 @@ async def create_uploading_statement(
         id=statement_id,
         user_id=user_id,
         account_id=account_id,
+        account_by_person=account_id is not None,
         file_hash=file_hash,
         institution=institution or "Pending Detection",
         status=BankStatementStatus.PARSING,
@@ -438,7 +449,7 @@ async def resolve_statement_posting_account(
 
 
 async def create_statement_account_from_confirmation(
-    db: AsyncSession, statement: StatementSummary, user_id: UUID
+    db: AsyncSession, statement: StatementSummary, user_id: UUID, *, settle_accounts: AccountSettler | None = None
 ) -> AccountLike:
     """Resolve or auto-create the statement custody/asset account upon user confirmation."""
     document = await resolve_uploaded_document(db, statement, user_id)
@@ -502,6 +513,12 @@ async def create_statement_account_from_confirmation(
         )
     if is_securities_account and not statement.account_last4:
         institution = f"{institution} Cash"
+    elif not statement.account_last4 and settle_accounts is not None:
+        await settle_accounts(db, user_id, statement.id)
+        settled = await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
+        if settled is None:
+            raise ValidationFailedError(_WHICH_ACCOUNT.format(institution), error_id="custody_account_required")
+        return settled
     elif not statement.account_last4:
         found, institution = await _account_without_a_number(db, statement, user_id, institution, custody_account_type)
         if found is not None:
@@ -549,11 +566,7 @@ async def _account_without_a_number(
     if of_history in (None, AnotherAccount.NEW) and len(ready) == 1:
         return ready[0], institution
     if of_history is AnotherAccount.NOT_KNOWN or (of_history in (None, AnotherAccount.NEW) and ready):
-        raise ValidationFailedError(
-            f"The file does not state its account number, and it may be of more than one of your {institution} "
-            "accounts. Choose the account before posting.",
-            error_id="custody_account_required",
-        )
+        raise ValidationFailedError(_WHICH_ACCOUNT.format(institution), error_id="custody_account_required")
     if of_history is AnotherAccount.NEW:
         taken = {accounts[account_id].name for account_id in with_statements}
         names = (institution if number == 1 else f"{institution} {number}" for number in count(1))
@@ -1481,7 +1494,9 @@ async def try_auto_approve_high_confidence_statement(
     try:
         async with db.begin_nested():
             if statement.account_id is None:
-                await create_statement_account_from_confirmation(db, statement, user_id)
+                await create_statement_account_from_confirmation(
+                    db, statement, user_id, settle_accounts=dependencies.settle_accounts
+                )
                 statement.status = BankStatementStatus.APPROVED
             if locked_statement is not None:
                 approved, transactions = await approve_statement_with_transactions(

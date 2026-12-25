@@ -216,6 +216,7 @@ async def persist_statement_extraction_result(
         statement.current_extraction_result_id = source_record.id
         if previous_id is not None and result.requires_review:
             statement.account_id = None
+            statement.account_by_person = False
             statement.currency = result.statement_currency
             statement.period_start, statement.period_end = result.period_start, result.period_end
             if len(result.balances) == 1:
@@ -454,6 +455,7 @@ def _apply_envelope_to_statement(statement: StatementSummary, envelope: Reviewed
     ):
         statement.clear_conflict_resolution()
     statement.account_id = envelope.account_id
+    statement.account_by_person = True
     if envelope.institution is not None:
         statement.institution = envelope.institution
     statement.currency = envelope.currency
