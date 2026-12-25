@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, text_digest
 from src.extraction.base.source_vocabulary import DocumentStatus, DocumentType, TransactionDirection
-from src.extraction.base.types import ExtractedTransactionRow, extract_source_document_ids
+from src.extraction.base.types import ExtractedTransactionRow
 from src.extraction.extension.source_document_links import atomic_txn_matches_document
 from src.extraction.extension.source_lifecycle import SourceIdentityCommand, resolve_source_identity
 from src.extraction.extension.transaction_identity import (
@@ -439,69 +439,6 @@ async def _check_reparse_identity_conflicts(
         raise TransactionIdentityReviewRequired(
             "Changed posted source requires correction review before reparse; existing journal entries were preserved"
         )
-
-
-async def ensure_txn_source_document_links(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    transactions: list[AtomicTransaction],
-) -> None:
-    """Backfill AtomicTransactionSourceDocument links from legacy JSON source_documents when missing."""
-    if not transactions:
-        return
-    doc_ids = list(
-        dict.fromkeys(did for txn in transactions for did in extract_source_document_ids(txn.source_documents))
-    )
-    if not doc_ids:
-        return
-    docs_by_id = {
-        doc.id: doc
-        for doc in (
-            await db.execute(
-                select(UploadedDocument).where(UploadedDocument.user_id == user_id, UploadedDocument.id.in_(doc_ids))
-            )
-        )
-        .scalars()
-        .all()
-    }
-    pairs = [
-        (txn.id, doc.id, doc.document_type.value)
-        for txn in transactions
-        for did in extract_source_document_ids(txn.source_documents)
-        if (doc := docs_by_id.get(did)) is not None
-    ]
-    if not pairs:
-        return
-    existing = {
-        (r[0], r[1])
-        for r in (
-            await db.execute(
-                select(
-                    AtomicTransactionSourceDocument.atomic_txn_id,
-                    AtomicTransactionSourceDocument.uploaded_document_id,
-                ).where(
-                    AtomicTransactionSourceDocument.atomic_txn_id.in_({t for t, _, _ in pairs}),
-                    AtomicTransactionSourceDocument.uploaded_document_id.in_({d for _, d, _ in pairs}),
-                )
-            )
-        ).all()
-    }
-    added = False
-    for txn_id, doc_id, doc_type_val in pairs:
-        if (txn_id, doc_id) not in existing:
-            db.add(
-                AtomicTransactionSourceDocument(
-                    atomic_txn_id=txn_id,
-                    uploaded_document_id=doc_id,
-                    doc_type=doc_type_val,
-                    ordinal=0,
-                )
-            )
-            existing.add((txn_id, doc_id))
-            added = True
-    if added:
-        await db.flush()
 
 
 async def _upsert_layer2_transactions(

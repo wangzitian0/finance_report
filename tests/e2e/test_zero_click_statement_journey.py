@@ -130,7 +130,7 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
                 r.method != "GET"
                 and (
                     "/review-envelopes" in r.path
-                    or "reviewed-dispositions" in r.path
+                    or "/book/judgements" in r.path
                     or r.path.endswith("/users/me/settings")
                 )
             )
@@ -190,6 +190,4 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
                         )
                     ),
                 )
-        processing = await get_json(client, "/reconciliation/transfers/summary")
-        record_property("processing_balance", processing["current_balance"])
         record_property("net_income", str(net_income))

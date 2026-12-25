@@ -1,43 +1,79 @@
-import { screen } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
 import { RowCategoryModal } from "@/components/statements/StatementReview";
+import { ToastProvider } from "@/components/ui/Toast";
 import { PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
-import * as F from "./helpers/statementTestFixtures";
+import { apiOperation } from "@/lib/api";
+import { createAppQueryClient } from "@/lib/queryClient";
+import type { BankStatementTransaction } from "@/lib/types";
 
-const push = vi.fn(), api = vi.fn(), toast = vi.fn();
+const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
-vi.mock("@/lib/api", () => ({ apiOperation: (...a: unknown[]) => api(...a) }));
-vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ showToast: toast }) }));
-vi.mock("@/lib/audit/money", async () => (await import("./helpers/statementTestFixtures")).lowMoneyMock());
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), apiOperation: vi.fn() }));
 
-const L = F.LOW, { clk, cN, has, hasC, noDlg, ren, selOpt, sub, txtIs, valIs } = F;
-const M = (o: Record<string, unknown> = {}) => <RowCategoryModal isOpen onClose={vi.fn()} transaction={L.txn} {...o} />;
-const sel = () => F.lbl(L.cat) as HTMLSelectElement;
+const CATEGORIES = [
+  { code: "SALARY", label: "Salary", side: "IN", meaning: "Pay" },
+  { code: "DINING", label: "Dining", side: "OUT", meaning: "Eating out" },
+];
+const TXN: BankStatementTransaction = {
+  id: "txn-1", statement_id: "s1", txn_date: "2026-03-15", description: "STARBUCKS #998", amount: "5.50",
+  direction: "OUT", currency: "SGD", to_confirm: false, created_at: "", updated_at: "",
+};
+const ROW = {
+  id: "row-1", on: "2026-03-15", text: "STARBUCKS #998", money_in: false, amount: "5.50", currency: "SGD",
+  balance_after: null, event_id: null, transfer_with: null, payer: "out STARBUCKS", category: "TO_CONFIRM",
+  reason: "", by_person: false, single: false, to_confirm: true,
+};
+const onClose = vi.fn();
+const onSuccess = vi.fn();
+const show = (transaction: BankStatementTransaction | null, isOpen = true) => render(
+  <QueryClientProvider client={createAppQueryClient()}>
+    <ToastProvider>
+      <RowCategoryModal isOpen={isOpen} onClose={onClose} onSuccess={onSuccess} statementId="s1" transaction={transaction} />
+    </ToastProvider>
+  </QueryClientProvider>,
+);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  sessionStorage.clear();
+  vi.mocked(apiOperation).mockImplementation(async (id) => (
+    id === "list_rows_book_rows_get" ? { items: [ROW] }
+      : id === "list_categories_book_categories_get" ? { items: CATEGORIES }
+      : undefined
+  ) as never);
+});
 
 describe("RowCategoryModal", () => {
-  beforeEach(() => { vi.clearAllMocks(); api.mockReset(); sessionStorage.clear(); });
-
-  it("states", () => {
-    const { rerender } = ren(M({ isOpen: false })); noDlg(); rerender(M({ transaction: null })); noDlg();
-    for (const [p, t] of L.states) { rerender(M(p)); has([...t]); }
+  it("shows nothing while it is closed or has no row", () => {
+    show(TXN, false);
+    show(null);
+    expect(screen.queryByText("Review Transaction")).toBeNull();
   });
 
-  it("corrections & errors", async () => {
-    api.mockResolvedValueOnce({ id: "c1" }).mockRejectedValueOnce(new Error(L.dbErr));
-    const onClose = vi.fn(), onSuccess = vi.fn(); ren(M({ onClose, onSuccess }));
-    clk("Dining"); valIs(sel(), "DINING"); await selOpt(sel(), "TRANSPORT"); valIs(sel(), "TRANSPORT");
-    clk("Dining"); clk(L.save); await F.wCall(api, F.OP.CORR, L.corrReq);
-    hasC(toast, L.ok, "success"); cN(onSuccess, 1); cN(onClose, 1);
-    await F.wEn(L.save); clk(L.save); await F.wFor(() => txtIs(F.alrt(), L.dbErr)); hasC(toast, L.dbErr, "error");
-    await F.wEn(L.save); await selOpt(sel(), ""); sub(sel()); txtIs(await F.fAlrt(), L.emptyErr); cN(api, 2);
+  it("saves the answer about the payer of the row", async () => {
+    show(TXN);
+
+    expect(screen.getByText(/2026-03-15/)).toBeInTheDocument();
+    const select = await screen.findByLabelText("Category of STARBUCKS #998");
+    await waitFor(() => expect(select).toBeEnabled());
+    fireEvent.change(select, { target: { value: "DINING" } });
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(apiOperation).toHaveBeenCalledWith("put_judgement_book_judgements_put", {
+      body: { about: "out STARBUCKS", category: "DINING" },
+    });
   });
 
-  it("saves a card repayment as the word of the person: the books find the card", async () => {
-    api.mockResolvedValue({ id: "c1" }); const onSuccess = vi.fn(); ren(M({ onSuccess }));
-    await selOpt(sel(), "CARD_REPAYMENT"); F.isNull(screen.queryByLabelText(/Which card/));
-    clk(L.save); await F.wFor(() => cN(onSuccess, 1));
-    expect(api).toHaveBeenCalledWith(F.OP.CORR, { body: { transaction_id: "txn-123", corrected_category: "CARD_REPAYMENT" } });
-  });
+  it("asks the assistant about the row", () => {
+    show(TXN);
 
-  it("in-flight, Ask AI, Escape, IN chips", () => F.lowModalCloseFlow(api as never, toast, push, M, PENDING_CHAT_PROMPT_KEY));
+    fireEvent.click(screen.getByRole("button", { name: /Ask AI Assistant/ }));
+
+    expect(sessionStorage.getItem(PENDING_CHAT_PROMPT_KEY)).toContain("STARBUCKS #998");
+    expect(push).toHaveBeenCalledWith("/chat");
+  });
 });

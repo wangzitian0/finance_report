@@ -10,18 +10,18 @@ import type {
   CaliberReconciliation,
   MoneyValue,
 } from "@/lib/types";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { formatCurrencyLocale } from "@/lib/audit/money";
-import { formatCategoryLabel, getCategoriesForDirection } from "@/lib/extraction/categories";
+import { CategorySelect } from "@/components/statements/BookRows";
+import { useApiQuery } from "@/hooks/useApiQuery";
 import { confidenceLabel, institutionLabel, statementDisplayTitle } from "@/lib/statusLabels";
 import { DetailDialog } from "@/components/ui/Overlay";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { MessageSquareText, Check } from "lucide-react";
-import { apiOperation, apiOperationDownload } from "@/lib/api";
+import { MessageSquareText } from "lucide-react";
+import { apiOperationDownload } from "@/lib/api";
 import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
-import { useToast } from "@/components/ui/Toast";
 import { PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
 
 export type Transaction = BankStatementTransaction;
@@ -395,11 +395,10 @@ export function TransactionTable({ transactions, currency, onSelectTransaction }
       <div data-testid="stage1-mobile-transaction-list" className="min-w-0 divide-y divide-[var(--border)] md:hidden">
         {rows.map((row) => {
           const { txn } = row;
-          const cat = formatCategoryLabel(txn.category ?? txn.proposed_category);
           return (
             <article key={txn.id} data-testid={`stage1-mobile-transaction-card-${txn.id}`} className="min-w-0 space-y-4 p-4">
               <div className="flex min-w-0 items-start justify-between gap-3">
-                <div className="min-w-0 flex-1"><p className="text-xs font-medium uppercase text-muted">Transaction</p><p className="mt-1 break-words font-medium">{txn.description}</p>{cat && <span className="mt-1 inline-block rounded-full bg-[var(--background-muted)] px-2 py-0.5 text-xs font-medium text-[var(--foreground)]">{cat}</span>}<div><DateRowNumber row={row} total={rows.length} /></div></div>
+                <div className="min-w-0 flex-1"><p className="text-xs font-medium uppercase text-muted">Transaction</p><p className="mt-1 break-words font-medium">{txn.description}</p><div><DateRowNumber row={row} total={rows.length} /></div></div>
                 {txn.to_confirm && <div className="flex-shrink-0"><ToConfirmBadge /></div>}
               </div>
               <div className="grid grid-cols-1 gap-3 text-sm">
@@ -418,11 +417,10 @@ export function TransactionTable({ transactions, currency, onSelectTransaction }
           <tbody className="divide-y divide-[var(--border)]">
             {rows.map((row) => {
               const { txn } = row;
-              const cat = formatCategoryLabel(txn.category ?? txn.proposed_category);
               return (
                 <tr key={txn.id} className="hover:bg-[var(--background-muted)]/50 group">
                   <td className="px-4 py-2 whitespace-nowrap">{txn.txn_date}</td>
-                  <td className="px-4 py-2"><div className="break-words" title={txn.description}>{txn.description}</div><div className="mt-0.5 flex flex-wrap items-center gap-1">{cat && <span className="inline-block rounded-full bg-[var(--background-muted)] px-2 py-0.5 text-xs font-medium text-[var(--foreground)]">{cat}</span>}{txn.to_confirm && <ToConfirmBadge />}<DateRowNumber row={row} total={rows.length} /></div></td>
+                  <td className="px-4 py-2"><div className="break-words" title={txn.description}>{txn.description}</div><div className="mt-0.5 flex flex-wrap items-center gap-1">{txn.to_confirm && <ToConfirmBadge />}<DateRowNumber row={row} total={rows.length} /></div></td>
                   <td className={`px-4 py-2 text-right font-medium whitespace-nowrap ${txn.direction === "IN" ? "text-[var(--success)]" : "text-[var(--error)]"}`}>{txn.direction === "IN" ? "+" : "-"}{formatCurrencyLocale(txn.amount, txn.currency || currency)}</td>
                   {onSelectTransaction && <td className="px-2 py-2 text-right whitespace-nowrap"><button type="button" onClick={() => onSelectTransaction(txn)} className="rounded px-2 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent)]/10">Review</button></td>}
                 </tr>
@@ -475,63 +473,31 @@ export function BrokerageImportResultBanner({ importResult }: { importResult: Br
 export interface RowCategoryModalProps {
   isOpen: boolean;
   onClose: () => void;
+  statementId: string;
   transaction: BankStatementTransaction | null;
   currency?: string;
   onSuccess?: () => void;
 }
 
-export function RowCategoryModal({ isOpen, onClose, transaction, currency = "SGD", onSuccess }: RowCategoryModalProps) {
+/** Say what a row of a statement that waits was. The answer is about the payer of the row. */
+export function RowCategoryModal({ isOpen, onClose, statementId, transaction, currency = "SGD", onSuccess }: RowCategoryModalProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { showToast } = useToast();
-  const [category, setCategory] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const categorySelectRef = useRef<HTMLSelectElement>(null);
-
-  useEffect(() => {
-    if (isOpen && transaction) {
-      const initialCat = String(transaction.proposed_category ?? transaction.category ?? "").trim();
-      const available = getCategoriesForDirection(transaction.direction);
-      const matched = available.find((opt) => opt.value === initialCat.toUpperCase() || opt.label.toLowerCase() === initialCat.toLowerCase());
-      setCategory(matched ? matched.value : initialCat);
-      setError(null);
-      setSaving(false);
-      setTimeout(() => categorySelectRef.current?.focus(), 50);
-    }
-  }, [isOpen, transaction]);
+  const rows = useApiQuery(["book", "rows", statementId], "list_rows_book_rows_get", { query: { statement_id: statementId } }, { enabled: isOpen });
 
   if (!isOpen || !transaction) return null;
 
-  const availableCategories = getCategoriesForDirection(transaction.direction);
   const isPositive = transaction.direction === "IN";
   const displayCurrency = transaction.currency || currency;
+  // The book reads the payer from the text and the direction of a row.
+  const row = rows.data?.items.find((of) => of.text === transaction.description && of.money_in === isPositive);
   const chatPrompt = `Please analyze this transaction: '${transaction.description}', amount: ${transaction.amount} ${displayCurrency} (${isPositive ? "Income" : "Expense"}) on ${transaction.txn_date}. What is the recommended accounting category and should it be considered a personal or business expense?`;
 
-  const handleSave = async (e?: React.FormEvent | React.MouseEvent) => {
-    e?.preventDefault();
-    if (saving) return;
-    const trimmed = category.trim();
-    if (!trimmed) { setError("Please select or enter a category."); return; }
-    setSaving(true);
-    setError(null);
-    try {
-      await apiOperation("create_correction_statements_corrections_post", { body: { transaction_id: transaction.id, corrected_category: trimmed } });
-      void invalidateLedgerDerivedQueries(queryClient);
-      showToast(`Category updated to "${formatCategoryLabel(trimmed)}"`, "success");
-      onSuccess?.();
-      onClose();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to record correction.";
-      setError(msg);
-      showToast(msg, "error");
-    } finally {
-      setSaving(false);
-    }
+  const handleSaved = () => {
+    void invalidateLedgerDerivedQueries(queryClient);
+    onSuccess?.();
+    onClose();
   };
-
-  // DetailDialog closes on Escape, backdrop and the X button: none of them may interrupt a save.
-  const handleClose = () => { if (!saving) onClose(); };
 
   const handleAskAi = () => {
     try { sessionStorage.setItem(PENDING_CHAT_PROMPT_KEY, chatPrompt); } catch { /* ignore */ }
@@ -539,7 +505,7 @@ export function RowCategoryModal({ isOpen, onClose, transaction, currency = "SGD
   };
 
   return (
-    <DetailDialog isOpen onClose={handleClose} title="Review Transaction">
+    <DetailDialog isOpen onClose={onClose} title="Review Transaction">
       <p className="text-xs text-muted">Say what this row was</p>
       <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--background-muted)]/40 p-3.5 space-y-2">
         <div className="flex items-start justify-between gap-2">
@@ -548,34 +514,16 @@ export function RowCategoryModal({ isOpen, onClose, transaction, currency = "SGD
         </div>
         <p className="pt-1 border-t border-[var(--border)]/60 text-xs text-muted">Date: {transaction.txn_date}</p>
       </div>
-      <form onSubmit={handleSave} className="mt-4 space-y-4">
-        <div>
-          <label htmlFor="corrected-category-input" className="block text-xs font-semibold uppercase text-muted mb-1.5">Classification Category</label>
-          <select id="corrected-category-input" ref={categorySelectRef} className="input w-full text-sm" value={category} onChange={(e) => { setCategory(e.target.value); setError(null); }} disabled={saving}>
-            <option value="">Select a category...</option>
-            {availableCategories.map((opt) => (<option key={opt.value} value={opt.value}>{opt.label}</option>))}
-          </select>
-          {error && <p role="alert" className="mt-1 text-xs text-[var(--error)]">{error}</p>}
+      {row && (
+        <div className="mt-4">
+          <p className="text-xs font-semibold uppercase text-muted mb-1.5">Category of every row of this payer</p>
+          <CategorySelect about={row.payer} name={row.text} moneyIn={row.money_in} category={row.category} byPerson={row.by_person && !row.single} onSaved={handleSaved} />
         </div>
-        <div>
-          <p className="text-xs text-muted mb-1.5">Suggested categories:</p>
-          <div className="flex flex-wrap gap-1.5">
-            {availableCategories.map((opt) => {
-              const isSelected = category.trim().toUpperCase() === opt.value || category.trim().toLowerCase() === opt.label.toLowerCase();
-              return (<button key={opt.value} type="button" onClick={() => { setCategory(opt.value); setError(null); }} className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${isSelected ? "bg-[var(--accent)] text-white" : "bg-[var(--background-muted)] text-[var(--foreground)] hover:bg-[var(--border)]"}`}>{opt.label}</button>);
-            })}
-          </div>
-        </div>
-        <div className="flex flex-col gap-2 pt-3 sm:flex-row sm:items-center sm:justify-between border-t border-[var(--border)]">
-          <button type="button" onClick={handleAskAi} className="btn-ghost text-xs flex items-center justify-center gap-1.5 text-[var(--accent)] hover:bg-[var(--accent)]/10" title="Open AI Chat Assistant with this transaction context"><MessageSquareText className="h-3.5 w-3.5" /><span>Ask AI Assistant</span></button>
-          <div className="flex items-center justify-end gap-2">
-            <button type="button" onClick={onClose} disabled={saving} className="btn-secondary text-xs px-3 py-1.5">Cancel</button>
-            <button type="submit" onClick={handleSave} disabled={saving || !category.trim()} className="btn-primary text-xs px-4 py-1.5 flex items-center gap-1.5 disabled:opacity-50">
-              {saving ? (<><span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /><span>Saving...</span></>) : (<><Check className="h-3.5 w-3.5" /><span>Save Correction</span></>)}
-            </button>
-          </div>
-        </div>
-      </form>
+      )}
+      <div className="mt-4 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+        <button type="button" onClick={handleAskAi} className="btn-ghost text-xs flex items-center justify-center gap-1.5 text-[var(--accent)] hover:bg-[var(--accent)]/10" title="Open AI Chat Assistant with this transaction context"><MessageSquareText className="h-3.5 w-3.5" /><span>Ask AI Assistant</span></button>
+        <button type="button" onClick={onClose} className="btn-secondary text-xs px-3 py-1.5">Close</button>
+      </div>
     </DetailDialog>
   );
 }

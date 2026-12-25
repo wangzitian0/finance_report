@@ -10,7 +10,7 @@ from decimal import Decimal
 import httpx
 import pytest
 from playwright.async_api import Page, expect
-from tests.fixtures.provider_review import FixtureDisposition, FixtureEnvelope
+from tests.fixtures.provider_review import FixtureEnvelope
 
 from common.testing.sse_chat import parse_chat_sse_stream
 
@@ -46,14 +46,6 @@ CURRENCY, OPENING, SALARY, RENT = (
 )
 CLOSING = OPENING + SALARY - RENT
 CSV_HEADER = "Statement Currency,Statement Period Start,Statement Period End,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
-DISPOSITIONS = {
-    "Salary Credit ACME": FixtureDisposition(
-        "income", "INCOME", "Monthly salary credit", "SALARY"
-    ),
-    "Rent Payment Landlord": FixtureDisposition(
-        "expense", "EXPENSE", "Monthly rent expense", "HOUSING"
-    ),
-}
 REPORT_CITATIONS = {
     "balance_sheet.total_equity": "/reports?tab=balance-sheet",
     "income_statement.current_month": "/reports?tab=income-statement",
@@ -139,7 +131,6 @@ async def test_assistant_answers_from_the_data_of_the_user(
             csv_bytes=csv_text.encode("utf-8"),
             institution="Assistant Journey Bank",
             account_id=account_id,
-            dispositions=DISPOSITIONS,
             expected_txns=len(rows),
             envelope=FixtureEnvelope(
                 currency=CURRENCY,

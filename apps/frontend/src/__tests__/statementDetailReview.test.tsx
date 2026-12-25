@@ -254,12 +254,11 @@ describe("StatementReviewPage", () => {
     await see(R.rowTitle);
     clk("Ask AI Assistant");
     hasC(nav.push, "/chat");
-    clk("Salary");
-    clk(/save correction/i);
+    const select = await screen.findByLabelText("Category of Salary");
+    await wFor(() => E(select).toBeEnabled());
+    fireEvent.change(select, { target: { value: "SALARY" } });
     await wFor(() => F.noDlg());
-    F.hasOp(api, OP.CORR, {
-      body: { transaction_id: "txn-1", corrected_category: "SALARY" },
-    });
+    F.hasOp(api, OP.SAY, { body: { about: "in SALARY", category: "SALARY" } });
   });
 
   it.each(R.previewCases)(

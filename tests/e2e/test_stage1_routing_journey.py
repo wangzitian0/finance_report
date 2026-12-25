@@ -253,7 +253,7 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
             or "/rejections" in r.path
             or (
                 r.method != "GET"
-                and ("/review-envelopes" in r.path or "reviewed-dispositions" in r.path)
+                and ("/review-envelopes" in r.path or "/book/judgements" in r.path)
             )
         ] == []
         assert [

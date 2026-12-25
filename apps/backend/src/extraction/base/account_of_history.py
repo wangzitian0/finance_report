@@ -8,19 +8,11 @@ another account. Everything else is not known.
 from __future__ import annotations
 
 from collections import defaultdict, Counter
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Hashable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
-from enum import Enum
 
 from src.extraction.base.shared_days import Listing, agree, is_whole, rows_on_days_of_both, shared_events
-
-
-class AnotherAccount(Enum):
-    """What the history says when it names none of the accounts."""
-
-    NEW = "new"
-    NOT_KNOWN = "not_known"
 
 
 def only_owes(listing: Listing) -> bool:
@@ -62,36 +54,3 @@ def accounts_that_go_on[AccountKey: Hashable](
 ) -> list[AccountKey]:
     """The accounts with a statement that is certainly of the same account as this one."""
     return [account for account, listings in held.items() if any(listing_goes_on(listing, other) for other in listings)]
-
-
-def account_of_history[AccountKey: Hashable](
-    listing: Listing, held: Mapping[AccountKey, Sequence[Listing]], waiting: Iterable[Listing] = ()
-) -> AccountKey | AnotherAccount:
-    """The account whose history the statement goes on with.
-
-    ``held`` are the statements that each account has. ``waiting`` are statements without an account yet: a file in the
-    middle of the pile can join two others, so the order in which a person takes them does not matter.
-    """
-    of_one_account = [listing]
-    left = [other for other in waiting if other.statement_id != listing.statement_id]
-    found = True
-    while found:
-        found = [other for other in left if any(listing_goes_on(member, other) for member in of_one_account)]
-        of_one_account += found
-        left = [other for other in left if other not in found]
-
-    going_on = [
-        account
-        for account, listings in held.items()
-        if any(listing_goes_on(member, other) for member in of_one_account for other in listings)
-    ]
-    if going_on:
-        return going_on[0] if len(going_on) == 1 else AnotherAccount.NOT_KNOWN
-    possible = [
-        account
-        for account, listings in held.items()
-        if not any(is_another(member, other) for member in of_one_account for other in listings)
-    ]
-    if not possible:
-        return AnotherAccount.NEW
-    return possible[0] if len(possible) == 1 else AnotherAccount.NOT_KNOWN

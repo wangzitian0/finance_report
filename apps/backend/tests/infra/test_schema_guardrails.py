@@ -1,7 +1,8 @@
 from pathlib import Path
+
 import pytest
 from sqlalchemy.types import Enum
-import src.orm_registry
+
 from src.database import Base, get_test_session_maker
 from src.portfolio import CostBasisMethod, PositionStatus
 from src.portfolio.orm.portfolio import ManagedPosition
@@ -82,7 +83,7 @@ def test_no_orm_model_maps_the_dropped_tables() -> None:
 @pytest.mark.no_db
 def test_retired_evidence_graph_tables_are_dormant_expand_contract_tombstones() -> None:
     import src.extraction as extraction_pkg
-    from src.extraction.orm.retired_evidence_graph import _RetiredEvidenceNode, _reject_retired_write
+    from src.extraction.orm.retired_evidence_graph import _reject_retired_write, _RetiredEvidenceNode
 
     assert {"evidence_nodes", "evidence_edges"} <= set(Base.metadata.tables)
     assert not hasattr(extraction_pkg, "EvidenceNode")
@@ -96,7 +97,7 @@ def test_retired_evidence_graph_tables_are_dormant_expand_contract_tombstones() 
 def test_retired_journal_audit_log_is_dormant_expand_contract_tombstone() -> None:
     import src.ledger as ledger_pkg
     from src.ledger.orm import journal as journal_orm
-    from src.ledger.orm.retired_journal_audit_log import _RetiredJournalAuditLog, _reject_retired_write
+    from src.ledger.orm.retired_journal_audit_log import _reject_retired_write, _RetiredJournalAuditLog
 
     assert "journal_audit_log" in Base.metadata.tables
     assert not hasattr(ledger_pkg, "JournalAuditLog")
@@ -132,35 +133,6 @@ def test_pricing_manualvaluation_10_pricing_owns_the_manual_valuation_mapping() 
         ManualValuationSnapshot.__tablename__,
         Base.metadata.tables["manual_valuation_snapshots"] is ManualValuationSnapshot.__table__,
     ) == ("manual_valuation_snapshots", True)
-
-
-@pytest.mark.no_db
-def test_reconciliation_classification_correction_feedback_fx_ownership() -> None:
-    """Classification, AI feedback, correction logs, and FX conversions belong to reconciliation."""
-    import src.extraction as extraction_pkg
-    import src.pricing as pricing_pkg
-    from src.reconciliation.orm.ai_feedback import AiFeedback
-    from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
-    from src.reconciliation.orm.correction import CorrectionLog
-    from src.reconciliation.orm.fx_conversion import FxConversion
-
-    expected = (
-        (ClassificationRule, "classification_rules", "src.reconciliation.orm.classification", extraction_pkg),
-        (
-            TransactionClassification,
-            "transaction_classification",
-            "src.reconciliation.orm.classification",
-            extraction_pkg,
-        ),
-        (AiFeedback, "ai_feedback", "src.reconciliation.orm.ai_feedback", extraction_pkg),
-        (CorrectionLog, "correction_logs", "src.reconciliation.orm.correction", extraction_pkg),
-        (FxConversion, "fx_conversions", "src.reconciliation.orm.fx_conversion", pricing_pkg),
-    )
-    for model_cls, table_name, module_name, old_pkg in expected:
-        assert model_cls.__tablename__ == table_name
-        assert Base.metadata.tables[table_name] is model_cls.__table__
-        assert model_cls.__module__ == module_name
-        assert not hasattr(old_pkg, model_cls.__name__), f"{old_pkg.__name__} still exports {model_cls.__name__}"
 
 
 @pytest.mark.no_db
@@ -216,7 +188,6 @@ def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
         "platform",
         "portfolio",
         "pricing",
-        "reconciliation",
         "reporting",
         "workflow",
     )

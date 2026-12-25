@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from src.composition import rebuild_book, settle_transfers
+from src.book import rebuild
 from src.deps import Ctx, ReadCtx
 from src.ledger import (
     JournalEntryStatus,
@@ -13,9 +13,9 @@ from src.ledger import (
     list_reversal_entry_ids,
     post_journal_entry,
     submit_manual_journal_entry,
+    void_journal_entry,
 )
 from src.observability import get_logger, log_financial_mutation
-from src.reconciliation import void_entry_releasing_dispositions
 from src.schemas import (
     JournalEntryCreate,
     JournalEntryListResponse,
@@ -108,7 +108,7 @@ async def post_entry(
         ctx.user_id,
         base_currency=base_currency,
     )
-    await rebuild_book(ctx.db, ctx.user_id)
+    await rebuild(ctx.db, ctx.user_id)
     await ctx.db.flush()
     await ctx.db.refresh(entry, ["lines"])
     log_financial_mutation(
@@ -130,16 +130,17 @@ async def void_entry(
     *,
     ctx: Ctx,
 ) -> JournalEntryResponse:
-    """Void a posted or reconciled journal entry and release its reconciliation matches."""
+    """Void a posted journal entry that a person typed."""
     base_currency = await ctx.get_base_currency()
-    reversal_entry, released_matches = await void_entry_releasing_dispositions(
+    reversal_entry = await void_journal_entry(
         ctx.db,
-        user_id=ctx.user_id,
-        entry_id=entry_id,
-        reason=void_request.reason,
+        entry_id,
+        void_request.reason,
+        ctx.user_id,
         base_currency=base_currency,
+        allow_reconciled=True,
     )
-    await settle_transfers(ctx.db, ctx.user_id, base_currency=base_currency)
+    await rebuild(ctx.db, ctx.user_id)
     await ctx.db.flush()
     await ctx.db.refresh(reversal_entry, ["lines"])
     log_financial_mutation(
@@ -150,7 +151,6 @@ async def void_entry(
         resource_type="journal_entry",
         resource_id=entry_id,
         reversal_entry_id=str(reversal_entry.id),
-        released_matches=released_matches,
         reason_length=len(void_request.reason or ""),
     )
     return _response(reversal_entry, is_reversal=True)

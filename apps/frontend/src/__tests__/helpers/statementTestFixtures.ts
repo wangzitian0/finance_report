@@ -5,7 +5,6 @@ import React, { type ReactNode } from "react";
 import { expect, vi } from "vitest";
 import { ToastProvider } from "@/components/ui/Toast";
 import type { apiOperation } from "@/lib/api";
-import type { Schemas } from "@/lib/api-schema";
 import { LEDGER_DERIVED_QUERY_KEYS } from "@/lib/queryClient";
 import { createInvalidationProbe } from "../fixtures/invalidationProbe";
 import type { BankStatement, BankStatementTransaction, ListResponse, ManualValuationSnapshot, StatementRun } from "@/lib/types";
@@ -19,7 +18,7 @@ export const OP = {
   RESOLVE_CONF: "resolve_review_conflicts_statements__statement_id__conflict_resolutions_post", RUNS: "list_statement_runs_statements__statement_id__runs_get",
   RUN_POST: "create_statement_run_statements__statement_id__runs_post", APPROVE: "approve_statement_stage1_statements__statement_id__approvals_post",
   REJECT: "reject_statement_stage1_statements__statement_id__rejections_post", CONFIRM: "confirm_statement_review_envelope_statements__statement_id__review_envelopes_post",
-  CORR: "create_correction_statements_corrections_post", DEL_STMT: "delete_statement_statements__statement_id__delete",
+  SAY: "put_judgement_book_judgements_put", DEL_STMT: "delete_statement_statements__statement_id__delete",
   ACCTS: "list_accounts_accounts_get", ACCT_POST: "create_account_accounts_post", IMPORT: "import_brokerage_positions_portfolio_brokerage_imports_post",
   STMTS: "list_statements_statements_get", WF_STAT: "get_workflow_status_endpoint_workflow_status_get", WF_EVT: "list_workflow_events_endpoint_workflow_events_get",
   COV: "list_statement_coverage_statements_coverage_get",
@@ -163,10 +162,7 @@ export function mockValApi(api: ApiMock, list: ListResponse<ManualValuationSnaps
   api.mockImplementation(((op: string) => (op === OP.VAL_LIST ? Promise.resolve(list) : op === OP.VAL_POST ? (post ?? Promise.resolve(mkSnap())) : Promise.reject(new Error(`Unexpected ${op}`))) as never) as unknown as typeof apiOperation);
 }
 
-const LOW_TXN = mkTxn({ id: "txn-123", statement_id: "stmt-456", txn_date: "2024-03-15", description: "Starbucks Coffee #998", amount: "5.50", confidence: "low", confidence_tier: "LOW" });
 export const mkFile = (name: string, type: string, sizeOrContent: string | number = "x") => new File([typeof sizeOrContent === "number" ? new Uint8Array(sizeOrContent) : sizeOrContent], name, { type });
-export const atomic = (id: string, txn_date: string, description: string, amount: string, direction: "IN" | "OUT", confidence_tier: "HIGH" | "LOW", source_row: number) =>
-  ({ id, statement_id: "s1", txn_date, description, amount, direction, reference: null, currency: "SGD", confidence_tier, source_row, created_at: "", updated_at: "" }) as Schemas["AtomicTransactionResponse"];
 
 export function setupRunApi(
   api: ApiMock,
@@ -200,7 +196,7 @@ export const lowMoneyMock = () => ({ formatCurrencyLocale: (a: unknown, c: strin
 const EV_FIX = { bad: ["abc", "0", "0.00", "-5", "-12500.50", "Infinity", "NaN", "1e3", "1,000", "  ", "12.34.56"], good: ["1", "0.01", "12500", "12500.50", " 300000 "], snaps: { items: [mkSnap(), mkSnap({ id: "s2", valuation_basis: null })], total: 2 } };
 const AI_FIX = {
   journal: { items: [{ id: "e1", entry_date: "2026-04-01", memo: "Processing transfer", source_type: "system", confidence_tier: "LOW", status: "posted", lines: [{ id: "l1", account_id: "a1", direction: "DEBIT", amount: 10, currency: "SGD" }], created_at: "2026-04-01T00:00:00Z" }], total: 1 },
-  setBase: { enable_ai_reconciliation: true, enable_ai_classification: false, auto_accept_ai_suggestions: true, auto_accept_ai_suggestions_active: false },
+  setBase: { enable_ai_classification: false },
 };
 const UP_FIX = {
   k: "statement_model_v1", g: "google/gemini-3-flash-preview", q: "qwen/qwen-2.5-vl-7b-instruct:free",
@@ -250,9 +246,8 @@ const EV_DATA = {
   p2: { component_type: "other_liability", valuation_basis: "bank_statement", source: "Acme RSU grant", currency: "USD", notes: "Quarterly review" },
   classes: ["esop_rsu_plan", "property_statement", "liability_statement"],
 };
-const LOW_DATA = { ok: 'Category updated to "Dining"', dbErr: "Database write error", emptyErr: "Please select or enter a category.", inTxn: { ...LOW_TXN, direction: "IN", proposed_category: "SALARY" } };
 const AI_EXTRA = {
-  setPatch: { ...AI_FIX.setBase, enable_ai_classification: true, auto_accept_ai_suggestions_active: true }, setErrGet: { ...AI_FIX.setBase, enable_ai_reconciliation: false, enable_ai_classification: true, auto_accept_ai_suggestions_active: true },
+  setPatch: { enable_ai_classification: true }, setErrGet: { enable_ai_classification: true },
 };
 const RUN_EXTRA = {
   hintKw: "interest, FX fee\n  salary ,\n\n", hintNote: "  Credits carry a CR suffix.\n  Second line.\n",
@@ -286,15 +281,6 @@ const REV_TBL = {
 };
 const UP_TBL = { dzCls: "border-[var(--accent)]", csvMsg: "CSV files are parsed directly", selAi: "Please select an AI model", noFile: "Please select a file", dzPrompt: /drop files here/i, bankLbl: /bank \/ institution/i, aiLbl: /ai model/i, upOp: "upload_statement_statements_post" };
 const EV_TBL = { miss: [["Valuation basis", "Valuation basis is required"], ["As-of date", "As-of date is required"]] as const, okRes: { errors: {}, blockers: [] } };
-const LOW_TBL = {
-  states: [
-    [{ isOpen: true, transaction: LOW_TXN }, ["Review Transaction", "Starbucks Coffee #998", "-SGD 5.50", /2024-03-15/]],
-    [{ isOpen: true, transaction: { ...LOW_TXN, direction: "IN" } }, ["+SGD 5.50"]],
-  ] as const,
-  corrReq: { body: { transaction_id: "txn-123", corrected_category: "DINING" } },
-};
-
-export const LOW = { ...LOW_DATA, ...LOW_TBL, txn: LOW_TXN, prompt: "Starbucks Coffee #998", noLbls: [/Transaction Amount/i, /Transaction Direction/i] as const, save: /Save Correction/i, ask: /Ask AI Assistant/i, cls: "Close modal", cat: /Classification Category/i };
 export const EV = { ...EV_FIX, ...EV_DATA, ...EV_TBL, base: BASE_EV_FORM, panel: "recent-evidence-panel", badge: "manual-trusted-badge", srcTxt: "Acme RSU grant (grant-2026.pdf p3)", saveErr: "Failed to save evidence: save failed", none: "No evidence recorded yet.", save: "Save evidence", sc: "Source class", val: "Value / amount", anc: "Source anchor (optional)", blk: "evidence-readiness-blocker", emp: /employer grant document/i };
 export const AI = { ...AI_FIX, ...AI_DATA, ...AI_EXTRA, clsLbl: "Enable AI classification", saveBtn: /Save changes/i, setErrMsg: "settings unavailable" };
 export const UP = { ...UP_FIX, ...UP_DATA, ...UP_TBL, warns: { r: `[Storage] Failed to read ${UP_FIX.k}:`, w: `[Storage] Failed to write ${UP_FIX.k}:`, rm: `[Storage] Failed to remove ${UP_FIX.k}:` }, pdf: (n = "s.pdf") => mkFile(n, "application/pdf"), csv: (n = "statement.csv", c = "a,b") => mkFile(n, "text/csv", c), png: (n = "statement.png") => mkFile(n, "image/png") };
@@ -360,11 +346,13 @@ export function revMocks(api: ApiMock) {
     unratedApprove: () => approveStub(api, { ...REV.stmt, validation_error: null, transactions: [REV.unrated] }, 1),
     conflicts: () => mockStmtApi(api, { stmt: REV.stmt, conflicts: REV.conflicts, extra: (op, req) => (op === OP.RESOLVE_CONF ? (expect(req?.body).toEqual({}), Promise.resolve({ resolved: true, resolved_at: "2026-06-14T00:00:00Z" })) : undefined) }),
     rowModal: () => {
-      let cat: string | null = null;
-      mockStmtApi(api, {
-        stmt: REV.stmt, rev: () => ({ ...REV.stmt, transactions: [{ ...REV.stmt.transactions[0], proposed_category: cat, to_confirm: !cat }] }),
-        extra: (op, req) => (op === OP.CORR ? ((cat = (req?.body as { corrected_category: string }).corrected_category), Promise.resolve({ id: "corr-1", transaction_id: "txn-1", corrected_category: cat })) : undefined),
-      });
+      const row = { id: "row-1", on: "2024-01-03", text: "Salary", money_in: true, amount: "20.00", currency: "SGD", balance_after: null, event_id: null, transfer_with: null, payer: "in SALARY", category: "TO_CONFIRM", reason: "", by_person: false, single: false, to_confirm: true };
+      const answers: Record<string, unknown> = {
+        list_rows_book_rows_get: { items: [row] },
+        list_categories_book_categories_get: { items: [{ code: "SALARY", label: "Salary", side: "IN", meaning: "Pay" }] },
+        put_judgement_book_judgements_put: null,
+      };
+      mockStmtApi(api, { stmt: REV.stmt, rev: REV.stmt, extra: (op) => (op in answers ? Promise.resolve(answers[op]) : undefined) });
     },
   };
 }
@@ -459,16 +447,7 @@ export async function revApproveFlows(mv: ReturnType<typeof revMocks>, renP: (m?
   const v1 = renP("unrated"); await wValIs(() => lbl(REV.custLbl), "acc-dbs"); v1.unmount();
   const body = mv.unratedApprove(); renP();
   await fClk("Approve"); const d = await dlg(REV.confDlg); noTxt(/default categories/i); noBtn(/Auto-Fill/i);
-  clk("Approve", d); await wFor(() => mObj(body(), { auto_fill_default_categories: false }));
-}
-export async function lowModalCloseFlow(api: ApiMock, toast: ReturnType<typeof vi.fn>, push: ReturnType<typeof vi.fn>, M: (o?: Record<string, unknown>) => React.ReactElement, chatKey: string) {
-  const p = deferred<unknown>(), onClose = vi.fn(); (api as unknown as { mockReturnValueOnce: (v: unknown) => void }).mockReturnValueOnce(p.promise);
-  const { rerender } = ren(M({ onClose })); clk(LOW.ask); expect(sessionStorage.getItem(chatKey)).toContain(LOW.prompt); hasC(push, "/chat");
-  for (const l of LOW.noLbls) noLbl(l); noBtn("Salary"); clk("Dining"); sub(lbl(LOW.cat)); await wDis(/Saving/i);
-  sub(lbl(LOW.cat)); esc(); clk(LOW.cls); cN(api, 1); cN(onClose, 0); p.resolve({ id: "c1" }); await wCall(toast, LOW.ok, "success");
-  await wFor(() => en("Cancel")); // the toast fires before the save ends, and a saving dialog ignores Escape and close
-  esc(); clk(LOW.cls); cN(onClose, 3); rerender(M({ onClose, transaction: LOW.inTxn })); expect([btn("Salary"), btn("Transfer")]).toBeTruthy();
-  noBtn("Dining"); valIs(lbl(LOW.cat), "SALARY"); rerender(M({ isOpen: false, onClose })); esc(); cN(onClose, 3);
+  clk("Approve", d); await wFor(() => mObj(body(), { create_account_if_missing: true }));
 }
 export async function evPanelMobileFlow(api: ApiMock, mv: (l?: Parameters<typeof mockValApi>[1], p?: Promise<unknown>) => void, G: (o?: Record<string, unknown>) => React.ReactElement, scCfg: { value: string }[], vbo: unknown[]) {
   mockMM(); mv(EV.snaps); const v1 = ren(G({ initialSourceClass: "liability_statement" }));

@@ -7,7 +7,7 @@ import type {
   InvestmentPerformanceReportSchedule,
   NetWorthTimeSeriesResponse,
   PortfolioHolding,
-  ReconciliationStatsResponse,
+  BookStatsResponse,
   WorkflowStatusResponse,
 } from "@/lib/types";
 import type { ReportFilters } from "@/hooks/useReportFilters";
@@ -31,9 +31,7 @@ const makeAccount = (overrides: Partial<Account> = {}): Account => ({
   id: "a1", name: "Cash", type: "ASSET", currency: "SGD", is_active: true, balance: "1000",
   is_system: false, user_id: "u1", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ...overrides,
 });
-const makeStats = (overrides: Partial<ReconciliationStatsResponse> = {}): ReconciliationStatsResponse => ({
-  total_transactions: 100, matched_transactions: 80, unmatched_transactions: 5, pending_review: 3, auto_accepted: 70, match_rate: 80, score_distribution: {}, ...overrides,
-});
+const makeStats = (overrides: Partial<BookStatsResponse> = {}): BookStatsResponse => ({ movements: 100, to_confirm: 5, ...overrides });
 const makeBalanceSheet = (overrides: Record<string, unknown> = {}) => ({
   as_of_date: "2026-03-31", currency: "SGD",
   assets: [{ account_id: "acc-cash", name: "DBS Multiplier", type: "ASSET", amount: "12000" }],
@@ -90,7 +88,7 @@ export const CHAT_TABLE_HISTORY = {
     messages: [{ id: "m1", role: "user", content: "What is my net worth?" }, { id: "m2", role: "assistant", content: "Summary:\n| Metric | Value |\n|---|---|\n| Cash | **$5,000** |\nThe above analysis is for reference only." }],
   }],
 };
-export const AI_SETTINGS_DEFAULT = { enable_ai_reconciliation: true, enable_ai_classification: false, auto_accept_ai_suggestions: true, auto_accept_ai_suggestions_active: false };
+export const AI_SETTINGS_DEFAULT = { enable_ai_classification: false };
 export const mockAiSettingsRoutes = (api: ApiMockFn, getVal = AI_SETTINGS_DEFAULT, patchVal: unknown = AI_SETTINGS_DEFAULT) =>
   mockApiMap(api, { get_current_user_settings_users_me_settings_get: getVal, patch_current_user_settings_users_me_settings_patch: patchVal });
 const makeJournalEntry = (id: string, status: string, memo: string, amount = 200, source_type = "manual") => ({
@@ -116,7 +114,7 @@ export const makeCoverageRoutes = (getStart: () => string | null, getLatest: () 
   balance_sheet_reports_balance_sheet_get: (r: { query?: Record<string, unknown> }) => makeBalanceSheet({ as_of_date: String(r.query?.as_of_date), total_assets: r.query?.as_of_date === getStart() ? "3500" : "5000", total_liabilities: "1000" }),
   income_statement_reports_income_statement_get: makeIncomeStatement({ total_income: "3000", total_expenses: "1500", net_income: "1500" }),
   cash_flow_reports_cash_flow_get: makeCashFlow({ summary: { operating_activities: "1500", investing_activities: "0", financing_activities: "0", net_cash_flow: "1500", beginning_cash: "0", ending_cash: "1500" } }),
-  reconciliation_stats_reconciliation_stats_get: makeStats({ total_transactions: 5, matched_transactions: 5, unmatched_transactions: 0, pending_review: 0, auto_accepted: 5, match_rate: 100 }),
+  stats_book_stats_get: makeStats({ movements: 5, to_confirm: 0 }),
   get_available_currencies_reports_currencies_get: ["SGD"],
   get_base_currency_users_me_settings_base_currency_get: { base_currency: "SGD" },
 });
@@ -142,7 +140,7 @@ export const OPS = {
   CURR: "get_available_currencies_reports_currencies_get", BASE_CURR: "get_base_currency_users_me_settings_base_currency_get",
   PUT_BASE_CURR: "update_base_currency_users_me_settings_base_currency_put", WF: "get_workflow_status_endpoint_workflow_status_get",
   STMT_LIST: "list_statements_statements_get", STMT_REV: "get_statement_for_review_statements__statement_id__review_get",
-  REC_STATS: "reconciliation_stats_reconciliation_stats_get",
+  BOOK_STATS: "stats_book_stats_get",
   SUG: "suggestions_chat_suggestions_get",
   CHAT_HIST: "chat_history_chat_history_get", CHAT_DEL: "delete_session_chat_sessions__session_id__delete", CHAT_POST: "chat_message_chat_post",
   AI_GET: "get_current_user_settings_users_me_settings_get", AI_PATCH: "patch_current_user_settings_users_me_settings_patch",
@@ -195,7 +193,7 @@ const API_DOWNLOAD_CASES = [
 ] as const;
 const LOGIN_USER = (id: string, email: string, access_token: string) => ({ id, email, name: null, created_at: "2026-01-01T00:00:00Z", access_token });
 export const API_FN_CASES = [
-  [OPS.AI_GET, undefined, "GET", /\/api\/users\/me\/settings$/, { enable_ai_reconciliation: true }],
+  [OPS.AI_GET, undefined, "GET", /\/api\/users\/me\/settings$/, { enable_ai_classification: true }],
   [OPS.AI_PATCH, { body: { enable_ai_classification: true } }, "PATCH", /\/api\/users\/me\/settings$/, { enable_ai_classification: true }],
   [OPS.BASE_CURR, undefined, "GET", /\/api\/users\/me\/settings\/base-currency$/, { base_currency: "SGD" }],
   [OPS.PUT_BASE_CURR, { body: { base_currency: "USD" } }, "PUT", /\/api\/users\/me\/settings\/base-currency$/, { base_currency: "USD" }],

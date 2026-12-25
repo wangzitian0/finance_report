@@ -68,10 +68,8 @@ Content = str | Sequence[Any]
 class CallSite(StrEnum):
     """The name of a model call site. It is the agent name and the telemetry attribute ``infra.llm.call_site``."""
 
-    RECONCILIATION_SEMANTIC_SCORE = "reconciliation.semantic_score"
     ADVISOR_CHAT = "advisor.chat"
     EXTRACTION_STATEMENT = "extraction.statement"
-    CLASSIFICATION_PROPOSE = "extraction.classification"
     CSV_COLUMN_MAPPING = "extraction.csv_mapping"
     ACCOUNT_NATURE = "ledger.account_nature"
     BOOK_PAYERS = "book.payers"
@@ -281,7 +279,7 @@ async def load_model_client() -> bool:
     if not src.config.settings.ai_api_key:
         return False
     try:
-        agent = _agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, 1)
+        agent = _agent(CallSite.BOOK_PAYERS, "small", DecodingSpec(), None, 1)
         async with agent:
             pass
     except ModelCallFailed:

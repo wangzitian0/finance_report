@@ -32,22 +32,8 @@ it("ListResponse SSOT, OpenAPI types, and single fetch boundary", () => {
     Schemas["ListResponse_BankStatementListItemResponse_"]
   >().toExtend<ListResponse<unknown>>();
   expectTypeOf<
-    Schemas["ListResponse_BankTransactionSummary_"]
-  >().toExtend<ListResponse<unknown>>();
-  expectTypeOf<
-    Schemas["ListResponse_ReconciliationMatchResponse_"]
-  >().toExtend<ListResponse<unknown>>();
-  expectTypeOf<
     Schemas["ListResponse_ManualValuationSnapshotResponse_"]
   >().toExtend<ListResponse<unknown>>();
-  expectTypeOf<
-    Schemas["ListResponse_ProcessingPendingItem_"]
-  >().toExtend<ListResponse<unknown>>();
-  expectTypeOf<Schemas["ReconciliationMatchBatchResponse"]>().toMatchObjectType<{
-    approved_count: number;
-    rejected_count: number;
-    journal_entries_reconciled: number;
-  }>();
 
   const types = read("lib/types.ts");
   expect(

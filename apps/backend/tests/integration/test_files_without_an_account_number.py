@@ -18,8 +18,10 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 
-from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
+from tests.integration.test_core_journeys_books import (
+    model_names_rows as model_names_rows,
+    model_places_nothing as model_places_nothing,
+)
 from tests.integration.test_user_case_journeys import (
     _approve,
     _balances,
@@ -56,7 +58,7 @@ async def _put(client: AsyncClient, file: tuple[str, int]) -> str:
 
 
 async def _take(client: AsyncClient, statement: str) -> None:
-    approved = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
+    approved = await _approve(client, statement, create_account_if_missing=True)
     assert approved.status_code == 200, approved.text
 
 
@@ -100,7 +102,7 @@ async def test_a_file_that_may_be_of_two_accounts_waits_for_the_person(client: A
     later = _bank_csv("2026-05-01", "2026-05-31", "70.00", "60.00", [("2026-05-02", "KOPI", "10.00", "")])
     statement = await _upload(client, "may.csv", later, "DBS")
 
-    asked = await _approve(client, statement, create_account_if_missing=True, auto_fill_default_categories=True)
+    asked = await _approve(client, statement, create_account_if_missing=True)
 
     assert asked.status_code == 400, asked.text
     assert "more than one of your DBS accounts" in asked.json()["detail"]

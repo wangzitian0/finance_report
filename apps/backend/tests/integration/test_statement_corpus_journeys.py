@@ -2,15 +2,14 @@ from __future__ import annotations
 
 import json
 import re
-import os
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+
 from src.extraction import TransactionDirection
 from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
 from tests.integration.test_user_case_journeys import _approve, _bank_csv, _get, _upload

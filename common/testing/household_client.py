@@ -7,8 +7,7 @@ both come from the truth ledger: the model, and the exchange rates.
 Approval follows the statement review page of the web app
 (``apps/frontend/src/app/(main)/statements/[id]/page.tsx``), as a user would who knows which
 account a statement belongs to: confirm source facts when the page asks for it, confirm flagged
-rows as different transactions, choose the account, approve, and press "Auto-Fill" when the page
-offers it.
+rows as different transactions, choose the account and approve.
 """
 
 from __future__ import annotations
@@ -134,8 +133,6 @@ def _server_environment(database_url: str, model_url: str) -> dict[str, str]:
         "API_RATE_LIMIT_REQUESTS": "1000000",
         "REGISTER_RATE_LIMIT_REQUESTS": "10000",
         "NO_PROXY": "127.0.0.1,localhost",
-        # Which way the entries are made, until only one is left.
-        "BOOK_FROM_ROWS": os.environ.get("BOOK_FROM_ROWS", "true"),
     }
 
 
@@ -244,8 +241,7 @@ class Books:
     balance_sheets: dict[date, dict[str, Any]] = field(default_factory=dict)
     income_statement: dict[str, Any] = field(default_factory=dict)
     cash_flow: dict[str, Any] = field(default_factory=dict)
-    unmatched_rows: int = 0
-    pending_matches: int = 0
+    to_confirm: int = 0
     # The books after the user's steps, and the steps.
     after: Books | None = None
     user_steps_taken: list[UserStep] = field(default_factory=list)
@@ -467,20 +463,23 @@ class _Household:
         row, texts = self._rows(action.event)
         for source in self.ledger.statements:
             statement_id = self.uploads.get(source.id)
-            if statement_id is None or source.account != row.account:
-                continue
-            for txn in self.get(f"/statements/{statement_id}").get("transactions", []):
-                if (
-                    txn["txn_date"] == row.day.isoformat()
-                    and txn["description"] in texts
-                    and Decimal(txn["amount"]) == abs(row.amount)
-                ):
-                    body = {"transaction_id": txn["id"], "corrected_category": action.category}
-                    corrected = self.client.post("/statements/corrections", json=body)
-                    if not corrected.is_success:
-                        return False, f"correction {_problem(corrected)}"
-                    return True, ""
+            if statement_id is not None and source.account == row.account:
+                if (said := self.say(statement_id, texts, row, action.category)) is not None:
+                    return said
         return False, "no uploaded statement holds the row"
+
+    def say(self, statement_id: str, texts: set[str], row: Row, category: str) -> tuple[bool, str] | None:
+        """The person says what the row was, as on the page: the answer holds for all rows of its payer."""
+        for found in self.get("/book/rows", statement_id=statement_id)["items"]:
+            if (
+                found["on"] == row.day.isoformat()
+                and found["text"] in texts
+                and found["money_in"] == (row.amount > 0)
+                and Decimal(found["amount"]) == abs(row.amount)
+            ):
+                said = self.client.put("/book/judgements", json={"about": found["payer"], "category": category})
+                return said.is_success, "" if said.is_success else f"answer {_problem(said)}"
+        return None
 
     def approve(self, source: Statement, statement_id: str) -> str:
         """Approve as the review page does. An empty answer means the request succeeded."""
@@ -512,25 +511,12 @@ class _Household:
                 return f"confirming source facts {_problem(confirmed)}"
             review = self.get(f"{base}/review")
 
-        unclassified = any(
-            (row.get("status") or "pending") == "pending"
-            and not any(row.get(k) for k in ("category", "proposed_category", "confidence", "confidence_tier"))
-            for row in self.get(base).get("transactions", [])
-        )
-        body: dict[str, Any] = {
-            "create_account_if_missing": not review.get("account_id") and not chosen,
-            "auto_fill_default_categories": unclassified,
-        }
+        body: dict[str, Any] = {"create_account_if_missing": not review.get("account_id") and not chosen}
         if chosen and not review.get("account_id"):
             body["account_id"] = chosen
         if review.get("source_result_digest"):
             body["expected_source_result_digest"] = review["source_result_digest"]
         response = self.client.post(f"{base}/approvals", json=body)
-        if response.status_code == 409 and response.json().get("error_id") == "economic_disposition_required":
-            body["auto_fill_default_categories"] = True
-            response = self.client.post(f"{base}/approvals", json=body)
-        if body["auto_fill_default_categories"]:
-            self.books.steps["Auto-Fill pressed"] += 1
         return "" if response.is_success else f"approval {_problem(response)}"
 
     def pages(self, path: str) -> list[dict[str, Any]]:
@@ -559,8 +545,7 @@ class _Household:
         period = {"start_date": self.ledger.start.isoformat(), "end_date": self.ledger.end.isoformat()}
         books.income_statement = self.get("/reports/income-statement", **period)
         books.cash_flow = self.get("/reports/cash-flow", **period)
-        books.unmatched_rows = self.get("/reconciliation/unmatched")["total"]
-        books.pending_matches = self.get("/reconciliation/pending")["total"]
+        books.to_confirm = self.get("/book/stats")["to_confirm"]
 
 
 def keep_books(

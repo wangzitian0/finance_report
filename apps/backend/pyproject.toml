@@ -108,7 +108,6 @@ markers = [
     "no_db: Pure tests that must not initialize the autouse database fixture",
     "db: Tests requiring database access",
     "vcr: Tests replaying recorded HTTP cassettes via pytest-recording",
-    "old_path: the test is about the posting path that BOOK_FROM_ROWS=false brings back, and goes with it",
     "uc(id): user case(s) the test proves, from common/meta/data/user_cases.yaml",
     "no_ledger_journey(reason): integration test that posts no entry, so the post-journey invariants do not apply",
     "known_invariant_gap(*violations, reason): the journey breaks exactly these post-journey invariants today",

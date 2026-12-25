@@ -1,15 +1,12 @@
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import src.ledger as ledger_pkg
 from src.audit import JournalEntrySourceType
-from src.extraction import TransactionDirection
 from src.ledger import (
     AccountType,
     Direction,
@@ -18,24 +15,16 @@ from src.ledger import (
     calculate_account_balance,
     create_transfer_in_entry,
     create_transfer_out_entry,
-    find_transfer_pairs,
-    fit_journal_memo,
     get_or_create_processing_account,
-    get_processing_balance,
-    get_unpaired_transfers,
     post_journal_entry,
 )
-from src.ledger.base.memo import JOURNAL_MEMO_MAX_LENGTH
 from src.ledger.base.processing import (
     AUTO_PAIR_THRESHOLD,
     _calculate_pair_confidence,
     _score_amount_match,
-    _score_date_proximity,
 )
 from src.ledger.extension.account_service import list_accounts
-from src.ledger.orm.journal import JournalEntry
-from src.reconciliation import detect_transfer_pattern, score_description
-from tests.factories import AtomicTransactionFactory, UploadedDocumentFactory, UserFactory
+from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import make_account, make_entry
 
 
@@ -108,57 +97,6 @@ async def test_processing_account_posting_authority(
         assert (await post_journal_entry(db, entry.id, uid)).status == JournalEntryStatus.POSTED
 
 
-async def test_transfer_detection_pairing_and_unpaired_queries(db: AsyncSession, test_user) -> None:
-    uid = test_user.id
-    doc = await UploadedDocumentFactory.create_async(db, user_id=uid)
-    for desc, expected in (
-        ("TRANSFER TO JOHN DOE", True),
-        ("Fast Payment to Bank B", True),
-        ("PAYNOW TRANSFER", True),
-        ("STARBUCKS COFFEE #1234", False),
-        ("", False),
-    ):
-        txn = await AtomicTransactionFactory.create_async(
-            db,
-            user_id=uid,
-            source_doc_id=doc.id,
-            txn_date=date.today(),
-            description=desc,
-            amount=Decimal("10.00"),
-            direction=TransactionDirection.OUT,
-        )
-        assert detect_transfer_pattern(txn.description) is expected
-
-    assert await get_unpaired_transfers(db, uid, currency="SGD") == []
-    assert await get_processing_balance(db, uid, currency="SGD") == Decimal("0")
-
-    cash = await make_account(db, uid, "Cash", AccountType.ASSET, code="1001")
-    checking = await make_account(db, uid, "Checking", AccountType.ASSET, code="1002")
-    await create_transfer_out_entry(
-        db,
-        user_id=uid,
-        source_account_id=cash.id,
-        amount=Decimal("100.00"),
-        txn_date=date.today(),
-        description="Transfer to Bank B",
-        currency="SGD",
-    )
-    assert len(await get_unpaired_transfers(db, uid, currency="SGD")) == 1
-    assert await get_processing_balance(db, uid, currency="SGD") == Decimal("100.00")
-
-    await create_transfer_in_entry(
-        db,
-        user_id=uid,
-        dest_account_id=checking.id,
-        amount=Decimal("100.00"),
-        txn_date=date.today(),
-        description="Transfer to Bank B",
-        currency="SGD",
-    )
-    pairs = await find_transfer_pairs(db, uid, currency="SGD", description_scorer=score_description, threshold=85)
-    assert len(pairs) == 1 and pairs[0].confidence >= 85 and pairs[0].score_breakdown["amount"] == 100.0
-
-
 @pytest.mark.parametrize(
     ("a", "b", "expected"),
     [
@@ -212,60 +150,6 @@ def test_legs_pair_by_themselves_only_when_the_money_agrees(out_leg, in_leg, pai
     assert (score >= AUTO_PAIR_THRESHOLD) is pairs, score
 
 
-def test_scoring_and_pair_confidence_edge_cases() -> None:
-    assert score_description("TRANSFER TO BANK B", "transfer to bank b") == 100.0
-    assert 50 < score_description("Transfer to Bank B", "Transfer to Bank A") < 100
-    for left, right in ((None, "Transfer"), ("Transfer", None), (None, None), ("   ", "Transfer"), ("Transfer", "   ")):
-        assert score_description(left, right) == 0.0
-
-    for d1, d2, expected in (
-        (date(2025, 1, 15), date(2025, 1, 15), 100.0),
-        (date(2025, 1, 15), date(2025, 1, 16), 95.0),
-        (date(2025, 1, 15), date(2025, 1, 18), 85.0),
-        (date(2025, 1, 15), date(2025, 1, 22), 70.0),
-        (date(2025, 1, 15), date(2025, 1, 30), 0.0),
-    ):
-        assert _score_date_proximity(d1, d2) == expected
-
-    def _mock_entry(lines_data):
-        return SimpleNamespace(
-            memo="test",
-            entry_date=date.today(),
-            lines=[SimpleNamespace(account_id=aid, direction=d, amount=Decimal(amt)) for aid, d, amt in lines_data],
-        )
-
-    a, b = uuid4(), uuid4()
-    s1, bd1 = _calculate_pair_confidence(
-        _mock_entry([(a, Direction.DEBIT, "100"), (b, Direction.CREDIT, "100")]),
-        _mock_entry([(b, Direction.DEBIT, "100"), (a, Direction.CREDIT, "100")]),
-        processing_account_id=None,
-        description_scorer=score_description,
-    )
-    _, bd2 = _calculate_pair_confidence(
-        _mock_entry([(a, Direction.CREDIT, "100")]),
-        _mock_entry([(b, Direction.CREDIT, "100")]),
-        processing_account_id=None,
-        description_scorer=score_description,
-    )
-    _, bd3 = _calculate_pair_confidence(
-        _mock_entry([(a, Direction.DEBIT, "100"), (b, Direction.CREDIT, "100")]),
-        _mock_entry([(b, Direction.DEBIT, "50")]),
-        processing_account_id=None,
-        description_scorer=score_description,
-    )
-    assert not hasattr(ledger_pkg, "detect_transfer_pattern")
-    assert (
-        s1 == 100
-        and "history" not in bd1
-        and bd1["amount"] == 100.0
-        and bd2["amount"] == 100.0
-        and bd3["amount"] == 0.0
-    )
-
-    assert JOURNAL_MEMO_MAX_LENGTH == JournalEntry.__table__.c.memo.type.length == 500
-    assert fit_journal_memo("x" * 600) == "x" * 500 and fit_journal_memo("x" * 499) == "x" * 499
-
-
 @pytest.mark.parametrize(
     ("fn", "amount", "desc", "match"),
     [
@@ -281,80 +165,3 @@ async def test_transfer_entry_validation(db: AsyncSession, test_user, fn, amount
     acct = await make_account(db, test_user.id, "Cash", AccountType.ASSET, code="1001")
     with pytest.raises(ValueError, match=match):
         await fn(db, test_user.id, acct.id, Decimal(amount), date.today(), desc, currency="SGD")
-
-
-async def test_find_transfer_pairs_orders_and_excludes_paired_before_limit(db: AsyncSession, test_user) -> None:
-    uid = test_user.id
-    bank_a = await make_account(db, uid, "Bank A", AccountType.ASSET, code="1001")
-    bank_b = await make_account(db, uid, "Bank B", AccountType.ASSET, code="1002")
-    unpaired_out = await create_transfer_out_entry(
-        db,
-        user_id=uid,
-        source_account_id=bank_a.id,
-        amount=Decimal("400.00"),
-        txn_date=date(2025, 3, 1),
-        description="Older transfer to Bank B",
-        currency="SGD",
-    )
-    unpaired_in = await create_transfer_in_entry(
-        db,
-        user_id=uid,
-        dest_account_id=bank_b.id,
-        amount=Decimal("400.00"),
-        txn_date=date(2025, 3, 1),
-        description="Older transfer to Bank B",
-        currency="SGD",
-    )
-    paired_out = await create_transfer_out_entry(
-        db,
-        user_id=uid,
-        source_account_id=bank_a.id,
-        amount=Decimal("250.00"),
-        txn_date=date(2025, 3, 5),
-        description="Already paired A",
-        currency="SGD",
-    )
-    paired_in = await create_transfer_in_entry(
-        db,
-        user_id=uid,
-        dest_account_id=bank_b.id,
-        amount=Decimal("999.00"),
-        txn_date=date(2025, 3, 5),
-        description="Already paired B",
-        currency="SGD",
-    )
-
-    assert (
-        await find_transfer_pairs(
-            db, uid, currency="SGD", description_scorer=score_description, threshold=85, max_entries=1
-        )
-        == []
-    )
-    captured: list = []
-    real_execute = db.execute
-
-    async def spy_execute(statement, *args, **kwargs):
-        captured.append(statement)
-        return await real_execute(statement, *args, **kwargs)
-
-    db.execute = AsyncMock(side_effect=spy_execute)
-    try:
-        pairs = await find_transfer_pairs(
-            db,
-            uid,
-            currency="SGD",
-            description_scorer=score_description,
-            threshold=85,
-            max_entries=1,
-            exclude_entry_ids={paired_out.id, paired_in.id},
-        )
-    finally:
-        db.execute = real_execute
-
-    assert len(pairs) == 1 and (pairs[0].out_entry.id, pairs[0].in_entry.id) == (unpaired_out.id, unpaired_in.id)
-    compiled_sql = str(captured[-1].compile(compile_kwargs={"literal_binds": False}))
-    assert (
-        "ORDER BY journal_entries.entry_date DESC, journal_entries.created_at DESC, journal_entries.id DESC"
-        in compiled_sql
-    )
-    assert "journal_entries.id NOT IN" in compiled_sql and "LIMIT" in compiled_sql

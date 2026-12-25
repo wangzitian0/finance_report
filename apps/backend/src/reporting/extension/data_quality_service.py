@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.book import read_stats
 from src.audit.ratio import Ratio
 from src.extraction import (
     BankStatementStatus,
@@ -24,7 +25,6 @@ from src.ledger import (
 from src.observability import get_logger
 from src.platform import require_base_currency
 from src.pricing import NoObservationError, PricingError
-from src.reconciliation import get_reconciliation_stats
 from src.reporting.base.data_quality_types import (
     InvariantStatus,
     MonthContinuityBucket,
@@ -68,7 +68,7 @@ def _action(
     action_type: Literal[
         "UPLOAD_STATEMENT",
         "REVIEW_STATEMENT",
-        "RECONCILE_TRANSACTIONS",
+        "CATEGORIZE_TRANSACTIONS",
         "RESOLVE_EQUATION",
         "RESOLVE_FX_RATE",
     ],
@@ -319,10 +319,10 @@ async def compute_personal_data_quality(
         total_gaps = len(material_gaps)
         first_gap_month = material_gaps[0].missing_months[0]
 
-    stats = await get_reconciliation_stats(db, user_id)
+    stats = await read_stats(db, user_id)
     posted_entry_count = await count_posted_journal_entries(db, user_id)
-    has_unanchored_activity = not raw_statements and (stats.total_transactions > 0 or posted_entry_count > 0)
-    is_empty_ledger = not raw_statements and stats.total_transactions == 0 and posted_entry_count == 0
+    has_unanchored_activity = not raw_statements and (stats.movements > 0 or posted_entry_count > 0)
+    is_empty_ledger = not raw_statements and stats.movements == 0 and posted_entry_count == 0
 
     temporal_healthy = total_gaps == 0 and not has_unanchored_activity and not is_empty_ledger
     temporal_delta = total_gaps if not has_unanchored_activity else 1
@@ -378,31 +378,24 @@ async def compute_personal_data_quality(
         delta=Decimal(temporal_delta),
     )
 
-    recon_healthy = stats.pending_review == 0 and stats.unmatched_transactions == 0 and not has_unanchored_activity
-    recon_delta = (
-        stats.pending_review
-        or stats.unmatched_transactions
-        or (max(1, posted_entry_count) if has_unanchored_activity else 0)
-    )
-    if recon_healthy:
-        recon_summary = "Reconciliation purity verified with zero pending clearance items"
-        recon_detail = "Credit card and loan settlements clear liability accounts with zero P&L duplication."
-    elif stats.pending_review > 0:
-        recon_summary = f"{stats.pending_review} reconciliation item(s) pending review"
-        recon_detail = "Review suggested matches to confirm liability clearing."
-    elif stats.unmatched_transactions > 0:
-        recon_summary = f"{stats.unmatched_transactions} transaction(s) wait for a category"
-        recon_detail = "They are in the reports as To Confirm, because their text does not say what they were."
+    category_healthy = stats.to_confirm == 0 and not has_unanchored_activity
+    category_delta = stats.to_confirm or (max(1, posted_entry_count) if has_unanchored_activity else 0)
+    if category_healthy:
+        category_summary = "Every movement has a category"
+        category_detail = "Nothing waits in To Confirm."
+    elif stats.to_confirm > 0:
+        category_summary = f"{stats.to_confirm} transaction(s) wait for a category"
+        category_detail = "They are in the reports as To Confirm, because their text does not say what they were."
     else:
-        recon_summary = f"{recon_delta} ledger entry(s) have zero bank statement reconciliation coverage"
-        recon_detail = "Upload bank statements and run matching to verify cash and liability clearance."
+        category_summary = f"{category_delta} ledger entry(s) have no uploaded statement behind them"
+        category_detail = "Upload bank statements, so that the reports can be checked against them."
 
-    recon_status = InvariantStatus(
-        is_healthy=recon_healthy,
-        name="Reconciliation & Debt Clearance Purity",
-        summary=recon_summary,
-        detail=recon_detail,
-        delta=Decimal(recon_delta),
+    category_status = InvariantStatus(
+        is_healthy=category_healthy,
+        name="Categories",
+        summary=category_summary,
+        detail=category_detail,
+        delta=Decimal(category_delta),
     )
 
     unlinked_count = sum(
@@ -447,17 +440,13 @@ async def compute_personal_data_quality(
         if temporal_healthy
         else (15 if (has_unanchored_activity or is_empty_ledger or total_gaps == 1) else max(0, 25 - total_gaps * 10))
     )
-    if stats.total_transactions == 0:
-        recon_pts = 10 if (has_unanchored_activity or is_empty_ledger) else 20
+    if stats.movements == 0:
+        category_pts = 10 if (has_unanchored_activity or is_empty_ledger) else 20
     else:
-        recon_pts = int(round(20 * min(1.0, stats.matched_transactions / max(1, stats.total_transactions))))
-        if stats.pending_review > 0:
-            recon_pts = max(0, recon_pts - min(10, stats.pending_review * 2))
-        if stats.unclassified_or_low_confidence_count > 0:
-            recon_pts = max(0, recon_pts - min(10, stats.unclassified_or_low_confidence_count * 2))
+        category_pts = int(round(20 * (stats.movements - stats.to_confirm) / stats.movements))
     lineage_pts = 15 if lineage_healthy else 5
 
-    total_score = max(0, min(100, equation_pts + temporal_pts + recon_pts + lineage_pts))
+    total_score = max(0, min(100, equation_pts + temporal_pts + category_pts + lineage_pts))
     grade = (
         QualityGrade.A_AUDIT_READY
         if total_score >= 95
@@ -581,27 +570,15 @@ async def compute_personal_data_quality(
             )
         )
 
-    if stats.pending_review > 0:
-        action_items.append(
-            _action(
-                "confirm_reconciliation_matches",
-                "P2",
-                f"Confirm {stats.pending_review} Reconciliation Match(es)",
-                "Confirm transfer and credit card settlement matches to ensure zero P&L leakage.",
-                min(10, stats.pending_review * 2),
-                "RECONCILE_TRANSACTIONS",
-                "/reconciliation",
-            )
-        )
-    elif stats.unmatched_transactions > 0:
+    if stats.to_confirm > 0:
         action_items.append(
             _action(
                 "confirm_transactions",
                 "P2",
-                f"Say What {stats.unmatched_transactions} Transaction(s) Were",
+                f"Say What {stats.to_confirm} Transaction(s) Were",
                 "One answer covers every transaction of the same payer.",
-                min(15, max(2, 20 - recon_pts)),
-                "RECONCILE_TRANSACTIONS",
+                min(15, max(2, 20 - category_pts)),
+                "CATEGORIZE_TRANSACTIONS",
                 "/audit",
             )
         )
@@ -613,7 +590,7 @@ async def compute_personal_data_quality(
         currency=report_currency,
         equation_invariant=equation_status,
         temporal_continuity_invariant=temporal_status,
-        reconciliation_purity_invariant=recon_status,
+        category_invariant=category_status,
         lineage_anchors_invariant=lineage_status,
         timeline=month_buckets,
         action_items=action_items,

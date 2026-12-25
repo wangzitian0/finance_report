@@ -63,7 +63,7 @@ def test_a_function_is_executed_only_when_a_line_of_its_own_body_ran(
     assert shares["total"] == {"executed": 2, "functions": 7}
     assert shares["extraction"] == {"executed": 2, "functions": 6}
     assert shares["ledger"] == {"executed": 0, "functions": 1}
-    assert shares["reconciliation"] == {"executed": 0, "functions": 0}
+    assert shares["book"] == {"executed": 0, "functions": 0}
     assert set(shares) == {"total", *executed.AREAS}
 
 

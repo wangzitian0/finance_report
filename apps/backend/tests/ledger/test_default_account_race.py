@@ -9,20 +9,18 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from src.book import settle_accounts
 from src.extraction import BankStatementStatus, create_statement_account_from_confirmation
-from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.review_queue import get_or_create_account
+from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
     AccountType,
     get_or_create_processing_account,
 )
-from src.ledger.orm.account import Account
 from src.ledger.extension import account_service
+from src.ledger.orm.account import Account
 from src.portfolio.extension.positions import PositionService
-from src.request_context import RequestContext
-from src.routers.reconciliation import post_reconciliation_adjustment
-from src.schemas.reconciliation import ReconciliationAdjustmentRequest
 from tests.db_lock_probe import backend_pid, backend_waits_for_a_lock
 from tests.factories import UserFactory
 
@@ -39,12 +37,6 @@ async def _committed_user(db_engine):
     return sessions, user_id
 
 
-def _one_click_general_expense(session, user_id):
-    from src.reconciliation.extension.auto_fill import _get_or_create_default_counter_account
-
-    return _get_or_create_default_counter_account(session, user_id, AccountType.EXPENSE, "SGD", nature=None)
-
-
 _processing = lambda session, uid: get_or_create_processing_account(session, uid, currency="SGD")
 _CREATORS = [
     pytest.param(_processing, Account.code == PROCESSING_ACCOUNT_CODE, id="processing"),
@@ -55,7 +47,6 @@ _CREATORS = [
         Account.name == "General Expense (SGD)",
         id="default-account",
     ),
-    pytest.param(_one_click_general_expense, Account.name == "General Expense (SGD)", id="one-click-default"),
 ]
 
 
@@ -204,17 +195,7 @@ async def test_ledger_2674_1_all_default_and_system_account_creators_route_throu
     )
     db.add(stmt)
     await db.flush()
-    bank_acc = await create_statement_account_from_confirmation(db, stmt, test_user.id)
-    adj_resp = await post_reconciliation_adjustment(
-        payload=ReconciliationAdjustmentRequest(
-            account_id=bank_acc.id,
-            bank_balance=Decimal("100.02"),
-            book_balance=Decimal("100.00"),
-            threshold=Decimal("0.05"),
-            entry_date=date(2025, 1, 31),
-        ),
-        ctx=RequestContext(db, test_user.id),
-    )
+    bank_acc = await create_statement_account_from_confirmation(db, stmt, test_user.id, settle_accounts=settle_accounts)
     assert (
         obe.code,
         uge.code,
@@ -222,7 +203,6 @@ async def test_ledger_2674_1_all_default_and_system_account_creators_route_throu
         broker.currency,
         bank_acc.code,
         stmt.account_id,
-        adj_resp.difference,
         len(calls),
     ) == (
         account_service.OPENING_BALANCE_EQUITY_CODE,
@@ -231,6 +211,5 @@ async def test_ledger_2674_1_all_default_and_system_account_creators_route_throu
         "USD",
         "AUTO-BANK",
         bank_acc.id,
-        Decimal("0.02"),
-        5,
+        4,
     )

@@ -253,3 +253,30 @@ async def test_a_payroll_split_typed_by_hand_is_the_salary_row_of_the_bank(clien
     assert (balances["DBS Savings"], balances["Retirement Fund"]) == (Decimal("5000.00"), Decimal("1000.00"))
     # The row is the net salary that the entry already holds, so no second entry books it.
     assert [entry["memo"] for entry in (await _get(client, "/journal-entries"))["items"]].count("ACME PAYROLL") == 0
+
+
+@pytest.mark.uc("UC-31")
+async def test_a_difference_of_a_few_cents_is_written_off_by_hand(client: AsyncClient) -> None:
+    """April closes on 4000.00 and May opens on 3999.98. A typed entry says that the two cents were spent."""
+    books = await _books(client)
+    books["rounding"] = await _account(client, "Rounding Differences", "EXPENSE")
+    april = [("2026-04-08", "GROCER", "1000.00", "")]
+    content = _bank_csv("2026-04-01", "2026-04-30", "5000.00", "4000.00", april)
+    await _upload(client, "april.csv", content, "DBS", account_id=books["dbs"])
+    await _statement(client, books["dbs"], "3999.98", "2999.98", [("2026-05-08", MEMO, "1000.00", "")])
+
+    async def unexplained() -> int:
+        entries = (await _get(client, "/journal-entries"))["items"]
+        return sum(e["memo"] == "Balance that no statement row explains" and e["status"] != "void" for e in entries)
+
+    assert await unexplained() == 1
+    await _type(client, books, [("DEBIT", "rounding", "0.02"), ("CREDIT", "dbs", "0.02")])
+
+    assert (await unexplained(), await _row_entries(client)) == (0, 1)
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Rounding Differences"]) == (Decimal("2999.98"), Decimal("0.02"))
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-05-31&currency=SGD")
+    assert sheet["is_balanced"] is True and Decimal(sheet["total_assets"]) == Decimal("2999.98")
+    result = await _get(client, "/reports/income-statement?start_date=2026-05-01&end_date=2026-05-31&currency=SGD")
+    assert Decimal(result["total_expenses"]) == Decimal("1000.02")
+    assert "Rounding Differences" in [line["name"] for line in result["expenses"]]

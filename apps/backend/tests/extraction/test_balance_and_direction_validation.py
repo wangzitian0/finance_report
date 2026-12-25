@@ -8,12 +8,12 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import fitz
-from tests._support.log_capture import capture_structured_logs
 
 from src.extraction import BankStatementStatus, DocumentSource, Stage1Status
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.extraction.orm.statement_summary import StatementSummary
+from tests._support.log_capture import capture_structured_logs
 from tests.api._statement_router_fixtures import add_txn, build_statement, create_statement_account
 from tests.statement_ingestion import posting_dependencies
 
@@ -124,18 +124,16 @@ async def test_auto_approve_balance_mismatch_clears_balance_validated_flag(db, t
         direction="IN",
     )
     await db.commit()
-    created = await try_auto_approve_high_confidence_statement(
+    await try_auto_approve_high_confidence_statement(
         db, statement.id, test_user.id, dependencies=posting_dependencies()
     )
     refreshed = await db.get(StatementSummary, statement.id)
     assert refreshed is not None and (
-        created,
         refreshed.status,
         refreshed.stage1_status,
         refreshed.balance_validated,
         refreshed.validation_error,
     ) == (
-        0,
         BankStatementStatus.PARSED,
         Stage1Status.PENDING_REVIEW,
         False,

@@ -7,8 +7,6 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from infra2_sdk.llm import LlmSettings
-from pydantic import ValidationError
 
 from src.config import (
     DEFAULT_LLM_ROLE_MODELS,
@@ -62,12 +60,6 @@ def test_env_aliases_and_closed_modes(monkeypatch) -> None:
     monkeypatch.setenv("CORS_ORIGIN_REGEX", r"^https://.*\.example\.com$")
     assert Settings(_env_file=None).cors_origin_regex == r"^https://.*\.example\.com$"
 
-    monkeypatch.setenv("STATEMENT_DISPOSITION_MODE", "observe")
-    assert Settings(_env_file=None).statement_disposition_mode == "observe"
-    monkeypatch.setenv("STATEMENT_DISPOSITION_MODE", "unsafe-default")
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None)
-
 
 def test_runtime_env_empty_values_2_settings_empty_env_resolution(monkeypatch, tmp_path) -> None:
     import src.config
@@ -100,7 +92,7 @@ def test_runtime_env_empty_values_2_settings_empty_env_resolution(monkeypatch, t
         reloaded.settings = orig
 
 
-def test_explicit_empty_cors_rate_limits_and_thresholds(monkeypatch) -> None:
+def test_explicit_empty_cors_and_rate_limits(monkeypatch) -> None:
     from pydantic.fields import FieldInfo
 
     assert _extract_env_candidate_names(FieldInfo(), "fallback_field") == ["fallback_field"]
@@ -113,25 +105,8 @@ def test_explicit_empty_cors_rate_limits_and_thresholds(monkeypatch) -> None:
     s = Settings(_env_file=None, cors_origins_str="   ", api_rate_limit_requests="  ")
     assert "http://localhost:3000" in s.cors_origins and s.api_rate_limit_requests == 300
 
-    for k, v in (
-        ("TRUST_PROXY", "true"),
-        ("RECONCILIATION_AUTO_ACCEPT_THRESHOLD", "92"),
-        ("RECONCILIATION_REVIEW_THRESHOLD", "75"),
-    ):
-        monkeypatch.setenv(k, v)
-    s2 = Settings(_env_file=None)
-    assert (s2.trust_proxy, s2.reconciliation_auto_accept_threshold, s2.reconciliation_review_threshold) == (
-        True,
-        92,
-        75,
-    )
-
-    monkeypatch.setenv("RECONCILIATION_AUTO_ACCEPT_THRESHOLD", "")
-    monkeypatch.setenv("RECONCILIATION_REVIEW_THRESHOLD", "   ")
-    s3 = Settings(_env_file=None)
-    direct = Settings(_env_file=None, reconciliation_auto_accept_threshold="", reconciliation_review_threshold="  ")
-    assert (s3.reconciliation_auto_accept_threshold, s3.reconciliation_review_threshold) == (None, None)
-    assert (direct.reconciliation_auto_accept_threshold, direct.reconciliation_review_threshold) == (None, None)
+    monkeypatch.setenv("TRUST_PROXY", "true")
+    assert Settings(_env_file=None).trust_proxy is True
 
 
 def test_config_contracts_formats_pool_and_model_roles(monkeypatch) -> None:

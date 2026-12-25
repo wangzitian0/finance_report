@@ -12,9 +12,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.extraction.orm.layer2 import AssetType, AtomicPosition
+from src.book.base.categories import CATEGORIES, Category
 from src.extraction import BankStatementStatus
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
+from src.extraction.orm.layer2 import AssetType, AtomicPosition
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     AccountNature,
@@ -27,7 +28,6 @@ from src.ledger import (
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.orm.market_data import StockPrice
-from src.reconciliation import CATEGORY_TABLE, TransactionCategory
 from src.reporting import PersonalReportingFrameworkId, generate_cash_flow
 from src.reporting.base import package_decision
 from src.reporting.extension import package_document
@@ -265,16 +265,13 @@ async def test_interest_paid_and_income_tax_of_the_category_table_are_placed_by_
     client, db: AsyncSession, test_user, standard: str, operating: str, financing: str
 ) -> None:
     """Both categories are other expenses. The cash of interest paid follows the standard, income tax does not."""
-    definitions = {definition.category: definition for definition in CATEGORY_TABLE}
-    interest, tax = (
-        definitions[category] for category in (TransactionCategory.INTEREST_EXPENSE, TransactionCategory.INCOME_TAX)
-    )
+    interest, tax = CATEGORIES[Category.INTEREST_EXPENSE], CATEGORIES[Category.INCOME_TAX]
     bank, interest_account, tax_account = await seed_accounts(
         db,
         test_user.id,
         ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
-        (interest.account_name, AccountType.EXPENSE, "SGD", _nature(interest.counterpart_nature)),
-        (tax.account_name, AccountType.EXPENSE, "SGD", _nature(tax.counterpart_nature)),
+        (interest.account, AccountType.EXPENSE, "SGD", _nature(interest.nature)),
+        (tax.account, AccountType.EXPENSE, "SGD", _nature(tax.nature)),
     )
     await _pay(db, test_user.id, 5, "Loan interest", interest_account, bank, "450.00")
     await _pay(db, test_user.id, 6, "Income tax", tax_account, bank, "300.00")
@@ -625,21 +622,19 @@ async def test_confirming_the_category_nature_of_an_account_moves_no_amount(
         AccountNature.INVESTMENT_LOSS: AccountType.EXPENSE,
         AccountNature.FX_LOSS: AccountType.EXPENSE,
     }
-    categories = [row for row in CATEGORY_TABLE if row.counterpart_nature in profit_and_loss]
+    categories = [(category, of) for category, of in CATEGORIES.items() if of.nature in profit_and_loss]
     assert len(categories) >= 6
     bank, *others = await seed_accounts(
         db,
         test_user.id,
         ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
-        *((row.category.value, profit_and_loss[row.counterpart_nature]) for row in categories),
+        *((category.value, profit_and_loss[of.nature]) for category, of in categories),
     )
-    for index, (row, account) in enumerate(zip(categories, others, strict=True)):
+    for index, ((category, _), account) in enumerate(zip(categories, others, strict=True)):
         income = account.type == AccountType.INCOME
         debit, credit = (bank, account) if income else (account, bank)
         # Distinct powers of two, so two misplaced amounts cannot cancel.
-        await _post(
-            db, test_user.id, 2, row.category.value, debit, credit, f"{2**index}.00", category=row.category, on=account
-        )
+        await _post(db, test_user.id, 2, category.value, debit, credit, f"{2**index}.00", category=category, on=account)
     await db.commit()
     await _choose(client, standard)
 
@@ -649,8 +644,8 @@ async def test_confirming_the_category_nature_of_an_account_moves_no_amount(
         return _amounts(statement, "income"), _amounts(statement, "expenses"), sections["cash_flow"]["summary"]
 
     unclassified = await amounts()
-    for row, account in zip(categories, others, strict=True):
-        account.nature = row.counterpart_nature
+    for (_, of), account in zip(categories, others, strict=True):
+        account.nature = of.nature
     await db.commit()
 
     assert await amounts() == unclassified

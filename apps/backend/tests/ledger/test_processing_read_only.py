@@ -20,9 +20,8 @@ from src.ledger import (
     list_processing_transfer_legs,
     list_processing_transfer_legs_page,
 )
-from src.ledger.orm.account import Account
 from src.ledger.extension import processing
-from src.reconciliation import score_description
+from src.ledger.orm.account import Account
 from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import make_account
 from tests.query_budget import capture_sql
@@ -36,29 +35,17 @@ async def _processing_count(db, user_id) -> int:
     )
 
 
-@pytest.mark.parametrize("path", ["/reconciliation/transfers/summary", "/reconciliation/transfers/pending"])
-async def test_ledger_71_6_a_page_view_creates_no_processing_account(client, db, test_user, path):
-    response = await client.get(path)
-    assert response.status_code == 200
-    body = response.json()
-    if path.endswith("summary"):
-        assert (body["pending_count"], body["current_balance"], body["pending_total"]) == (0, "0.00", "0.00")
-    else:
-        assert body == {"items": [], "total": 0}
-    assert await _processing_count(db, test_user.id) == 0
-
-
 async def test_ledger_71_6_the_ledger_reads_create_no_processing_account(db, test_user):
     assert await get_processing_balance(db, test_user.id, currency="SGD") == Decimal("0")
     assert await get_unpaired_transfers(db, test_user.id, currency="SGD") == []
     assert await list_processing_transfer_legs(db, test_user.id, currency="SGD") == []
-    assert await find_transfer_pairs(db, test_user.id, currency="SGD", description_scorer=score_description) == []
+    assert await find_transfer_pairs(db, test_user.id, currency="SGD", description_scorer=lambda _a, _b: 0.0) == []
     assert await find_processing_account(db, test_user.id) is None
     assert await _processing_count(db, test_user.id) == 0
 
 
 async def test_ledger_71_6_a_view_does_not_fix_the_currency_before_the_first_leg(client, db, test_user):
-    await client.get("/reconciliation/transfers/summary")
+    await client.get("/reports/balance-sheet?as_of_date=2025-01-31")
     await set_base_currency(db, "USD", user_id=test_user.id)
     bank = await make_account(db, test_user.id, "USD bank", AccountType.ASSET, "USD", commit=True)
     entry = await create_transfer_out_entry(

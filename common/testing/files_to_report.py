@@ -227,14 +227,6 @@ class _User:
         if review.get("source_result_digest"):
             body["expected_source_result_digest"] = review["source_result_digest"]
         response = self.client.post(f"{base}/approvals", json=body)
-        if (
-            response.status_code == 409
-            and response.json().get("error_id") == "economic_disposition_required"
-        ):
-            pressed["Auto-Fill"] += 1
-            response = self.client.post(
-                f"{base}/approvals", json={**body, "auto_fill_default_categories": True}
-            )
         return (
             ""
             if response.is_success

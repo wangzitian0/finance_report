@@ -7,8 +7,6 @@ from decimal import Decimal
 from enum import StrEnum
 
 STATEMENT_BALANCE_TOLERANCE = Decimal("0.001")
-RECONCILIATION_AUTO_ACCEPT_SCORE = 85
-RECONCILIATION_REVIEW_SCORE = 60
 
 
 class PromotionDecision(StrEnum):

@@ -68,7 +68,6 @@ from src.routers import (
     user_settings,
     workflow,
 )
-from src.routers.reconciliation import router as reconciliation_router
 from src.runtime import (
     ADVISORY_DEPENDENCIES,
     BACKGROUND_JOBS_BY_CLI,
@@ -171,11 +170,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # compiled bytecode. On the first `/health` it held the event loop, and each check of that answer timed out.
     importlib.import_module("prefect.client.orchestration")
     log_observability_startup(logger)
-    conversion = asyncio.create_task(convert_old_books(get_session_maker())) if settings.book_from_rows else None
+    conversion = asyncio.create_task(convert_old_books(get_session_maker()))
     logger.info("Application started", version=APP_VERSION)
     yield
-    if conversion is not None:
-        conversion.cancel()
+    conversion.cancel()
     logger.info("Application shutting down")
 
 
@@ -481,7 +479,6 @@ for _router in (
     journal.router,
     reports.router,
     statements.router,
-    reconciliation_router,
     user_settings.router,
     portfolio.router,
     pricing.router,

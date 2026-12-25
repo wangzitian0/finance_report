@@ -8,8 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.advisor import AIAdvisorService
 from src.advisor.base.constants import CHAT_METADATA_SAFE_HREFS
-from src.advisor.extension import app_reads
-from src.advisor.extension import service as advisor_service_module
+from src.advisor.extension import app_reads, service as advisor_service_module
 from tests.ai.conftest import (
     aret,
     fake_market_data_item,
@@ -28,13 +27,12 @@ BOUNDED_CONTEXT_KEYS = {
     "cash_flow",
     "suggestions",
 }
-BOUNDED_SOURCE_REFS = BOUNDED_CONTEXT_KEYS - {"suggestions"} | {"reconciliation"}
+BOUNDED_SOURCE_REFS = BOUNDED_CONTEXT_KEYS - {"suggestions"} | {"book"}
 FINANCIAL_SUMMARY = {
     "monthly_income": "SGD 5000.00",
     "monthly_expenses": "SGD 3000.00",
     "top_expenses": "Dining: SGD 500.00",
-    "unmatched_count": "1",
-    "pending_review": "2",
+    "to_confirm_count": "1",
 }
 
 

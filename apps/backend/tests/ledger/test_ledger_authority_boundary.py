@@ -23,17 +23,6 @@ from src.audit import (
     TraceTargetClass,
     VersionedTraceRef,
 )
-from src.extraction import (
-    DispositionCommand,
-    DispositionDecision,
-    DispositionMode,
-    DispositionStatus,
-    EconomicIntent,
-    TransactionDirection,
-)
-from src.extraction.extension.review_queue import _create_entry_from_txn
-from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
     AccountType,
@@ -96,95 +85,6 @@ async def _emit_decision(db, user_id: UUID, target: VersionedTraceRef) -> tuple[
     repo = SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((policy,)))
     await TraceEmitter(repo).emit_many((obs, dec))
     return repo, dec
-
-
-async def test_statement_staging_rejects_processing_account(db, test_user) -> None:
-    uid = test_user.id
-    bank = await make_account(db, uid, f"Checking {uuid4()}", AccountType.ASSET, code="1001", is_active=True)
-    proc = await make_account(
-        db,
-        uid,
-        f"Processing {uuid4()}",
-        AccountType.ASSET,
-        code=PROCESSING_ACCOUNT_CODE,
-        is_active=True,
-        is_system=True,
-    )
-    exp = await make_account(db, uid, f"Expense {uuid4()}", AccountType.EXPENSE, code="5001", is_active=True)
-    stmt = StatementSummary(
-        user_id=uid,
-        account_id=bank.id,
-        file_hash="a" * 64,
-        institution="Bank",
-        currency="SGD",
-        opening_balance=Decimal("1000"),
-        closing_balance=Decimal("900"),
-    )
-    proc_stmt = StatementSummary(
-        user_id=uid,
-        account_id=proc.id,
-        file_hash="b" * 64,
-        institution="Bank",
-        currency="SGD",
-        opening_balance=Decimal("1000"),
-        closing_balance=Decimal("900"),
-    )
-    txn = AtomicTransaction(
-        user_id=uid,
-        txn_date=date(2024, 1, 15),
-        description="Office",
-        amount=Decimal("100.00"),
-        currency="SGD",
-        direction=TransactionDirection.OUT,
-        dedup_hash=f"dedup-{uuid4()}",
-        source_documents=[{"doc_id": str(uuid4()), "doc_type": "bank_statement"}],
-    )
-    db.add_all([stmt, proc_stmt, txn])
-    await db.flush()
-
-    policy = _BoundaryTestPolicy()
-    emitter = TraceEmitter(SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry((policy,))))
-    source_dec = TraceRecord.observation(
-        scope=TraceScope.tenant(uid),
-        target=VersionedTraceRef("statement_transaction", str(txn.id), "1"),
-        target_class=TraceTargetClass.FINANCIAL,
-        assertion=VersionedTraceRef("source_assertion", "test", "1"),
-        authority=policy.authority,
-        result=TraceResult.PASS,
-        execution_id="source-obs",
-        evidence_manifest_digest="c" * 64,
-        occurred_at=datetime.now(UTC),
-        score=None,
-        reason_code="source_valid",
-    )
-    await emitter.emit(source_dec)
-
-    for pre_bank, pre_stmt, counter in ((proc, proc_stmt, exp), (bank, stmt, proc)):
-        disp = DispositionDecision(
-            transaction_id=txn.id,
-            policy_version="1",
-            status=DispositionStatus.AUTHORITATIVE,
-            intent=EconomicIntent.EXPENSE,
-            category="Office",
-            reason_code="rule_match",
-            command=DispositionCommand(counter_account_id=counter.id, debit_role="counter", credit_role="custody"),
-            pnl_effect=True,
-            mode=DispositionMode.ENFORCE,
-        )
-        with pytest.raises(ValueError, match="Statement posting cannot use Processing account"):
-            await _create_entry_from_txn(
-                db,
-                txn,
-                user_id=uid,
-                base_currency="SGD",
-                preloaded_bank_account=pre_bank,
-                preloaded_statement=pre_stmt,
-                disposition=disp,
-                counter_account=counter,
-                source_decision=source_dec,
-                trace_emitter=emitter,
-            )
-    assert (await db.execute(select(JournalEntry).where(JournalEntry.user_id == uid))).scalars().all() == []
 
 
 async def test_anchored_gateway_rejects_processing_unbalanced_and_mismatched_target(db, test_user) -> None:

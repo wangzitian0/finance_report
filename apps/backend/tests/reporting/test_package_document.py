@@ -29,7 +29,6 @@ from src.audit import (
     TraceTargetClass,
     VersionedTraceRef,
 )
-from src.config import settings
 from src.extraction import StatementSourceType
 from src.ledger import AccountType, Entry, post_entry
 from src.reporting import personal_report_package_decision_ref, personal_report_package_target
@@ -40,8 +39,6 @@ from src.reporting.extension.balance_sheet import generate_balance_sheet as real
 from src.reporting.extension.package_document import (
     PackageAssembler,
     _cash_inputs_from_contributions,
-    _package_notes,
-    _package_statement_disposition_policy,
     _section_invariant_blockers,
     _valuation_section_contribution,
     current_package_readiness,
@@ -50,7 +47,6 @@ from src.reporting.extension.report_traceability import (
     build_personal_report_package_traceability_payload as real_build_traceability,
 )
 from src.schemas.reporting import (
-    BalanceSheetResponse,
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
     PersonalReportPackageDocumentV2,
@@ -681,40 +677,7 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
     }
 
 
-async def test_extraction_auto_accept_8_and_package_doc_13_and_2623_1(db, test_user, monkeypatch) -> None:
-    monkeypatch.setattr(settings, "enable_ai_classification", True)
-    monkeypatch.setattr(settings, "auto_accept_ai_suggestions", True)
-    auto = await _package_statement_disposition_policy(db, test_user.id)
-    test_user.ai_settings = {"auto_accept_ai_suggestions": False}
-    await db.flush()
-    manual = await _package_statement_disposition_policy(db, test_user.id)
-    assert (str(auto.machine_confidence_threshold), str(manual.machine_confidence_threshold)) == (
-        "0",
-        "0.85",
-    ) and auto.semantic_digest != manual.semantic_digest
-    bs = BalanceSheetResponse.model_validate(
-        {
-            "as_of_date": "2026-07-31",
-            "currency": "SGD",
-            "assets": [],
-            "liabilities": [],
-            "equity": [],
-            "total_assets": "0.00",
-            "total_liabilities": "0.00",
-            "total_equity": "0.00",
-            "equation_delta": "0.00",
-            "is_balanced": True,
-        }
-    )
-    note = lambda p: next(
-        i["disclosure"]
-        for i in _package_notes(p, balance_sheet=bs, include_restricted=False).model_dump()["notes"]
-        if i["note_id"] == "statement-disposition-policy"
-    )
-    assert "accepts AI suggestions at any score" in note(auto) and "accepts AI suggestions at any score" not in note(
-        manual
-    )
-
+async def test_package_doc_13_and_2623_1(db, test_user, monkeypatch) -> None:
     _bank, sys_round, sys_liab = await seed_accounts(
         db,
         test_user.id,

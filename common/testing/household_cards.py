@@ -10,7 +10,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass, replace
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -164,24 +163,24 @@ class _CaseUser:
         return True, ""
 
     def _name_the_card(self, event: str) -> tuple[bool, str]:
+        """The user types the payment by hand, from the bank account to the card. It stands for the rows."""
         self.named.add(event)
         legs = [r for r in self.ledger.rows if r.event == event]
         paid = next(r for r in legs if not self.ledger.accounts[r.account].card)
         card = next(r for r in legs if self.ledger.accounts[r.account].card)
-        for source in self.ledger.statements:
-            statement_id = self.household.uploads.get(source.id)
-            if statement_id is None or source.account != paid.account:
-                continue
-            for row in self.household.get(f"/statements/{statement_id}/review")["transactions"]:
-                if row["description"] == paid.text and Decimal(row["amount"]) == abs(paid.amount):
-                    body = {
-                        "intent": "card_repayment",
-                        "counter_account_id": self.household.account_ids[card.account],
-                        "rationale": "Statement review",
-                    }
-                    path = f"/reconciliation/unmatched/{row['id']}/reviewed-dispositions"
-                    return self._answer(self.client.post(path, json=body))
-        return False, "no uploaded statement holds the row"
+        line = {"amount": str(abs(paid.amount)), "currency": self.ledger.accounts[paid.account].currency}
+        entry = {
+            "entry_date": paid.day.isoformat(),
+            "memo": paid.text,
+            "lines": [
+                line | {"account_id": self.household.account_ids[card.account], "direction": "DEBIT"},
+                line | {"account_id": self.household.account_ids[paid.account], "direction": "CREDIT"},
+            ],
+        }
+        typed = self.client.post("/journal-entries", json=entry)
+        if not typed.is_success:
+            return self._answer(typed)
+        return self._answer(self.client.post(f"/journal-entries/{typed.json()['id']}/postings"))
 
     def _turn_off(self, setting: str) -> tuple[bool, str]:
         return self._answer(self.client.patch("/users/me/settings", json={setting: False}))

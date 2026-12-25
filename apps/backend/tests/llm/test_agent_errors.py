@@ -12,7 +12,6 @@ import pickle
 import httpx2
 import pytest
 from infra2_sdk.llm import DecodingSpec
-from tests._support.llm_replay import allow_vcr_model_requests
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelHTTPError,
@@ -27,10 +26,11 @@ import src.llm.extension.agent as agent_module
 from src.config import settings
 from src.llm import LLMError, ModelCallFailed, ModelFailureKind, estimate_tokens
 from src.llm.extension.agent import CallSite, complete_text, iterate_text
+from tests._support.llm_replay import allow_vcr_model_requests
 
 pytestmark = pytest.mark.no_db
 
-SITE = CallSite.RECONCILIATION_SEMANTIC_SCORE
+SITE = CallSite.BOOK_PAYERS
 DECODING = DecodingSpec(decoding_version="test.v1", thinking=False, timeout=5.0)
 CHUNK = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.3-flash"}
 

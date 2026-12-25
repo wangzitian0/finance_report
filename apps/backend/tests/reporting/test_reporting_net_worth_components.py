@@ -5,23 +5,19 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import TransactionDirection
-from src.reconciliation import ClassificationStatus, RuleType
-from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
-from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
+from src.extraction.orm.layer2 import AssetType, AtomicPosition
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.portfolio.orm.portfolio import (
     CostBasisMethod,
     ManagedPosition,
     PositionStatus,
 )
-from src.ledger import AccountType
-from src.ledger.orm.account import Account
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass, ValuationService
 from src.pricing.orm.market_data import FxRate
 from src.reporting import (
     ReportError,
     generate_balance_sheet,
-    generate_income_statement,
     get_net_worth_allocation_schedule,
 )
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_valuations
@@ -345,66 +341,6 @@ async def test_retirement_and_benefit_assets_and_allocation(db: AsyncSession, te
         rows["cash", "liquid", "SGD"]["source_line_count"],
         rows["public_equity", "liquid", "SGD"]["source_line_count"],
     ) == (Decimal("10.68"), 2, 2)
-
-
-async def test_income_statement_includes_applied_classification_breakdown(db: AsyncSession, test_user) -> None:
-    rep_date = date(2025, 3, 31)
-    [income] = await seed_accounts(db, test_user.id, ("Salary", AccountType.INCOME))
-    atomic = AtomicTransaction(
-        user_id=test_user.id,
-        txn_date=rep_date,
-        amount=Decimal("1000.00"),
-        direction=TransactionDirection.IN,
-        description="Monthly salary",
-        currency="SGD",
-        dedup_hash=f"cls-{uuid4()}",
-        source_documents=[],
-    )
-    rule = ClassificationRule(
-        user_id=test_user.id,
-        version_number=1,
-        effective_date=rep_date,
-        rule_name=f"Salary rule {uuid4()}",
-        rule_type=RuleType.ML_MODEL,
-        rule_config={},
-        default_account_id=income.id,
-        is_active=False,
-        created_by=test_user.id,
-    )
-    db.add_all([atomic, rule])
-    await db.flush()
-    db.add(
-        TransactionClassification(
-            atomic_txn_id=atomic.id,
-            rule_version_id=rule.id,
-            account_id=income.id,
-            tags={"accepted_by_user": True},
-            confidence_score=95,
-            status=ClassificationStatus.APPLIED,
-        )
-    )
-    await db.commit()
-    assert (await generate_income_statement(db, test_user.id, start_date=rep_date, end_date=rep_date, currency="SGD"))[
-        "classification_breakdown"
-    ] == [{"account_name": "Salary", "account_type": "INCOME", "classified_count": 1, "avg_confidence": 95.0}]
-
-    from unittest.mock import AsyncMock
-
-    from sqlalchemy.exc import OperationalError
-
-    from src.platform import ServiceUnavailableError
-    from src.reporting.extension.income_statement import _load_classification_breakdown
-
-    broken_db = AsyncMock()
-    broken_db.execute.side_effect = OperationalError("stmt", {}, Exception("db down"))
-    with pytest.raises(ServiceUnavailableError, match="Report database query failed"):
-        await _load_classification_breakdown(
-            broken_db,
-            user_id=test_user.id,
-            account_types=(AccountType.INCOME, AccountType.EXPENSE),
-            start_date=rep_date,
-            end_date=rep_date,
-        )
 
 
 async def test_1cent_cliff_removed_and_offline_inverse_fx_resolves_without_network(

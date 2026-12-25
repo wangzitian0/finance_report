@@ -12,8 +12,9 @@ const row = (id: string, description: string, to_confirm: boolean): BankStatemen
   amount: "20.00",
   direction: "OUT",
   currency: "SGD",
-  confidence_tier: "HIGH",
   to_confirm,
+  created_at: "",
+  updated_at: "",
 });
 
 describe("rows that nobody is sure of", () => {

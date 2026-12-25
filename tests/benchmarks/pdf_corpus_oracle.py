@@ -1260,7 +1260,6 @@ def run_live_pdf_statement_verification(
             approval_body = {
                 "account_id": acc_id,
                 "create_account_if_missing": True,
-                "auto_fill_default_categories": True,
             }
             review = client.get(f"/api/statements/{stmt_id}/review")
             if review.status_code == 200 and review.json().get("source_result_digest"):

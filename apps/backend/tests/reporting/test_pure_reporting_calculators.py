@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from src import reporting as reporting_service
+from src.audit import normalize_currency_code
 from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_prompt
 from src.ledger import (
     AccountType,
@@ -12,7 +13,6 @@ from src.ledger import (
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalLine
-from src.reconciliation import RECONCILIATION_SEMANTIC_PROMPT, build_reconciliation_prompt
 from src.reporting import ReportError
 from src.reporting.base.balance_sheet_calculator import (
     calculate_balance_sheet_equation,
@@ -35,7 +35,6 @@ from src.reporting.extension.reporting_calc import (
     _signed_amount,
     resolve_line_currency,
 )
-from src.audit import normalize_currency_code
 
 pytestmark = pytest.mark.no_db
 
@@ -374,13 +373,8 @@ def test_annualized_income_totals_and_resolve_line_currency() -> None:
     assert resolve_line_currency(line_none, acct_none, base_currency="sgd") == "SGD"
 
 
-def test_prompts_csv_mapping_and_reconciliation() -> None:
+def test_prompts_csv_mapping() -> None:
     prompt = build_csv_mapping_prompt(["Date", "Description", "Amount"], [["2025-01-15", "Coffee Shop", "25.00"]])
     assert "Date | Description | Amount" in prompt and "Coffee Shop" in prompt and "Return your JSON mapping" in prompt
     capped = build_csv_mapping_prompt(["Date", "Desc"], [["row", "row"] for _ in range(10)])
     assert capped.count("row | row") == 5
-    recon = build_reconciliation_prompt(
-        txn_description="SALARY ACME CORP", entry_memo="Monthly payroll", date_diff_days=2, amount_match_pct=99.5
-    )
-    assert all(tok in recon for tok in ("SALARY ACME CORP", "Monthly payroll", "2 days apart", "similarity_score"))
-    assert all(band in RECONCILIATION_SEMANTIC_PROMPT for band in ("90-100", "70-89", "50-69", "0-49"))

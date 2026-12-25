@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import date
-from functools import partial
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -36,13 +35,12 @@ from src.schemas.extraction import (
 router = APIRouter()
 
 
-def _approval_response(statement: StatementSummaryView, created_count: int) -> Stage1ApprovalResponse:
+def _approval_response(statement: StatementSummaryView) -> Stage1ApprovalResponse:
     return Stage1ApprovalResponse(
         id=statement.id,
         account_id=statement.account_id,
         status=statement.status,
         validation_error=statement.validation_error,
-        journal_entries_created=created_count,
     )
 
 
@@ -166,7 +164,6 @@ async def get_statement_for_review(statement_id: UUID, ctx: ReadCtx) -> Statemen
         statement,
         uploaded_document,
         transactions,
-        suggestions=await _pkg.classification_suggestions(db, row_ids) if row_ids else {},
         to_confirm=await _pkg._to_confirm(db, user_id, row_ids),
     )
     source_missing_facts = list(source_result.missing_required_facts) if source_result is not None else []
@@ -244,34 +241,24 @@ async def approve_statement_stage1(
         raise PreconditionFailedError(
             "Approve must name the extraction result that you reviewed. Send expected_source_result_digest."
         )
-    preloaded_account: Any | None = None
     dependencies = _pkg.compose_statement_posting_dependencies()
     if request and request.account_id is not None:
         await _pkg.assign_statement_account(db, statement, request.account_id, by_person=True)
-        preloaded_account = await _pkg.resolve_statement_posting_account(db, statement, user_id)
+        await _pkg.resolve_statement_posting_account(db, statement, user_id)
     elif request and request.create_account_if_missing and not statement.account_id:
-        preloaded_account = await _pkg.create_statement_account_from_confirmation(
+        await _pkg.create_statement_account_from_confirmation(
             db, statement, user_id, settle_accounts=dependencies.settle_accounts
         )
     elif not statement.account_id:
-        preloaded_account = await _pkg.resolve_statement_posting_account(db, statement, user_id)
-    outcome = await _pkg.approve_statement_workflow(
+        await _pkg.resolve_statement_posting_account(db, statement, user_id)
+    await _pkg.approve_statement_workflow(
         db,
         statement_id,
         user_id,
         dependencies=dependencies,
-        preloaded_bank_account=preloaded_account,
-        base_currency=await ctx.get_base_currency(),
         expected_source_result_digest=request.expected_source_result_digest if request else None,
-        fill_default_categories=(
-            partial(_pkg.auto_fill_default_statement_dispositions, db, statement, user_id)
-            if request and request.auto_fill_default_categories and dependencies.rebuild_book is None
-            else None
-        ),
     )
-
-    created_count = _pkg._posting_count_or_conflict(outcome)
-    return _approval_response(statement, created_count)
+    return _approval_response(statement)
 
 
 @router.post("/{statement_id}/rejections", response_model=BankStatementResponse)

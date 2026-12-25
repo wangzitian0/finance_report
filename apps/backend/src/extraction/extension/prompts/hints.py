@@ -7,7 +7,6 @@ the header or the end line changes both prompts, so it needs a new template vers
 """
 
 import json
-from collections.abc import Mapping, Sequence
 
 from src.audit import canonical_json_digest
 from src.extraction.base.types import RunHints
@@ -42,20 +41,10 @@ def hints_block(hints: RunHints | None, purpose: str) -> str:
     return "".join(lines)
 
 
-def run_prompt_digest(
-    template_version: str,
-    model: str | None,
-    hints: RunHints,
-    *,
-    few_shot_examples: Sequence[Mapping[str, object]] = (),
-    own_accounts: Sequence[Mapping[str, str]] = (),
-    category_table: str = "",
-) -> str:
-    """Return the SHA-256 of canonical JSON for template_version, model, hints, and optional context inputs.
+def run_prompt_digest(template_version: str, model: str | None, hints: RunHints) -> str:
+    """Return the SHA-256 of canonical JSON for template_version, model and hints.
 
-    The inputs match the persisted run inputs and, on classify runs, the few-shot examples, the user's own accounts
-    as the prompt holds them and the rendered category table, so a change of any of them asks the model again. The final prompt also depends on the other run inputs, such as the
-    institution, which the digest does not name.
+    The final prompt also depends on the other run inputs, such as the institution, which the digest does not name.
     """
     hints_dump = hints.model_dump(mode="json")
     if not hints_dump.get("target_pages"):
@@ -65,10 +54,4 @@ def run_prompt_digest(
         "model": model,
         "hints": hints_dump,
     }
-    if few_shot_examples:
-        payload["few_shot_examples"] = [dict(example) for example in few_shot_examples]
-    if own_accounts:
-        payload["own_accounts"] = [dict(account) for account in own_accounts]
-    if category_table:
-        payload["category_table"] = category_table
     return canonical_json_digest(payload)

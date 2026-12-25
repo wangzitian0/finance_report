@@ -22,7 +22,7 @@ from tests.reporting._report_fixtures import make_entry, seed_accounts
             True,
             False,
             EquationDiagnosticCategory.FX_ROUNDING_DRIFT,
-            "POST /reconciliation/adjustments",
+            "journal entry",
             "revaluation",
         ),
         (Decimal("12.50"), 0, True, False, EquationDiagnosticCategory.UNKNOWN_DISCREPANCY, None, None),

@@ -45,35 +45,15 @@ from src.audit.money import Currency, InvalidCurrencyError
 
 from src.observability import get_logger
 
-from src.platform import BaseAppException
-
 
 logger = get_logger(__name__)
 
 
 __all__ = [
     "UNRESOLVED_PLACEHOLDER",
-    "CurrencyUnresolvedError",
     "ResolvedCurrency",
     "resolve_ingest_currency",
 ]
-
-
-class CurrencyUnresolvedError(BaseAppException, ValueError):
-    """A transaction whose currency was never human-confirmed was promoted.
-
-
-
-    Subclasses ``BaseAppException`` so the global handler returns a structured 409
-
-    to API callers (the promotion routers don't catch ``ValueError``), and
-
-    ``ValueError`` so existing ``except ValueError`` callers still match.
-
-    """
-
-    def __init__(self, message: str) -> None:
-        super().__init__(error_id="currency_unresolved", message=message, status_code=409)
 
 
 @dataclass(frozen=True)

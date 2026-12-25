@@ -1,19 +1,14 @@
-"""Trust hierarchy helpers for journal entry source_type.
+"""The provenance vocabulary of a journal entry: ``source_type``.
 
-This module also *owns* :class:`JournalEntrySourceType` — the provenance/trust
-vocabulary the hierarchy ranks (moved here from ``src/models/journal.py`` in
-#1675 D5). ``audit`` (L1 infra) can never import upward into ``ledger`` (L3
-domain), so the vocabulary lives with its trust policy and the ledger ORM
-imports it downward (``from src.audit import JournalEntrySourceType``). The
-helpers accept any journal-entry-shaped object structurally (see
-:class:`SourceTypedEntry`) rather than importing the ledger ORM class.
+:class:`JournalEntrySourceType` moved here from ``src/models/journal.py`` in #1675 D5. ``audit`` (L1 infra) can never
+import upward into ``ledger`` (L3 domain), so the vocabulary lives here and the ledger ORM imports it downward
+(``from src.audit import JournalEntrySourceType``).
 """
 
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterable
-from typing import Any, Literal, Protocol
+from typing import Literal
 
 DataProvenance = Literal["imported", "manual", "derived"]
 
@@ -34,113 +29,16 @@ class JournalEntrySourceType(str, enum.Enum):
     BOOK = "book"
 
 
-class SourceTypedEntry(Protocol):
-    """Structural stand-in for ``ledger``'s ``JournalEntry`` ORM class.
-
-    audit sits below ledger in the layer topology, so these helpers depend on
-    the *shape* they need (a mutable ``source_type`` plus an ``id`` tiebreak
-    key), never on the ORM class itself.
-    """
-
-    source_type: Any
-    id: Any
-
-
-class SourceTypeDowngradeError(ValueError):
-    """Raised when a source_type transition would reduce trust."""
-
-
-TRUST_RANK: dict[JournalEntrySourceType, int] = {
-    JournalEntrySourceType.AUTO_PARSED: 1,
-    JournalEntrySourceType.AUTO_MATCHED: 2,
-    JournalEntrySourceType.USER_CONFIRMED: 3,
-    JournalEntrySourceType.MANUAL: 4,
-}
-
 STATEMENT_SOURCE_TYPES: tuple[JournalEntrySourceType, ...] = (
     JournalEntrySourceType.AUTO_PARSED,
     JournalEntrySourceType.AUTO_MATCHED,
     JournalEntrySourceType.USER_CONFIRMED,
 )
 
-USER_DATA_SOURCE_TYPES: tuple[JournalEntrySourceType, ...] = (
-    JournalEntrySourceType.AUTO_PARSED,
-    JournalEntrySourceType.AUTO_MATCHED,
-    JournalEntrySourceType.USER_CONFIRMED,
-    JournalEntrySourceType.MANUAL,
-)
-
 
 def normalize_source_type(source_type: JournalEntrySourceType | str | None) -> JournalEntrySourceType:
-    """Normalize source types to the current hierarchy values."""
+    """Normalize a source type to the current values."""
     if source_type is None:
         return JournalEntrySourceType.MANUAL
     value = source_type.value if isinstance(source_type, JournalEntrySourceType) else str(source_type)
     return JournalEntrySourceType(value)
-
-
-def source_type_rank(source_type: JournalEntrySourceType | str | None) -> int:
-    """Return the trust rank for a source type."""
-    try:
-        normalized = normalize_source_type(source_type)
-    except ValueError:
-        return 0
-    return TRUST_RANK.get(normalized, 0)
-
-
-def is_user_data_source_type(source_type: JournalEntrySourceType | str | None) -> bool:
-    """Return True when source_type participates in the no-downgrade hierarchy."""
-    try:
-        normalized = normalize_source_type(source_type)
-    except ValueError:
-        return False
-    return normalized in USER_DATA_SOURCE_TYPES
-
-
-def statement_source_values() -> list[str]:
-    """Return source_type DB values that represent statement-derived entries."""
-    return [source_type.value for source_type in STATEMENT_SOURCE_TYPES]
-
-
-def promote_entry_source_type(
-    entry: SourceTypedEntry,
-    target: JournalEntrySourceType | str,
-    *,
-    preserve_higher: bool = True,
-) -> bool:
-    """Promote an entry source_type without silently downgrading trust.
-
-    Returns True when the entry source_type changed. If preserve_higher is
-    False, lower-rank transitions raise SourceTypeDowngradeError.
-    """
-    current = normalize_source_type(entry.source_type)
-    target_type = normalize_source_type(target)
-
-    if not is_user_data_source_type(current) or not is_user_data_source_type(target_type):
-        return False
-
-    current_rank = source_type_rank(current)
-    target_rank = source_type_rank(target_type)
-    if target_rank < current_rank:
-        if preserve_higher:
-            return False
-        raise SourceTypeDowngradeError(f"Cannot downgrade source_type from {current.value} to {target_type.value}")
-
-    if entry.source_type != target_type:
-        entry.source_type = target_type
-        return True
-    return False
-
-
-def promote_entries_source_type(
-    entries: Iterable[SourceTypedEntry],
-    target: JournalEntrySourceType | str,
-) -> None:
-    """Promote all eligible entries to target, preserving higher-trust values."""
-    for entry in entries:
-        promote_entry_source_type(entry, target)
-
-
-def source_type_tiebreak_key(entry: SourceTypedEntry) -> tuple[int, Any]:
-    """Sort key component for source-aware candidate selection."""
-    return (source_type_rank(entry.source_type), entry.id)

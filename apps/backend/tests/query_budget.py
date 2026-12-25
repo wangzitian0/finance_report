@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator
@@ -7,15 +8,15 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
+
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.audit import JournalEntrySourceType
 from src.extraction import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
 from src.extraction.orm.layer1 import UploadedDocument
-from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.ledger import (
@@ -26,8 +27,14 @@ from src.ledger import (
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
-from src.reconciliation import ReconciliationStatus
-from src.reconciliation.orm.reconciliation import ReconciliationMatch
+from src.old_tables import (
+    ClassificationRule,
+    ClassificationStatus,
+    ReconciliationMatch,
+    ReconciliationStatus,
+    RuleType,
+    TransactionClassification,
+)
 
 SCAN_NODE_TYPES = frozenset({"Seq Scan", "Index Scan", "Index Only Scan", "Bitmap Heap Scan"})
 FIRST_DAY = date(2026, 1, 1)

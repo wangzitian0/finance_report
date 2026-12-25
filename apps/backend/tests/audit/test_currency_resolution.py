@@ -1,18 +1,12 @@
 from __future__ import annotations
 
-from datetime import date
-from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 
-from src.audit.money import Currency, InvalidCurrencyError
 from src.extraction.extension.currency_resolution import (
     UNRESOLVED_PLACEHOLDER,
-    CurrencyUnresolvedError,
     resolve_ingest_currency,
 )
-from src.extraction.extension.review_queue import create_entry_from_txn
 
 pytestmark = pytest.mark.no_db
 
@@ -36,21 +30,3 @@ def test_resolve_ingest_currency(candidates, expected_code: str, expected_unreso
     assert (resolved.code, resolved.unresolved) == (expected_code, expected_unresolved) and (
         not expected_unresolved or resolved.code != "SGD"
     )
-
-
-@pytest.mark.parametrize(("unresolved", "currency"), [(True, UNRESOLVED_PLACEHOLDER), (False, "USD")])
-async def test_placeholder_and_promotion_guard(unresolved: bool, currency: str) -> None:
-    with pytest.raises(InvalidCurrencyError):
-        Currency(UNRESOLVED_PLACEHOLDER)
-    user_id = uuid4()
-    txn = SimpleNamespace(
-        id=uuid4(),
-        user_id=user_id,
-        currency_unresolved=unresolved,
-        currency=currency,
-        txn_date=date(2024, 1, 1),
-        source_documents=[],
-    )
-    with pytest.raises(CurrencyUnresolvedError if unresolved else Exception) as exc_info:
-        await create_entry_from_txn(None, txn, user_id=user_id, base_currency="SGD")
-    assert unresolved or not isinstance(exc_info.value, CurrencyUnresolvedError)

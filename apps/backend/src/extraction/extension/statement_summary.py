@@ -1,7 +1,6 @@
 """DWD custody-account resolution ( PR-B).
 
-``resolve_custody_account_id`` is the DWD-native lookup the reconciliation
-transfer-detection path uses: given a Layer-2 ``AtomicTransaction``, resolve its
+``resolve_custody_account_id`` is the DWD-native lookup: given a Layer-2 ``AtomicTransaction``, resolve its
 custody account from the ``StatementSummary`` conform via the source document.
 
 The ``StatementSummary`` conform is now written directly by the ingestion pipeline
@@ -25,11 +24,9 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType
-from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids
+from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.extension.statement_validation import pending_stage1_review_filter
 from src.extraction.orm.layer1 import UploadedDocument
-from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.platform import paginate
 
@@ -47,51 +44,6 @@ class StatementEventSource:
     created_at: datetime
     updated_at: datetime | None
     stage1_reviewed_at: datetime | None
-
-
-async def resolve_custody_account_id(db: AsyncSession, atomic_txn: AtomicTransaction) -> UUID | None:
-    """Resolve the custody account for a Layer-2 atomic transaction via the conform.
-
-    Walks ``atomic_transaction_source_documents -> UploadedDocument -> StatementSummary``
-    (with N-1 JSONB fallback) and returns the confirmed custody ``account_id`` of the
-    **first** source document (in source-document order) that has one. Returns ``None``
-    when no source statement has a confirmed custody account.
-    """
-    doc_ids = await list_atomic_txn_source_document_ids(db, atomic_txn, doc_type=DocumentType.BANK_STATEMENT.value)
-    if not doc_ids:
-        return None
-
-    # doc_id -> file_hash for the source documents.
-    doc_hash_rows = (
-        await db.execute(
-            select(UploadedDocument.id, UploadedDocument.file_hash).where(
-                UploadedDocument.user_id == atomic_txn.user_id,
-                UploadedDocument.id.in_(doc_ids),
-            )
-        )
-    ).all()
-    hash_by_doc_id = {doc_id: file_hash for doc_id, file_hash in doc_hash_rows}
-    if not hash_by_doc_id:
-        return None
-
-    # file_hash -> confirmed custody account.
-    account_rows = (
-        await db.execute(
-            select(StatementSummary.file_hash, StatementSummary.account_id).where(
-                StatementSummary.user_id == atomic_txn.user_id,
-                StatementSummary.file_hash.in_(hash_by_doc_id.values()),
-                StatementSummary.account_id.isnot(None),
-            )
-        )
-    ).all()
-    account_by_hash = {file_hash: account_id for file_hash, account_id in account_rows}
-
-    # Preserve source-document order: first source with a confirmed account wins.
-    for doc_id in doc_ids:
-        account_id = account_by_hash.get(hash_by_doc_id.get(doc_id))
-        if account_id is not None:
-            return account_id
-    return None
 
 
 async def get_statement_event_sources(db: AsyncSession, user_id: UUID) -> list[StatementEventSource]:

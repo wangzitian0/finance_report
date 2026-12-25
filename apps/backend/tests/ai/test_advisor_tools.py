@@ -13,13 +13,13 @@ from infra2_sdk.llm import DecodingSpec
 from pydantic_ai.models.test import TestModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.advisor import AIAdvisorService, AdvisorToolDeps, build_advisor_tools
+from src.advisor import AdvisorToolDeps, AIAdvisorService, build_advisor_tools
 from src.advisor.extension.tools import (
     get_balance_sheet,
     get_cash_flow,
+    get_category_status,
     get_income_statement,
     get_portfolio_holdings,
-    get_reconciliation_status,
     get_statements_overview,
 )
 from src.extraction import BankStatementStatus
@@ -141,8 +141,8 @@ async def test_advisor_tools_enforce_user_scope_redaction_and_read_all_six_tools
     assert "SECRET FOREIGN BANK" not in json.dumps(stmts)
     assert "4111222233334444" not in json.dumps(stmts)
 
-    rec = json.loads(await get_reconciliation_status(ctx))  # type: ignore[arg-type]
-    assert "total_transactions" in rec
+    categories = json.loads(await get_category_status(ctx))  # type: ignore[arg-type]
+    assert categories == {"movements": 0, "to_confirm": 0}
 
 
 async def test_iterate_text_executes_advisor_tools_with_test_model(db: AsyncSession, test_user, monkeypatch) -> None:

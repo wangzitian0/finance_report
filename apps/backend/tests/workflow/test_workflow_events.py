@@ -11,7 +11,6 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tests.query_budget import capture_sql
 
 import src.workflow.extension.events as workflow_events
 from src.extraction import BankStatementStatus, DocumentType, Stage1Status, StatementEventSource
@@ -30,7 +29,6 @@ from src.workflow import (
     WorkflowReportReadinessState,
     WorkflowSessionStatus,
 )
-from src.workflow.orm.models import WorkflowEvent, WorkflowSession
 from src.workflow.extension.builders import build_review_rejected_event_payload
 from src.workflow.extension.events import (
     _apply_or_insert_event,
@@ -46,7 +44,8 @@ from src.workflow.extension.events import (
     sync_workflow_events_for_user,
     update_workflow_event_status,
 )
-from tests.factories import AtomicTransactionFactory, ReconciliationMatchFactory
+from src.workflow.orm.models import WorkflowEvent, WorkflowSession
+from tests.query_budget import capture_sql
 
 
 @pytest.fixture(autouse=True)
@@ -514,15 +513,15 @@ async def test_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
 
     current = {
         "state": "blocked",
-        "action_href": "/reconciliation?tab=review-queue",
+        "action_href": "/audit",
         "blocking_count": 3,
         "blockers": [
             {
-                "code": "reconciliation_blocked",
-                "label": "Reconciliation blockers",
+                "code": "transactions_to_confirm",
+                "label": "Money to confirm",
                 "count": 2,
-                "reason": "Pending reconciliation.",
-                "action_href": "/reconciliation?tab=review-queue",
+                "reason": "Nobody knows what this money was.",
+                "action_href": "/audit",
             },
             {
                 "code": "processing_account_unresolved",
@@ -545,7 +544,7 @@ async def test_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
                         [WorkflowEventFamily.RECONCILIATION_BLOCKED, WorkflowEventFamily.REPORT_BLOCKED]
                     ),
                 )
-                .order_by(WorkflowEvent.family)
+                .order_by(WorkflowEvent.action_href)
             )
         )
         .scalars()
@@ -553,8 +552,8 @@ async def test_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
     )
     assert [(e.family, e.action_href, e.source_type, e.severity, e.report_impact) for e in events] == [
         (
-            WorkflowEventFamily.RECONCILIATION_BLOCKED,
-            "/reconciliation?tab=review-queue",
+            WorkflowEventFamily.REPORT_BLOCKED,
+            "/audit",
             "readiness_blocker",
             WorkflowEventSeverity.BLOCKED,
             WorkflowReportImpact.BLOCKED,
@@ -596,7 +595,7 @@ async def test_sync_uses_bounded_workflow_event_lookup(db, db_engine, test_user)
     assert len(stmts) <= 3 and "source_id in (" in stmts[0]
 
 
-async def test_badge_aggregate_and_pending_recon(db, db_engine, test_user) -> None:
+async def test_badge_aggregate_and_stored_events_of_the_old_review(db, db_engine, test_user) -> None:
     await _seed_workflow_event(
         db,
         user_id=test_user.id,
@@ -628,27 +627,26 @@ async def test_badge_aggregate_and_pending_recon(db, db_engine, test_user) -> No
     ]
     assert (status.primary_state.value, len(count_q), len(rep_q)) == ("needs_action", 1, 1)
 
-    atomic_txn = await AtomicTransactionFactory.create_async(db, user_id=test_user.id)
-    await ReconciliationMatchFactory.create_async(db, atomic_txn_id=atomic_txn.id, journal_entry_ids=[])
+    stored = await _seed_workflow_event(
+        db,
+        user_id=test_user.id,
+        payload=WorkflowEventCreate(
+            occurred_at=datetime.now(UTC),
+            family=WorkflowEventFamily.RECONCILIATION_BLOCKED,
+            severity=WorkflowEventSeverity.BLOCKED,
+            title="Review required",
+            summary="An event that an earlier release stored.",
+            source_type="reconciliation",
+            source_id=uuid4(),
+            action_href="/audit",
+            report_impact=WorkflowReportImpact.BLOCKED,
+            dedupe_key="reconciliation:pending-review",
+        ),
+    )
     await db.commit()
     await sync_workflow_events_for_user(db, user_id=test_user.id, base_currency="SGD")
-    recon = [
-        e
-        for e in await list_workflow_events(db, user_id=test_user.id)
-        if e.family == WorkflowEventFamily.RECONCILIATION_BLOCKED
-    ]
-    await sync_workflow_events_for_user(db, user_id=test_user.id, base_currency="SGD")
-    recon2 = [
-        e
-        for e in await list_workflow_events(db, user_id=test_user.id)
-        if e.family == WorkflowEventFamily.RECONCILIATION_BLOCKED
-    ]
-    assert (len(recon), recon[0].action_href, len(recon2), recon2[0].id) == (
-        1,
-        "/reconciliation?tab=review-queue",
-        1,
-        recon[0].id,
-    )
+    await db.refresh(stored)
+    assert stored.status == WorkflowEventStatus.ARCHIVED
 
 
 async def test_concurrent_upsert_sync_and_duplicate_conflict_safe(db, db_engine, test_user) -> None:

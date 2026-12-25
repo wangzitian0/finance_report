@@ -184,7 +184,7 @@ PERSONAL_REPORT_PACKAGE_CONTRACT: dict = {
             has_blocking=True,
         ),
         _sec("notes", "Notes & Disclosures", "reporting", "package", [], has_blocking=True),
-        _sec("traceability_appendix", "Traceability Appendix", "reconciliation", "package", [], has_blocking=True),
+        _sec("traceability_appendix", "Traceability Appendix", "reporting", "package", [], has_blocking=True),
     ],
     "export_contract": {
         "formats": ["json", "csv"],
@@ -256,12 +256,12 @@ PERSONAL_REPORT_PACKAGE_NOTES: dict = {
         _note(
             "source-confidence-review",
             "Source Confidence and Review",
-            "reconciliation",
+            "book",
             "trusted_or_reviewed_source_state",
             "reviewed_journal_and_statement_links",
             ["balance_sheet", "income_statement", "cash_flow"],
-            "Report totals depend on posted or reconciled journal entries and reviewed source "
-            "documents; unresolved extraction or reconciliation checks remain outside trusted totals.",
+            "Report totals add up the posted journal entries of approved statements and of entries typed by hand; "
+            "a statement that waits for review is outside the trusted totals.",
         ),
         _note(
             "restricted-asset-treatment",
@@ -394,7 +394,7 @@ PERSONAL_REPORT_PACKAGE_TRACEABILITY: dict = {
             "Duplicate source coverage",
             ["balance_sheet", "cash_flow"],
             "exclude_or_disclose_duplicate_source",
-            "Preserve duplicate detection and reconciliation state so the same source is not counted twice.",
+            "A payment that two files list is counted once.",
         ),
         _warn(
             "overlapping_statement_period",

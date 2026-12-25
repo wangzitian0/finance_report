@@ -8,7 +8,7 @@
 # purchase is negative and a repayment is positive, and a negative balance is debt.
 # category: what a model that reads the row correctly answers. The run stubs the model with it.
 # unanswered: true for a row that no reader can name. The stubbed model gives no answer for it, so the
-# row stays without a category and approving its statement takes the page's Auto-Fill. category is
+# row stays without a category and is booked to confirm. category is
 # still what the row is in the household's books.
 # Amounts are quoted: the loader refuses a YAML number, which would be a float.
 

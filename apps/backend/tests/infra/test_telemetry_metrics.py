@@ -141,6 +141,7 @@ async def test_red_metrics_record_low_cardinality_labels(monkeypatch) -> None:
     from httpx import ASGITransport, AsyncClient
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
     from src import main as main_module
 
     reader = InMemoryMetricReader()
@@ -212,16 +213,8 @@ def test_endpoints_gauges_and_record_metrics(monkeypatch) -> None:
     ) == ([7], [3], [1])
 
     telemetry_metrics.record_statement_parse_outcome(outcome="success", parser="csv")
-    telemetry_metrics.record_reconciliation_match_outcome(outcome="accepted")
-    telemetry_metrics.record_statement_classification_outcome(outcome="failed")
-    telemetry_metrics.record_statement_classification_outcome(outcome="classified")
     telemetry_metrics.record_rate_limit_rejected(scope="global_api")
     assert meter.counters["finance.statement_parse.outcome"].add_calls == [(1, {"outcome": "success", "parser": "csv"})]
-    assert meter.counters["finance.reconciliation.match.outcome"].add_calls == [(1, {"outcome": "accepted"})]
-    assert meter.counters["finance.statement_classification.outcome"].add_calls == [
-        (1, {"outcome": "failed"}),
-        (1, {"outcome": "classified"}),
-    ]
     assert (
         meter.counters["finance.rate_limit.rejected"].add_calls == [(1, {"scope": "global_api"})]
         and "finance.confidence_north_star" not in meter.histograms
@@ -334,17 +327,12 @@ def test_record_core_loop_degraded_allowlist_and_priming(monkeypatch) -> None:
 
 
 async def test_low_confidence_proportion_unit_stage_emissions_and_counter_priming(monkeypatch) -> None:
-    from contextlib import asynccontextmanager
-    from decimal import Decimal
-    from opentelemetry import metrics as otel_metrics
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
     from src.extraction import BankStatementStatus
-    from src.extraction.extension import statement_classification_run, statement_parsing
+    from src.extraction.extension import statement_parsing
     from src.extraction.orm.statement_summary import StatementSummary
-    from src.reconciliation.extension import correction_loop
-    from src.reconciliation.extension.transaction_classification import ClassificationOutcome, ClassificationPlan
 
     # 1. Verify unit="1" on both real OpenTelemetry MeterProvider and fake meter.
     reader = InMemoryMetricReader()
@@ -360,13 +348,11 @@ async def test_low_confidence_proportion_unit_stage_emissions_and_counter_primin
     meter = _enable_otel(monkeypatch)
     assert meter.histogram_units["finance.correction_loop.low_confidence_proportion"] == "1"
 
-    # 2. Verify all 11 counters route through _add_counter zero-priming.
+    # 2. Verify all counters route through _add_counter zero-priming.
     meter = _enable_otel(monkeypatch)
     monkeypatch.setattr(telemetry_metrics, "flush_otel_metrics", lambda **_kw: None)
     telemetry_metrics.enable_series_priming(True)
     telemetry_metrics.record_statement_parse_outcome(outcome="success", parser="csv")
-    telemetry_metrics.record_statement_classification_outcome(outcome="classified")
-    telemetry_metrics.record_reconciliation_match_outcome(outcome="accepted")
     telemetry_metrics.record_rate_limit_rejected(scope="global_api")
     telemetry_metrics.record_llm_call_failure(call_site="test", kind="timeout")
     telemetry_metrics.record_async_parse_failure(error_type="RuntimeError")
@@ -383,7 +369,7 @@ async def test_low_confidence_proportion_unit_stage_emissions_and_counter_primin
         assert calls[0][0] == 0 and calls[1][0] == expected_nonzero.get(metric_name, 1)
         assert calls[0][1] == calls[1][1]
 
-    # 3. Verify non-zero low_confidence_proportion points across extraction, classification, and replay.
+    # 3. Verify non-zero low_confidence_proportion points of extraction.
     meter = _enable_otel(monkeypatch)
 
     # 3a. Extraction stage via handle_parse_failure (1.0) and _record_extraction_confidence_metrics (0.5).
@@ -408,71 +394,10 @@ async def test_low_confidence_proportion_unit_stage_emissions_and_counter_primin
         ]
     )
 
-    # 3b. Classification stage via _classify_in_phases (1 applied, 1 review, 1 tail, 1 fallback => 0.5).
-    class _FakeSession:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_exc):
-            return False
-
-        async def commit(self):
-            return None
-
-    class _FakePlan:
-        version = 2
-        policy = None
-        rows = ()
-        to_propose = ()
-        prior_answers = ()
-
-        def base_outcomes(self):
-            return [
-                ClassificationOutcome(atomic_txn_id=uuid4(), disposition="applied", policy_version=2),
-                ClassificationOutcome(atomic_txn_id=uuid4(), disposition="review", policy_version=2),
-                ClassificationOutcome(atomic_txn_id=uuid4(), disposition="tail", policy_version=2),
-                ClassificationOutcome(atomic_txn_id=uuid4(), disposition="fallback", policy_version=2),
-            ]
-
-    monkeypatch.setattr(
-        statement_classification_run,
-        "_plan",
-        AsyncMock(return_value=(None, [_FakePlan()], (), None)),
-    )
-    monkeypatch.setattr(statement_classification_run, "_beat", AsyncMock(return_value=None))
-    import src.reconciliation as reconciliation_pkg
-
-    monkeypatch.setattr(reconciliation_pkg, "settle_drafts", AsyncMock(return_value=None))
-    await statement_classification_run._classify_in_phases(
-        lambda: _FakeSession(),
-        uuid4(),
-        uuid4(),
-        uuid4(),
-        statement_classification_run.RunHints(),
-        None,
-    )
-
-    # 3c. Replay stage via CorrectionLoopService.replay (1 high, 1 low => 0.5).
-    svc = correction_loop.CorrectionLoopService()
-    monkeypatch.setattr(svc, "build_corpus", AsyncMock(return_value=[]))
-    monkeypatch.setattr(
-        correction_loop,
-        "list_statement_confidence_rows",
-        AsyncMock(
-            return_value=[
-                types.SimpleNamespace(status=BankStatementStatus.PARSED, confidence_score=90, balance_validated=True),
-                types.SimpleNamespace(status=BankStatementStatus.PARSED, confidence_score=45, balance_validated=False),
-            ]
-        ),
-    )
-    await svc.replay(AsyncMock(), uuid4())
-
     recorded = meter.histograms["finance.correction_loop.low_confidence_proportion"].record_calls
     assert recorded == [
         (1.0, {"source": "extraction"}),
         (0.5, {"source": "extraction"}),
-        (0.5, {"source": "classification"}),
-        (0.5, {"source": "replay"}),
     ]
     assert (2, {"tier": "low", "stage": "extraction"}) == (
         sum(
@@ -485,7 +410,3 @@ async def test_low_confidence_proportion_unit_stage_emissions_and_counter_primin
     assert (1, {"tier": "high", "stage": "extraction"}) in meter.counters[
         "finance.extraction.confidence_tier"
     ].add_calls
-    assert (2, {"tier": "low", "stage": "classification"}) in meter.counters[
-        "finance.extraction.confidence_tier"
-    ].add_calls
-    assert (1, {"tier": "low", "stage": "replay"}) in meter.counters["finance.extraction.confidence_tier"].add_calls

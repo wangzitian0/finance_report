@@ -155,22 +155,19 @@ class StatementIngestionUseCase:
             outcome.classify_run_id is not None or outcome.sibling_classify_run_ids
         ):
             del content
-            posted = 0
             for classify_id in ([outcome.classify_run_id] if outcome.classify_run_id is not None else []) + list(
                 outcome.sibling_classify_run_ids
             ):
-                posted += await execute_classify_run(
+                await execute_classify_run(
                     self.session_maker, run_id=classify_id, posting_dependencies=self.posting_dependencies
                 )
-            outcome = replace(outcome, auto_posted_count=posted)
         else:
             await self._ask_for_the_others(job.user_id)
         return outcome
 
     async def _ask_for_the_others(self, user_id: UUID) -> None:
         """The last file of an upload asks for the payers of all of them, also when it could not be read itself."""
-        if self.posting_dependencies.rebuild_book is not None:
-            await judge_new_payers(self.session_maker, user_id, self.posting_dependencies)
+        await judge_new_payers(self.session_maker, user_id, self.posting_dependencies)
 
     async def _attempt(self, job: ParseJob, content: bytes | None) -> StatementIngestionOutcome:
         return await _execute_statement_ingestion(

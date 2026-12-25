@@ -70,7 +70,7 @@ make clean                 # Clean local resources
 
 Local fast feedback is advisory. PR CI is the authoritative merge gate, and
 Staging and production provide deployed-environment proof. Use
-risk-triggered escalation for accounting, reconciliation, schema, API, shared
+risk-triggered escalation for accounting, book, schema, API, shared
 tooling, Docker, workflow, environment, or deploy changes; see
 `common/testing/ci-cd.md`.
 

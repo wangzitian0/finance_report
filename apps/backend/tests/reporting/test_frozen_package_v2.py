@@ -33,7 +33,6 @@ from src.schemas.reporting import PersonalReportPackageSnapshotResponse
 from tests.reporting._report_fixtures import (
     post_lines,
     seed_accounts,
-    seed_ready_package_state,
     seed_valuations,
 )
 
@@ -293,34 +292,3 @@ def _position(user_id: UUID, snapshot_date: date, asset_type: AssetType | None) 
         dedup_hash=f"untyped-{uuid4().hex}",
         source_documents={},
     )
-
-
-@pytest.mark.old_path
-async def test_a_statement_position_without_an_asset_type_keeps_the_package_untrusted(
-    client, db: AsyncSession, test_user, monkeypatch
-) -> None:
-    """Main blocked such a position through the matrix, also before the portfolio holds it."""
-    await seed_ready_package_state(db, test_user.id, monkeypatch)
-    period = {
-        "framework_id": "personal_us_gaap_like",
-        "start_date": "2026-06-01",
-        "end_date": "2026-06-30",
-        "as_of_date": "2026-06-30",
-        "currency": "SGD",
-    }
-    db.add(_position(test_user.id, date(2026, 6, 15), None))
-    await db.commit()
-
-    held = (await client.post("/reports/package/snapshots", json=period)).json()["document"]
-
-    assert (held["status"], held["readiness"]["state"]) == ("draft", "blocked")
-    [blocker] = held["readiness"]["blockers"]
-    assert (blocker["code"], blocker["count"]) == ("position_asset_type_missing", 1)
-    assert "NOTYPE" in blocker["reason"]
-
-    # A later statement that states the type clears it.
-    db.add(_position(test_user.id, date(2026, 6, 20), AssetType.STOCK))
-    await db.commit()
-
-    cleared = (await client.post("/reports/package/snapshots", json=period)).json()["document"]
-    assert "position_asset_type_missing" not in {b["code"] for b in cleared["readiness"]["blockers"]}

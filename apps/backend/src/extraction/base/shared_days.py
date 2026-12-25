@@ -8,12 +8,11 @@ list the same amounts on the same days.
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from itertools import combinations
 from uuid import UUID
 
 from src.audit import STATEMENT_BALANCE_TOLERANCE
@@ -37,14 +36,6 @@ class Listing:
     opening: Decimal
     closing: Decimal
     rows: tuple[ListedRow, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class RowsOfEqualEvents:
-    """Rows of one day and amount, by the statement that lists them, and how many events they are."""
-
-    row_ids_by_statement: tuple[tuple[UUID, ...], ...]
-    events: int
 
 
 _Key = tuple[date, Decimal]
@@ -112,90 +103,3 @@ def last_listing(first: Listing, second: Listing) -> Listing | None:
     if shared_events(first, second) is None:
         return None
     return max(first, second, key=lambda listing: (listing.end, sum(row.on == listing.end for row in listing.rows)))
-
-
-@dataclass(slots=True)
-class _Event:
-    row_ids: set[UUID]
-    # The numbers of the statements that list it.
-    on: set[int]
-
-
-def _events(rows: Mapping[int, Sequence[UUID]], shared: Mapping[tuple[int, int], int | None]) -> list[_Event]:
-    """Sort the rows of one day and amount into events.
-
-    ``shared`` says how many events two statements have in common, or ``None`` when nobody can tell. A row that is
-    stored once is one event on every statement that lists it. Two rows of one statement never are.
-    """
-    listed_on: dict[UUID, set[int]] = defaultdict(set)
-    for number, row_ids in rows.items():
-        for row_id in row_ids:
-            listed_on[row_id].add(number)
-    events = [_Event({row_id}, numbers) for row_id, numbers in listed_on.items()]
-
-    def in_common(one: int, other: int) -> int:
-        return sum(one in event.on and other in event.on for event in events)
-
-    def may_join(first: _Event, second: _Event) -> bool:
-        return first.on.isdisjoint(second.on) and all(
-            (most := shared[min(one, other), max(one, other)]) is None or in_common(one, other) < most
-            for one in first.on
-            for other in second.on
-        )
-
-    for one, other in combinations(sorted(rows), 2):
-        for _ in range((shared[one, other] or 0) - in_common(one, other)):
-            pair = max(
-                (
-                    (first, second)
-                    for first in events
-                    for second in events
-                    if one in first.on and other in second.on and may_join(first, second)
-                ),
-                # An event that more statements list leaves fewer choices for the next ones.
-                key=lambda pair: len(pair[0].on) + len(pair[1].on),
-                default=None,
-            )
-            if pair is None:
-                break
-            first, second = pair
-            first.row_ids |= second.row_ids
-            first.on |= second.on
-            events.remove(second)
-    return events
-
-
-def rows_of_equal_events(listings: Sequence[Listing]) -> list[RowsOfEqualEvents]:
-    """The rows of one account that are on several statements, each group with the number of its events.
-
-    The groups are the same for every order of the statements, and list the rows of the earliest statement first.
-    """
-    listings = sorted(listings, key=lambda listing: (listing.start, listing.end, str(listing.statement_id)))
-    rows: dict[_Key, dict[int, list[UUID]]] = defaultdict(lambda: defaultdict(list))
-    for number, listing in enumerate(listings):
-        for row in sorted(listing.rows, key=lambda row: str(row.row_id)):
-            rows[(row.on, row.amount)][number].append(row.row_id)
-    shared = {
-        (one, other): shared_events(first, second)
-        for (one, first), (other, second) in combinations(enumerate(listings), 2)
-    }
-
-    groups: list[RowsOfEqualEvents] = []
-    for key, of_key in rows.items():
-        in_common = {
-            pair: None if (counts := shared[pair]) is None else counts[key] for pair in combinations(sorted(of_key), 2)
-        }
-        events = _events(of_key, in_common)
-        stored_twice = [event.row_ids for event in events if len(event.row_ids) > 1]
-        if stored_twice:
-            repeated = set().union(*stored_twice)
-            groups.append(
-                RowsOfEqualEvents(
-                    tuple(
-                        tuple(row_id for row_id in row_ids if row_id in repeated)
-                        for _, row_ids in sorted(of_key.items())
-                    ),
-                    len(stored_twice),
-                )
-            )
-    return groups

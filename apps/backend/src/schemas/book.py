@@ -73,3 +73,8 @@ class BookRowListResponse(BaseModel):
 class JudgementRequest(BaseModel):
     about: str = Field(min_length=1, description='A payer of the list, or "event <event_id>" for one movement only.')
     category: Category | None = Field(description="null takes the word of the person back.")
+
+
+class BookStatsResponse(BaseModel):
+    movements: int
+    to_confirm: int

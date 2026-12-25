@@ -4,9 +4,7 @@ Journal entries are the core of double-entry bookkeeping. Every financial transa
 Every journal entry consists of: - **Header**: Date, memo, status - **Lines**: Individual debit/credit entries (minimum 2)
 ```mermaid flowchart LR  JE[Journal Entry<br/>Date: 2026-01-10<br/>Memo: January Salary]  JE --> L1[Line 1<br/>Debit: Checking $5,000]  JE --> L2[Line 2<br/>Credit: Salary $5,000] ``` !!! important "Balance Rule" Total debits must equal total credits. The system will reject unbalanced entries.
 ## Entry Lifecycle
-```mermaid stateDiagram-v2  [*] --> draft: Create  draft --> posted: Post  draft --> draft: Edit  posted --> reconciled: Match accepted  posted --> void: Void (with reason)  reconciled --> void: Void (with reason)  void --> [*] ``` | Status | Description | Editable |
 |--------|-------------|----------|
-| **Draft** | Work in progress | ✅ Yes | | **Posted** | Finalized, affects balances | ❌ No | | **Reconciled** | Posted and matched to a bank transaction | ❌ No | | **Void** | Cancelled with reversal | ❌ No |
 ## Creating Entries
 ### Via Web Interface
 1. Go to **Journal** → **New Entry** 2. Enter date and memo 3. Add lines: - Select account - Choose Debit or Credit - Enter amount 4. Click **Save as Draft** or **Post**
@@ -43,25 +41,31 @@ Sometimes a single transaction affects more than two accounts:
 Draft entries don't affect account balances. To finalize:
 ```bash curl -X POST https://report.zitian.party/api/journal-entries/{id}/postings ``` !!! warning "Posted entries cannot be edited" Once posted, an entry is permanent. To correct, you must void it and create a new entry.
 ## Voiding Entries
-To cancel a posted or reconciled entry (voiding a reconciled entry also returns any bank transaction matched to it to unmatched):
+To cancel a posted entry that you typed (an entry that follows from a statement is not voided: say on the statement page what the money was):
+
 ```bash curl -X POST https://report.zitian.party/api/journal-entries/{id}/voidings \  -H "Content-Type: application/json" \  -d '{"reason": "Duplicate entry"}' ``` This creates a **reversal entry** that cancels out the original: Original entry: | Account | Debit | Credit |
 |---------|-------|--------|
 | Groceries | $150 | | | Checking | | $150 | Reversal entry (auto-created): | Account | Debit | Credit |
 |---------|-------|--------|
 | Checking | $150 | | | Groceries | | $150 |
 ## Source Types
-Entries can be created from different sources: | Source | Description |
+
+| Source | Description |
 |--------|-------------|
-| `manual` | User-created entry | | `import` | From bank statement import | | `system` | Auto-generated (e.g., void reversals) | | `reconciliation` | Created during reconciliation |
+| `manual` | An entry that you typed |
+| `book` | Follows from the rows of your statements; replaced when they or your answers change |
+| `system` | Made by the product, such as a reversal |
+| `fx_revaluation` | The change of a foreign balance at a new rate |
+
 ## Entry Properties
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `entry_date` | date | ✅ | Transaction date | | `memo` | string | ❌ | Description | | `status` | enum | ✅ | draft, posted, reconciled, void | | `source_type` | enum | ✅ | manual, import, system, reconciliation | | `lines` | array | ✅ | Journal lines (min 2) |
+| `entry_date` | date | ✅ | Transaction date | | `memo` | string | ❌ | Description | | `status` | enum | ✅ | draft, posted, void | | `source_type` | enum | ✅ | manual, book, system, fx_revaluation | | `lines` | array | ✅ | Journal lines (min 2) |
 ### Line Properties
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
 | `account_id` | UUID | ✅ | Target account | | `direction` | enum | ✅ | DEBIT or CREDIT | | `amount` | Decimal | ✅ | Positive amount | | `currency` | string | ✅ | ISO 4217 code |
 ## Best Practices
-!!! tip "Use Descriptive Memos" Include payee, purpose, and reference numbers in the memo. !!! tip "Date Accuracy" Use the actual transaction date, not the entry date. !!! tip "Review Before Posting" Double-check accounts and amounts before posting. !!! tip "Regular Reconciliation" Reconcile with bank statements monthly to catch errors.
+!!! tip "Use Descriptive Memos" Include payee, purpose, and reference numbers in the memo. !!! tip "Date Accuracy" Use the actual transaction date, not the entry date. !!! tip "Review Before Posting" Double-check accounts and amounts before posting.
 ## Next Steps
-- [Reconcile with bank statements](reconciliation.md) - [View API reference](https://report.zitian.party/api/docs) - [Understand the accounting model](https://github.com/wangzitian0/finance_report/blob/main/common/ledger/readme.md)
+- [From statements to reports](statements.md) - [View API reference](https://report.zitian.party/api/docs) - [Understand the accounting model](https://github.com/wangzitian0/finance_report/blob/main/common/ledger/readme.md)

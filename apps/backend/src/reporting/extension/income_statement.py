@@ -8,7 +8,6 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import (
@@ -19,10 +18,9 @@ from src.ledger import (
     JournalLineLike,
     JournalLineView,
     list_active_ledger_lines_with_accounts_and_entries,
-    list_user_accounts,
 )
 from src.observability import ErrorIds, get_logger
-from src.platform import ServiceUnavailableError, require_base_currency
+from src.platform import require_base_currency
 from src.pricing import FxWarning, PrefetchedFxRates, PricingError, convert_money
 from src.reporting.base.income_statement_calculator import calculate_income_statement_totals
 from src.reporting.base.l1_registry import economic_category_line
@@ -266,9 +264,6 @@ async def generate_income_statement(
         "comprehensive_income": _quantize_money(totals.net_income + unrealized_fx_change),
         "fx_warnings": fx_warnings,
         "trends": trend_items,
-        "classification_breakdown": await _load_classification_breakdown(
-            db, user_id=user_id, account_types=account_types, start_date=start_date, end_date=end_date
-        ),
     }
 
 
@@ -359,68 +354,3 @@ async def _calculate_unrealized_fx_change(
         )
     )
     return _quantize_money(end_fx - start_fx)
-
-
-async def _load_classification_breakdown(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    account_types: tuple[AccountType, ...],
-    start_date: date,
-    end_date: date,
-) -> list[dict[str, Any]]:
-    """Build classification breakdown for applied layer-3 categorizations."""
-    try:
-        from src.extraction import list_atomic_transaction_ids_in_date_range
-        from src.reconciliation import ClassificationStatus, list_applied_classification_stats_by_account
-
-        txn_ids = await list_atomic_transaction_ids_in_date_range(
-            db,
-            user_id,
-            start_date=start_date,
-            end_date=end_date,
-        )
-        accounts = await list_user_accounts(db, user_id, account_types=account_types)
-        account_by_id = {acc.id: acc for acc in accounts}
-        stats = await list_applied_classification_stats_by_account(
-            db,
-            txn_ids=txn_ids,
-            account_ids=list(account_by_id),
-            status=ClassificationStatus.APPLIED,
-        )
-        grouped: dict[tuple[str, AccountType], list[Any]] = {}
-        for stat in stats:
-            account = account_by_id.get(stat.account_id)
-            if account is None:
-                continue
-            bucket = grouped.setdefault((account.name, account.type), [0, 0, Decimal("0")])
-            bucket[0] += stat.classified_count
-            bucket[1] += stat.scored_count
-            bucket[2] += stat.confidence_sum
-
-        sorted_rows = sorted(grouped.items(), key=lambda item: item[1][0], reverse=True)[:50]
-        return [
-            {
-                "account_name": name,
-                "account_type": acc_type.value if hasattr(acc_type, "value") else str(acc_type),
-                "classified_count": count,
-                "avg_confidence": round(float((conf_sum / scored) if scored else Decimal("0")), 1),
-            }
-            for (name, acc_type), (count, scored, conf_sum) in sorted_rows
-        ]
-    except SQLAlchemyError as e:
-        logger.error(
-            "Failed to build classification breakdown",
-            error_id=ErrorIds.REPORT_GENERATION_FAILED,
-            error=str(e),
-            error_type=type(e).__name__,
-        )
-        raise ServiceUnavailableError("Report database query failed") from e
-    except (ImportError, AttributeError, ValueError, TypeError) as e:
-        logger.error(
-            "Failed to build classification breakdown",
-            error_id=ErrorIds.REPORT_GENERATION_FAILED,
-            error=str(e),
-            error_type=type(e).__name__,
-        )
-        raise ReportError(f"Failed to load classification breakdown: {type(e).__name__}") from e

@@ -2,13 +2,10 @@
 
 from fastapi import APIRouter
 
-from src.composition import rebuild_book
+from src.book import rebuild
 from src.deps import Ctx, ReadCtx
 from src.extraction import (
-    auto_accept_preference,
-    effective_auto_accept,
     effective_classification,
-    effective_reconciliation,
 )
 from src.identity import (
     BaseCurrencyResponse,
@@ -26,15 +23,7 @@ router = APIRouter(prefix="/users/me/settings", tags=["user-settings"])
 
 
 def _effective_settings(ai_settings: dict[str, bool] | None) -> UserAiSettingsResponse:
-    overrides = ai_settings or {}
-    return UserAiSettingsResponse(
-        enable_ai_reconciliation=effective_reconciliation(overrides),
-        enable_ai_classification=effective_classification(overrides),
-        # The panel edits the preference. It must not read back the effective value, or a save would store
-        # "off" for a user who never chose it (AI classification off, or the operator flag off).
-        auto_accept_ai_suggestions=auto_accept_preference(overrides),
-        auto_accept_ai_suggestions_active=effective_auto_accept(overrides),
-    )
+    return UserAiSettingsResponse(enable_ai_classification=effective_classification(ai_settings or {}))
 
 
 @router.get("", response_model=UserAiSettingsResponse)
@@ -73,7 +62,7 @@ async def update_base_currency(
     """Persist the caller's own base currency. Invalid ISO 4217 code -> HTTP 422."""
     stored = await set_base_currency(ctx.db, payload.base_currency, user_id=ctx.user_id)
     # The entries of the book hold the rates to the base currency.
-    await rebuild_book(ctx.db, ctx.user_id)
+    await rebuild(ctx.db, ctx.user_id)
     return BaseCurrencyResponse(base_currency=stored)
 
 

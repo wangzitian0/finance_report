@@ -11,6 +11,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.book import settle_accounts
+from src.extraction import create_statement_account_from_confirmation
 from src.extraction.extension.custody_binding import resolve_bank_custody_account
 from src.ledger import (
     AccountType,
@@ -23,7 +25,6 @@ from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalLine
 from src.portfolio import BrokeragePositionImportService, InvestmentAccountingService, PositionService
 from src.portfolio.orm.portfolio import ManagedPosition
-from src.reconciliation.extension.auto_fill import auto_fill_default_statement_dispositions
 from src.reporting import generate_annualized_income_schedule
 from tests._support.portfolio_fixtures import _make_atomic_position, _make_managed_position
 from tests.api._statement_router_fixtures import add_statement, add_txn
@@ -141,9 +142,9 @@ async def _statement_awaiting_custody(db: AsyncSession, user_id, institution: st
     return statement
 
 
-async def _auto_fill_custody(db: AsyncSession, user_id, institution: str, last4=None, account_id=None) -> Account:
+async def _confirmed_custody(db: AsyncSession, user_id, institution: str, last4=None, account_id=None) -> Account:
     statement = await _statement_awaiting_custody(db, user_id, institution, last4, account_id)
-    assert await auto_fill_default_statement_dispositions(db, statement, user_id) == 1
+    await create_statement_account_from_confirmation(db, statement, user_id, settle_accounts=settle_accounts)
     return await db.get(Account, statement.account_id)
 
 
@@ -181,10 +182,10 @@ async def test_statement_cash_never_takes_the_broker_account(db: AsyncSession, t
     await _import_broker_snapshot(db, test_user.id, "Moomoo")
     broker = await db.scalar(select(Account).where(Account.user_id == test_user.id, Account.code == "AUTO-ASSET"))
 
-    by_name = await _auto_fill_custody(db, test_user.id, "Moomoo")
-    by_mapping = await _auto_fill_custody(db, test_user.id, "Moomoo", account_id=broker.id)
+    by_number = await _confirmed_custody(db, test_user.id, "Moomoo", "7788")
+    by_mapping = await _confirmed_custody(db, test_user.id, "Moomoo", account_id=broker.id)
 
-    assert (by_name.id != broker.id, by_name.code) == (True, "AUTO-BANK")
+    assert (by_number.id != broker.id, by_number.code) == (True, "AUTO-BANK")
     # The same name that a confirmed brokerage statement gives its cash account.
     assert (by_mapping.id != broker.id, by_mapping.name, by_mapping.code) == (True, "Moomoo Cash", "AUTO-BANK")
     assert (await db.execute(select(JournalLine).where(JournalLine.account_id == broker.id))).first() is None
@@ -213,14 +214,14 @@ async def test_every_custody_path_finds_an_account_named_in_either_format(db: As
     bound = await resolve_bank_custody_account(
         db, user_id=test_user.id, institution="OCBC", account_last4="9988", currency="SGD"
     )
-    filled = await _auto_fill_custody(db, test_user.id, "OCBC", "9988")
+    filled = await _confirmed_custody(db, test_user.id, "OCBC", "9988")
 
     assert (bound.id, filled.id) == (existing.id, existing.id)
     assert [a.id for a in (await _accounts_by_id(db, test_user.id)).values() if "9988" in a.name] == [existing.id]
 
 
 async def test_new_custody_accounts_have_one_name_whichever_path_creates_them(db: AsyncSession, test_user):
-    filled = await _auto_fill_custody(db, test_user.id, "OCBC", "9988")
+    filled = await _confirmed_custody(db, test_user.id, "OCBC", "9988")
     bound = await resolve_bank_custody_account(
         db, user_id=test_user.id, institution="DBS", account_last4="2468", currency="SGD"
     )
@@ -256,7 +257,9 @@ async def test_a_statement_path_waits_for_an_open_custody_binding_of_the_same_id
         statement = await _statement_awaiting_custody(statement_session, test_user.id, "DBS", "2468")
         pid = await backend_pid(statement_session)
         filling = asyncio.create_task(
-            auto_fill_default_statement_dispositions(statement_session, statement, test_user.id)
+            create_statement_account_from_confirmation(
+                statement_session, statement, test_user.id, settle_accounts=settle_accounts
+            )
         )
         waited = await backend_waits_for_a_lock(db_engine, pid)
         await binding_session.commit()

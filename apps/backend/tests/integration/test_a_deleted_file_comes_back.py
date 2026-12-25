@@ -9,12 +9,14 @@ import fitz
 import pytest
 from httpx import AsyncClient
 
-from src.config import settings
 from src.extraction.base.validation import split_multi_account_extraction
 from src.extraction.extension.service import ExtractionService
-from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows, _say
-from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
+from tests.integration.test_core_journeys_books import (
+    _approve_if_waiting,
+    _flows,
+    model_names_rows as model_names_rows,
+    model_places_nothing as model_places_nothing,
+)
 from tests.integration.test_user_case_journeys import (
     _account,
     _approve,
@@ -22,6 +24,7 @@ from tests.integration.test_user_case_journeys import (
     _bank_csv,
     _get,
     _money,
+    _say,
     _upload,
 )
 
@@ -115,106 +118,6 @@ async def test_what_a_person_decided_stays(client: AsyncClient, model_names_rows
     assert await expenses() == corrected
 
 
-@pytest.mark.old_path
-@pytest.mark.parametrize("model_names_it", [True, False], ids=["then-the-model-is-sure", "the-model-places-nothing"])
-@pytest.mark.parametrize("split", [True, False], ids=["in-two-parts", "in-one"])
-async def test_a_row_that_a_person_booked_by_hand_is_booked_so_again(
-    client: AsyncClient, model_names_rows, model_places_nothing, monkeypatch, split: bool, model_names_it: bool
-) -> None:
-    """The person says on the page of open rows where the money went, not only which category it is."""
-    dbs = await _account(client, "DBS Savings", "ASSET")
-    trip, gift = await _account(client, "Bali trip", "EXPENSE"), await _account(client, "Gifts", "EXPENSE")
-    statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    [meal] = [
-        row
-        for row in (await _get(client, f"/statements/{statement}/review"))["transactions"]
-        if row["description"] == "HAWKER"
-    ]
-    parts = [
-        {"account_id": trip, "intent": "expense", "amount": "30.00", "category": "Trip"},
-        {"account_id": gift, "intent": "expense", "amount": "20.00", "category": "Gift"},
-    ]
-    whole = {"intent": "expense", "counter_account_id": trip, "category": "Trip"}
-    booked = await client.post(
-        f"/reconciliation/unmatched/{meal['id']}/reviewed-dispositions",
-        json={"rationale": "Paid on the trip", **({"legs": parts} if split else whole)},
-    )
-    assert booked.status_code == 200, booked.text
-    await _approve_if_waiting(client, statement)
-
-    async def expenses() -> dict[str, str]:
-        shown = await _get(client, "/reports/income-statement?start_date=2026-01-01&end_date=2026-12-31")
-        return {line["name"]: line["amount"] for line in shown["expenses"]}
-
-    decided = await expenses()
-    assert decided == ({"Bali trip": "30.00", "Gifts": "20.00"} if split else {"Bali trip": "50.00"})
-    await _remove(client, statement)
-    if model_names_it:
-        monkeypatch.setattr(settings, "enable_ai_classification", True)
-        model_names_rows({"PAY ACME": "SALARY", "HAWKER": "DINING"})
-
-    again = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, again)
-
-    assert await expenses() == decided
-    assert (await _balances(client))["DBS Savings"] == Decimal("1450.00")
-
-
-@pytest.mark.old_path
-async def test_a_category_given_after_the_second_upload_is_the_one_that_counts(
-    client: AsyncClient, model_places_nothing
-) -> None:
-    dbs = await _account(client, "DBS Savings", "ASSET")
-    trip = await _account(client, "Bali trip", "EXPENSE")
-    statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    [meal] = [
-        row["id"]
-        for row in (await _get(client, f"/statements/{statement}/review"))["transactions"]
-        if row["description"] == "HAWKER"
-    ]
-    booked = await client.post(
-        f"/reconciliation/unmatched/{meal}/reviewed-dispositions",
-        json={"rationale": "Paid on the trip", "intent": "expense", "counter_account_id": trip, "category": "Trip"},
-    )
-    assert booked.status_code == 200, booked.text
-    await _remove(client, statement)
-
-    again = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    named = await client.post("/statements/corrections", json={"transaction_id": meal, "corrected_category": "DINING"})
-    assert named.status_code == 201, named.text
-    await _approve_if_waiting(client, again)
-
-    shown = await _get(client, "/reports/income-statement?start_date=2026-01-01&end_date=2026-12-31")
-    assert {line["name"]: line["amount"] for line in shown["expenses"]} == {"Expense - Dining": "50.00"}
-
-
-@pytest.mark.old_path
-async def test_an_entry_that_the_person_voided_does_not_come_back(client: AsyncClient, model_places_nothing) -> None:
-    dbs = await _account(client, "DBS Savings", "ASSET")
-    trip = await _account(client, "Bali trip", "EXPENSE")
-    statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    [meal] = [
-        row["id"]
-        for row in (await _get(client, f"/statements/{statement}/review"))["transactions"]
-        if row["description"] == "HAWKER"
-    ]
-    booked = await client.post(
-        f"/reconciliation/unmatched/{meal}/reviewed-dispositions",
-        json={"rationale": "Paid on the trip", "intent": "expense", "counter_account_id": trip, "category": "Trip"},
-    )
-    assert booked.status_code == 200, booked.text
-    voided = await client.post(f"/journal-entries/{booked.json()['id']}/voidings", json={"reason": "Not ours"})
-    assert voided.is_success, voided.text
-    await _remove(client, statement)
-
-    again = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    held = await _approve(client, again, auto_fill_default_categories=True)
-
-    assert (held.status_code, held.json()["error_id"]) == (409, "economic_disposition_required"), held.text
-    assert "voided_transaction_needs_decision" in held.text
-    assert await _flows(client) == _money("0.00", "0.00", "0.00")
-
-
 @pytest.mark.parametrize("second", ["DBS Savings", "DBS Joint"])
 async def test_the_account_is_chosen_at_the_approval_each_time(
     client: AsyncClient, model_names_rows, second: str
@@ -224,7 +127,7 @@ async def test_the_account_is_chosen_at_the_approval_each_time(
     accounts = {name: await _account(client, name, "ASSET") for name in ("DBS Savings", "DBS Joint")}
     for name in ("DBS Savings", second, "DBS Savings"):
         statement = await _upload(client, "dbs.csv", FILE, "DBS")
-        approved = await _approve(client, statement, account_id=accounts[name], auto_fill_default_categories=True)
+        approved = await _approve(client, statement, account_id=accounts[name])
         assert approved.status_code == 200, approved.text
 
         assert await _flows(client) == _money("500.00", "50.00", "450.00")
@@ -263,7 +166,7 @@ async def test_a_third_file_of_the_same_rows_is_read(client: AsyncClient, model_
         given = {"account_id": dbs} if number == 2 else {}
         statement = await _upload(client, f"{number}.csv", file, "DBS", **given)
         if (await _get(client, f"/statements/{statement}/review"))["status"] != "approved":
-            approved = await _approve(client, statement, account_id=dbs, auto_fill_default_categories=True)
+            approved = await _approve(client, statement, account_id=dbs)
             assert approved.status_code == 200, approved.text
 
         assert (await _balances(client))["DBS Savings"] == Decimal("1450.00")
@@ -318,9 +221,7 @@ async def test_a_file_of_two_accounts_comes_back_whole(client: AsyncClient, mode
         listed = [item["id"] for item in (await _get(client, "/statements"))["items"]]
         for statement in listed:
             if (await _get(client, f"/statements/{statement}/review"))["status"] != "approved":
-                approved = await _approve(
-                    client, statement, auto_fill_default_categories=True, create_account_if_missing=True
-                )
+                approved = await _approve(client, statement, create_account_if_missing=True)
                 assert approved.status_code == 200, approved.text
         return listed
 

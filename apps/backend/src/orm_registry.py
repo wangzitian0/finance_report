@@ -33,10 +33,10 @@ import src.counter
 import src.extraction
 import src.identity
 import src.ledger
+import src.old_tables
 import src.platform
 import src.portfolio
 import src.pricing
-import src.reconciliation
 import src.reporting
 import src.workflow
 
@@ -48,7 +48,6 @@ for _pkg in (
     src.ledger,
     src.pricing,
     src.extraction,
-    src.reconciliation,
     src.book,
     src.portfolio,
     src.reporting,

@@ -15,8 +15,8 @@ from sqlalchemy import func, select, update
 from src.composition import compose_statement_posting_dependencies
 from src.database import create_session_maker_from_db
 from src.extraction import (
-    BankStatementStatus,
     ActiveRunExists,
+    BankStatementStatus,
     ParseJob,
     RunActorKind,
     RunHints,
@@ -28,15 +28,14 @@ from src.extraction import (
     create_run,
     finish_run,
 )
-from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.statement_parsing import handle_parse_failure
 from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
-from src.extraction.orm.statement_run import StatementRun
-from src.ledger.orm.journal import JournalEntry
 from src.extraction.extension.statement_workflow import approve_statement_workflow as real_approve_statement_workflow
+from src.extraction.orm.statement_run import StatementRun
+from src.extraction.orm.statement_summary import StatementSummary
+from src.ledger.orm.journal import JournalEntry
 from tests.api._statement_router_fixtures import create_statement_account
 from tests.factories import seed_parsed_statement
-from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
 
 CSV_FOR_WORKER = b"Statement Currency,Date,Description,Debit Amount,Credit Amount\nSGD,2026-01-05,Salary,,5000.00\n"
 ROWS = [
@@ -68,7 +67,6 @@ async def _approvable_statement(db, user):
     seeded.statement.account_last4 = "1234"
     seeded.statement.period_start = ROWS[0]["date"]
     seeded.statement.period_end = ROWS[-1]["date"]
-    await attach_reviewed_corpus_semantics(db, user.id, seeded.transactions)
     # The custody account is bound up front: the route then writes nothing to the statement row before the
     # approve, so a rerun of another tab can commit in that window.
     seeded.statement.account_id = (await create_statement_account(db, user.id)).id

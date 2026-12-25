@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.extraction import BankStatementStatus, StatementSourceType
-from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
+from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
 from src.pricing.orm.market_data import StockPrice
 from src.reporting import ReportError
@@ -485,7 +485,7 @@ async def test_credit_card_with_processing_repayment_is_proven_across_cash_flow_
         persist_statement_extraction_result,
     )
     from src.extraction.extension.extraction_trace import build_extraction_trace_records
-    from src.ledger import Entry, ProcessingAccount, account_service, post_entry
+    from src.ledger import Entry, ProcessingAccount, post_entry
 
     proc_cfg = ProcessingAccount()
     card, dining, proc = await seed_accounts(
@@ -612,8 +612,7 @@ async def test_cash_flow_opening_gap_months_3198_lists_missing_intermediate_mont
     client, db: AsyncSession, test_user
 ) -> None:
     """3198 cross-period gap plug surfaces missing intermediate YYYY-MM months and omits when adjacent."""
-    from src.audit.money import Money
-    from src.ledger import Direction, Entry, account_service, initialize_opening_positions, submit_system_journal_entry
+    from src.ledger import Direction, account_service, initialize_opening_positions, submit_system_journal_entry
 
     bank, gap_equity = await seed_accounts(
         db,
@@ -736,7 +735,7 @@ async def test_get_data_quality_health_endpoint_success_and_params(client, seede
         "as_of_date",
         "currency",
         "temporal_continuity_invariant",
-        "reconciliation_purity_invariant",
+        "category_invariant",
         "lineage_anchors_invariant",
     } <= data.keys()
     assert (

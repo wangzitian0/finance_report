@@ -16,6 +16,7 @@ async def test_health_healthy_and_degraded_failures(
     client: AsyncClient, public_client: AsyncClient, monkeypatch
 ) -> None:
     from infra2_sdk.service import ProbeResult
+
     from src.boot import Bootloader
     from src.database import get_db
     from src.main import app
@@ -66,11 +67,11 @@ async def test_health_advisory_3p_blips_report_degraded_without_503(monkeypatch)
 
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
-    from infra2_sdk.config import EnvironmentManifest
     from infra2_sdk.service import ProbeResult, init_service
+
     from src import main as main_module
     from src.boot import Bootloader
-    from src.config import Settings, build_env_manifest
+    from src.config import build_env_manifest
 
     monkeypatch.setenv("ENVIRONMENT", "staging")
     monkeypatch.setattr(main_module.settings, "environment", "staging", raising=False)
@@ -280,6 +281,7 @@ async def test_health_checks_keep_their_bound_while_the_request_loop_is_busy(mon
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from infra2_sdk.service import ProbeResult, init_service
+
     from src import main as main_module
     from src.boot import Bootloader
 
@@ -335,6 +337,7 @@ async def test_health_database_check_does_not_wait_for_the_default_executor(monk
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from infra2_sdk.service import ProbeResult, init_service
+
     from src import main as main_module
     from src.boot import Bootloader
 

@@ -5,7 +5,7 @@ a fallback. It also records the violation, and the fixture that installs it fail
 does not acknowledge it, so a catch of ``BaseException`` does not hide it either.
 """
 
-from unittest.mock import MagicMock
+import asyncio
 
 import pytest
 from infra2_sdk.llm import DecodingSpec
@@ -13,7 +13,6 @@ from sqlalchemy import text
 
 from src.database import get_session_maker
 from src.llm.extension.agent import CallSite, complete_text, iterate_text
-from src.llm.extension.semantic_scoring import ai_semantic_score
 from tests._support.guards import (
     UnexpectedExternalIO,
     acknowledge_violations,
@@ -44,24 +43,13 @@ async def test_a_model_call_through_the_entry_point_inside_an_open_app_transacti
     async with get_session_maker()() as open_session:
         await open_session.execute(text("SELECT 1"))
         with pytest.raises(UnexpectedExternalIO, match=_GUARD_MESSAGE):
-            await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING)
+            await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING)
         with pytest.raises(UnexpectedExternalIO, match=_GUARD_MESSAGE):
-            await anext(iterate_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING))
+            await anext(iterate_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING))
         await open_session.rollback()
     assert sent == [] and len(acknowledge_violations()) == 2
     # The same calls pass once no transaction is open.
-    assert await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING) == "reply"
-
-
-async def test_the_semantic_score_does_not_swallow_the_guard_of_the_open_transaction(db_engine, fake_llm) -> None:
-    """The caller `matching.score_single` runs this inline in the task that owns the session (review of #3194)."""
-    sent = fake_llm('{"similarity_score": 90}')
-    async with get_session_maker()() as open_session:
-        await open_session.execute(text("SELECT 1"))
-        with pytest.raises(UnexpectedExternalIO, match=_GUARD_MESSAGE):
-            await ai_semantic_score("compare A with B")
-        await open_session.rollback()
-    assert sent == [] and len(acknowledge_violations()) == 1 and await ai_semantic_score("compare A with B") == 90
+    assert await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING) == "reply"
 
 
 async def test_a_broad_catch_of_product_code_does_not_hide_a_violation(db_engine, fake_llm) -> None:
@@ -70,7 +58,7 @@ async def test_a_broad_catch_of_product_code_does_not_hide_a_violation(db_engine
     async with get_session_maker()() as open_session:
         await open_session.execute(text("SELECT 1"))
         try:
-            await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING)
+            await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING)
         except BaseException:  # noqa: BLE001  (this is the swallow that the recording must survive)
             pass
         await open_session.rollback()
@@ -79,28 +67,34 @@ async def test_a_broad_catch_of_product_code_does_not_hide_a_violation(db_engine
 
 
 async def test_a_model_call_in_a_child_task_of_the_transaction_owner_is_refused(db_engine, fake_llm) -> None:
-    """Review of #3194, round 4: `_resolve_semantic_scores` calls the model in TaskGroup children of the owner task."""
-    from src.reconciliation.extension.matching import _resolve_semantic_scores
+    """Review of #3194, round 4: a TaskGroup child of the task that owns the transaction is its owner too."""
+    sent = fake_llm("reply")
 
-    sent = fake_llm('{"similarity_score": 90}')
+    async def call() -> str:
+        return await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING)
+
+    async def two_calls() -> list[str]:
+        async with asyncio.TaskGroup() as tasks:
+            made = [tasks.create_task(call()) for _ in range(2)]
+        return [task.result() for task in made]
+
     async with get_session_maker()() as open_session:
         await open_session.execute(text("SELECT 1"))
-        with pytest.raises(UnexpectedExternalIO, match=_GUARD_MESSAGE):
-            await _resolve_semantic_scores(["compare A with B", "compare C with D"], max_concurrency=2)
+        with pytest.raises(BaseExceptionGroup) as refused:
+            await two_calls()
+        assert refused.group_contains(UnexpectedExternalIO, match=_GUARD_MESSAGE)
         await open_session.rollback()
     assert sent == [] and len(acknowledge_violations()) >= 1
     # Once no transaction is open, the same calls reach the model.
-    assert await _resolve_semantic_scores(["compare A with B"], max_concurrency=2) == {"compare A with B": 90}
+    assert await two_calls() == ["reply", "reply"]
 
 
 async def test_a_model_call_in_a_task_that_does_not_descend_from_the_owner_is_not_refused(db_engine, fake_llm) -> None:
     """The guard stays task-scoped: a task that began before the transaction, or is unrelated, is not the owner's."""
-    import asyncio
-
     fake_llm("reply")
 
     async def call() -> str:
-        return await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING)
+        return await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING)
 
     unrelated = asyncio.ensure_future(call())  # created before the transaction opens: its context has no owner
     await asyncio.sleep(0)

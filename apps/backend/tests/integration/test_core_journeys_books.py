@@ -14,8 +14,6 @@ from httpx import AsyncClient
 
 from src.book.extension import payers
 from src.config import settings
-from src.reconciliation.extension import transaction_classification
-from src.reconciliation.extension.transaction_classification import CategoryProposal
 from tests.integration.test_user_case_journeys import (
     _account,
     _approve,
@@ -24,7 +22,6 @@ from tests.integration.test_user_case_journeys import (
     _get,
     _income,
     _money,
-    _say,
     _totals,
     _upload,
 )
@@ -50,14 +47,6 @@ def model_names_rows(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "enable_ai_classification", True)
 
     def answer(categories: dict[str, str | None], *, confidence: int = 95, unsure_of: Collection[str] = ()) -> None:
-        async def proposals(rows, _policy):
-            return [
-                CategoryProposal(category=category, confidence=30 if row.description in unsure_of else confidence)
-                if (category := categories[row.description])
-                else None
-                for row in rows
-            ]
-
         async def of_payers(_site, _role, prompt: str, **_options) -> str:
             asked = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
             sure = {
@@ -67,7 +56,6 @@ def model_names_rows(monkeypatch: pytest.MonkeyPatch):
                 [{"index": row["index"], "category": sure.get(row["text"]) or "TO_CONFIRM"} for row in asked]
             )
 
-        monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
         monkeypatch.setattr(payers, "complete_text", of_payers)
 
     return answer
@@ -83,7 +71,7 @@ async def _approve_if_waiting(client: AsyncClient, statement: str) -> None:
     """A statement that did not post by itself is approved the way the Approve button does."""
     if (await _get(client, f"/statements/{statement}/review"))["status"] == "approved":
         return
-    approved = await _approve(client, statement, auto_fill_default_categories=True)
+    approved = await _approve(client, statement)
     assert approved.status_code == 200, approved.text
 
 

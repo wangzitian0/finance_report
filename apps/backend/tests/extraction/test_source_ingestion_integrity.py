@@ -27,7 +27,6 @@ from tests.extraction._statement_run_helpers import (
     integrity_parse as _parse,
     integrity_payload as _payload,
     integrity_source as _source,
-    integrity_store_result as _store_result,
     integrity_upsert as _upsert,
     verify_identity_rejection_case,
     verify_membership_excludes_ambiguous_and_superseded,
@@ -321,6 +320,7 @@ async def test_transaction_identity_rejects_unproven_adoption(db, test_user, fai
 async def test_extraction_2983_consolidated_multi_account_pdf_creates_independent_statement_summaries(db, test_user):
     """#2983: A consolidated multi-account PDF splits into N StatementSummary rows anchored to 1 UploadedDocument."""
     from io import BytesIO
+
     from reportlab.pdfgen import canvas
 
     buf = BytesIO()
@@ -429,6 +429,7 @@ async def test_extraction_2983_consolidated_multi_account_pdf_creates_independen
 async def test_extraction_2983_paged_multiple_accounts_splits_without_rejecting(db, test_user):
     """#2983: Paged extraction batches with distinct account_last4 split into separate StatementExtractionResults."""
     from io import BytesIO
+
     from reportlab.pdfgen import canvas
 
     buf = BytesIO()
@@ -640,6 +641,7 @@ async def test_resolve_source_identity_reraises_non_unique_integrity_errors_and_
     """Non-23505 IntegrityErrors propagate from resolve_source_identity; 23505 savepoints recover in deduplication."""
     from datetime import date
     from decimal import Decimal
+
     from sqlalchemy.exc import IntegrityError
 
     from src.extraction import DocumentType, ExtractedTransactionRow, TransactionDirection

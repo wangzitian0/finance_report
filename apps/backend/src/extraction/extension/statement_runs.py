@@ -64,9 +64,6 @@ DEFAULT_STALE_AFTER = timedelta(minutes=5)
 HEARTBEAT_LOST = "heartbeat_lost"
 CLAIM_TIMEOUT = "claim_timeout"
 _SEQ_ATTEMPTS = 3
-_TEMPLATE_VERSIONS = {
-    RunKind.EXTRACT: PARSING_PROMPT_TEMPLATE_VERSION,
-}
 _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 _TRACE_AUTHORITY = TraceAuthorityProfile(
@@ -402,60 +399,16 @@ async def create_run(
 ) -> StatementRun:
     """Insert a requested run with the next attempt number.
 
-    A run that names no prompt version stores the template version of its kind and the digest of its own model
+    An extract run that names no prompt version stores the parsing template version and the digest of its own model
     and hints (`run_prompt_digest`), so a reader recomputes the digest from the stored columns. The digest does not
     name the other inputs of the prompt, such as the institution or the document kind of a parse.
 
     The partial unique index rejects a second active run. The function then raises `ActiveRunExists`
     with the id of the active run.
     """
-    if prompt_template_version is None and prompt_digest is None:
-        own_accounts: list[dict[str, str]] = []
-        category_table = ""
-        if kind is RunKind.CLASSIFY:
-            from src.config import settings
-            from src.extraction.extension.statement_classification_run import read_own_account_lines
-            from src.extraction.extension.statement_validation import resolve_statement_transactions
-            from src.reconciliation import (
-                CLASSIFICATION_PROMPT_TEMPLATE_VERSION,
-                get_few_shot_examples,
-                own_account_data,
-                rendered_category_table,
-            )
-
-            if model is None:
-                model = settings.small_model
-            prompt_template_version = CLASSIFICATION_PROMPT_TEMPLATE_VERSION
-            current_descriptions: list[str] = []
-            statement_row = await db.get(StatementSummary, statement_id)
-            if statement_row is not None:
-                try:
-                    current_descriptions = [
-                        txn.description for txn in await resolve_statement_transactions(db, statement_row)
-                    ]
-                except ValueError:
-                    current_descriptions = []
-            examples = tuple(
-                await get_few_shot_examples(
-                    db,
-                    user_id=user_id,
-                    limit=15,
-                    current_descriptions=current_descriptions,
-                )
-            )
-            own_accounts = own_account_data(await read_own_account_lines(db, user_id))
-            category_table = rendered_category_table()
-        else:
-            prompt_template_version = _TEMPLATE_VERSIONS[kind]
-            examples = ()
-        prompt_digest = run_prompt_digest(
-            prompt_template_version,
-            model,
-            hints,
-            few_shot_examples=examples,
-            own_accounts=own_accounts,
-            category_table=category_table,
-        )
+    if prompt_template_version is None and prompt_digest is None and kind is RunKind.EXTRACT:
+        prompt_template_version = PARSING_PROMPT_TEMPLATE_VERSION
+        prompt_digest = run_prompt_digest(prompt_template_version, model, hints)
     requested_at = _now()
     last_error: IntegrityError | None = None
     for _attempt in range(_SEQ_ATTEMPTS):
@@ -694,17 +647,6 @@ async def reap_stale_runs(
     return [run.id for run in runs]
 
 
-async def same_prompt_classify_run_ids(db: AsyncSession, statement_id: UUID, prompt_digest: str | None) -> set[UUID]:
-    """Return ids of runs on ``statement_id`` whose prompt digest matches ``prompt_digest``."""
-    rows = await db.execute(
-        select(StatementRun.id).where(
-            StatementRun.statement_id == statement_id,
-            StatementRun.prompt_digest == prompt_digest,
-        )
-    )
-    return set(rows.scalars())
-
-
 __all__ = [
     "ActiveRunExists",
     "HintsNotApplicable",
@@ -724,7 +666,6 @@ __all__ = [
     "list_runs_page",
     "lock_statement_for_run",
     "reap_stale_runs",
-    "same_prompt_classify_run_ids",
     "start_user_classify_run",
     "start_user_extract_run",
 ]

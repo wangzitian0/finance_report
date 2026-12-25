@@ -40,7 +40,7 @@ def effective_statement_transaction_filter(
     Global callers may also handle unattached legacy/manual rows; scoped callers
     must prove membership of the specifically requested source. When
     ``include_pending_stage1`` is False, statement-backed membership is restricted
-    to ``APPROVED`` statements so Stage-2 reconciliation queues and stats exclude
+    to ``APPROVED`` statements so reads exclude
     unapproved Stage-1 statements (#2826).
     """
     active_statements = _materialized_cte(

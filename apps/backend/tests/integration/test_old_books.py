@@ -2,66 +2,131 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.config import settings
+from src.audit import JournalEntrySourceType
+from src.book.orm.tables import Judgement
+from src.extraction import BankStatementStatus
+from src.extraction.orm.layer2 import AtomicTransaction
+from src.ledger import post_journal_entry, replace_derived_entries
+from src.ledger.orm.journal import JournalEntry
 from src.old_books import convert_old_books
-from tests.integration.test_core_journeys_books import _flows
-from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_the_book_from_the_rows import FILES, SAYS
-from tests.integration.test_user_case_journeys import _account, _approve, _balances, _get, _money, _upload
+from src.old_tables import ClassificationRule, ClassificationStatus, RuleType, TransactionClassification
+from tests.api._statement_router_fixtures import add_statement
+from tests.integration.test_core_journeys_books import _flows, model_names_rows as model_names_rows
+from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _upload
+from tests.ledger._ledger_helpers import create_anchored_test_journal_entry
 
 pytestmark = [pytest.mark.integration, pytest.mark.uc("UC-11")]
 
+ROWS = [("2026-01-05", "PAY ACME", "", "500.00"), ("2026-01-10", "XK 4471", "40.00", "")]
+
+
+async def _old_entry(db: AsyncSession, user_id, on: date, debit: str, credit: str, amount: str, source_id=None):
+    """An entry as the old path booked it."""
+    lines = [
+        {"account_id": UUID(account), "direction": direction, "amount": Decimal(amount), "currency": "SGD"}
+        for account, direction in ((debit, "DEBIT"), (credit, "CREDIT"))
+    ]
+    entry = await create_anchored_test_journal_entry(
+        db,
+        user_id,
+        on,
+        "Booked by the old path",
+        lines,
+        source_type=JournalEntrySourceType.AUTO_PARSED,
+        source_id=source_id or uuid4(),
+    )
+    await post_journal_entry(db, entry.id, user_id)
+    return entry.id
+
 
 async def test_old_books_are_worked_out_again(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, model_names_rows, db_engine
+    client: AsyncClient, db: AsyncSession, test_user, model_names_rows, db_engine
 ) -> None:
-    model_names_rows(SAYS)
-    monkeypatch.setattr(settings, "book_from_rows", False)
+    model_names_rows({"PAY ACME": "SALARY"})
+    user_id = test_user.id
     bank = await _account(client, "DBS Savings", "ASSET")
-    card = await _account(client, "Citi Card", "LIABILITY")
+    other = await _account(client, "Old Bank", "ASSET")
     loan = await _account(client, "Home Loan", "LIABILITY")
+    salary = await _account(client, "Old Salary", "INCOME")
+    spent = await _account(client, "Old Spending", "EXPENSE")
     # One entry that a person typed, for the bank and for a loan without statements.
     typed = await client.post(
         "/accounts/opening-balances", json={"entry_date": "2025-12-31", "balances": {bank: "1000.00", loan: "9000.00"}}
     )
     assert typed.status_code == 201, typed.text
-    statements = {}
-    for name, account, of in (("january", bank, "DBS"), ("card", card, "Citi"), ("february", bank, "DBS")):
-        statements[name] = await _upload(client, f"{name}.csv", FILES[name][1], of, account_id=account)
-        if (await _get(client, f"/statements/{statements[name]}/review"))["status"] != "approved":
-            approved = await _approve(client, statements[name], auto_fill_default_categories=True)
-            assert approved.status_code == 200, approved.text
-    rows = (await _get(client, f"/statements/{statements['february']}/review"))["transactions"]
-    unknown = next(row for row in rows if row["description"] == "XK 4471")
-    said = await client.post(
-        "/statements/corrections", json={"transaction_id": unknown["id"], "corrected_category": "UTILITIES"}
+    january = _bank_csv("2026-01-01", "2026-01-31", "1000.00", "1460.00", ROWS)
+    await _upload(client, "january.csv", january, "DBS", account_id=bank)
+
+    # What the old path left: its entries, a person's category for one row, and nothing of the book.
+    await replace_derived_entries(db, user_id, "SGD", [])
+    await db.execute(delete(Judgement).where(Judgement.user_id == user_id))
+    rows = {
+        row.description: row.id
+        for row in await db.scalars(select(AtomicTransaction).where(AtomicTransaction.user_id == user_id))
+    }
+    pay = await _old_entry(db, user_id, date(2026, 1, 5), bank, salary, "500.00", rows["PAY ACME"])
+    named = await _old_entry(db, user_id, date(2026, 1, 10), spent, bank, "40.00", rows["XK 4471"])
+    rule = ClassificationRule(
+        user_id=user_id,
+        created_by=user_id,
+        rule_name="said by a person",
+        version_number=1,
+        effective_date=date(2026, 1, 1),
+        rule_type=RuleType.ML_MODEL,
+        rule_config={},
     )
-    assert said.status_code == 201, said.text
-    old = await _balances(client)
-    assert [old[name] for name in ("DBS Savings", "Citi Card", "Home Loan")] == [
-        Decimal("1310.00"),
-        Decimal("60.00"),
-        Decimal("9000.00"),
+    db.add(rule)
+    await db.flush()
+    db.add(
+        TransactionClassification(
+            atomic_txn_id=rows["XK 4471"],
+            rule_version_id=rule.id,
+            status=ClassificationStatus.APPLIED,
+            tags={"category": "UTILITIES", "corrected_by_user": True},
+        )
+    )
+    # A file whose rows were never stored: nothing can work its entry out again.
+    unstored = await add_statement(
+        db, user_id, "no-stored-rows", status=BankStatementStatus.APPROVED, account_id=other, currency="SGD"
+    )
+    unstored.opening_balance, unstored.closing_balance = Decimal("100.00"), Decimal("95.00")
+    kept = await _old_entry(db, user_id, date(2026, 1, 15), spent, other, "5.00")
+    await db.commit()
+    assert [(await _balances(client))[name] for name in ("DBS Savings", "Old Spending")] == [
+        Decimal("1460.00"),
+        Decimal("45.00"),
     ]
 
-    monkeypatch.setattr(settings, "book_from_rows", True)
+    sessions = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+    voided: list[set] = []
     for _ in range(2):
-        await convert_old_books(async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False))
+        await convert_old_books(sessions)
+        await db.rollback()
+        entries = await db.scalars(
+            select(JournalEntry).where(JournalEntry.user_id == user_id).execution_options(populate_existing=True)
+        )
+        status = {entry.id: entry.status.value for entry in entries}
+        assert (status[pay], status[named], status[kept]) == ("void", "void", "posted")
+        voided.append({entry_id for entry_id, of in status.items() if of == "void"})
 
-        # Salary 500.00, and spending of 30.00 for food, 60.00 for shoes and the 40.00 that a person named.
-        assert await _flows(client) == _money("500.00", "130.00", "370.00")
+        assert await _flows(client) == _money("500.00", "45.00", "455.00")
         new = await _balances(client)
-        assert [new[name] for name in ("DBS Savings", "Citi Card", "Home Loan")] == [
-            Decimal("1310.00"),
-            Decimal("60.00"),
+        assert [new[name] for name in ("DBS Savings", "Home Loan", "Old Spending")] == [
+            Decimal("1460.00"),
             Decimal("9000.00"),
+            Decimal("5.00"),
         ]
         assert new["Expense - Utilities"] == Decimal("40.00")
-        [named] = [of for of in (await _get(client, "/book/payers"))["items"] if of["by_person"]]
-        assert (named["payer"], named["category"]) == ("out XK", "UTILITIES")
+        [by_person] = [of for of in (await _get(client, "/book/payers"))["items"] if of["by_person"]]
+        assert (by_person["payer"], by_person["category"]) == ("out XK", "UTILITIES")
+    # The second start finds nothing to void.
+    assert voided[0] == voided[1]

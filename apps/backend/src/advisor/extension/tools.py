@@ -14,13 +14,13 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.book import read_stats
 from src.advisor.base.guardrails import redact_sensitive
 from src.extraction import list_user_statement_summaries
 from src.llm import AgentRunContext, AgentTool
 from src.platform import require_base_currency
 from src.platform.base.errors import DomainError
 from src.portfolio import PortfolioNotFoundError, PortfolioService
-from src.reconciliation import get_reconciliation_stats
 from src.reporting import (
     ReportError,
     generate_balance_sheet,
@@ -221,12 +221,12 @@ async def get_statements_overview(
     return _serialize_tool_payload({"statements": items})
 
 
-async def get_reconciliation_status(ctx: AgentRunContext[AdvisorToolDeps]) -> str:
-    """Read transaction reconciliation match rate, pending review count, and unmatched count for the user."""
+async def get_category_status(ctx: AgentRunContext[AdvisorToolDeps]) -> str:
+    """Read how many movements are in the books, and how many of them have no category yet."""
     deps = ctx.deps
     try:
         async with _open_read_db(deps) as db:
-            stats = await get_reconciliation_stats(db, user_id=deps.user_id)
+            stats = await read_stats(db, deps.user_id)
     except (ValueError, DomainError) as exc:
         return _serialize_tool_payload({"error": str(exc)})
     return _serialize_tool_payload(stats)
@@ -240,7 +240,7 @@ def build_advisor_tools() -> tuple[AgentTool[AdvisorToolDeps], ...]:
         AgentTool(get_cash_flow),
         AgentTool(get_portfolio_holdings),
         AgentTool(get_statements_overview),
-        AgentTool(get_reconciliation_status),
+        AgentTool(get_category_status),
     )
 
 
@@ -251,6 +251,6 @@ __all__ = [
     "get_cash_flow",
     "get_income_statement",
     "get_portfolio_holdings",
-    "get_reconciliation_status",
+    "get_category_status",
     "get_statements_overview",
 ]

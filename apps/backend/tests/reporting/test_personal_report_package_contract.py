@@ -6,7 +6,7 @@ from decimal import Decimal
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select
@@ -19,17 +19,14 @@ from src.deps import PaginationParams
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
-    EconomicIntent,
     ExtractedTransactionRow,
     Stage1Status,
     StatementSourceType,
     TransactionDirection,
 )
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.deduplication import DeduplicationService, dual_write_layer2
-from src.extraction.extension.review_queue import create_entry_from_txn
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
-from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.ledger import (
@@ -40,16 +37,14 @@ from src.ledger import (
     JournalLineContribution,
     ResolvedJournalContribution,
 )
-from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.platform import DomainError
-from src.portfolio.orm.portfolio import DividendIncome
+from src.portfolio.orm.portfolio import CostBasisMethod, DividendIncome, ManagedPosition, PositionStatus
 from src.pricing import ManualValuationBasis, ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource
-from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
+from src.pricing.orm.market_data_override import MarketDataOverride
 from src.reporting import (
-    PERSONAL_REPORT_PACKAGE_CONTRACT,
-    PERSONAL_REPORT_PACKAGE_NOTES,
     PackageAssembler,
     PackageDocumentVersionError,
     PackageSectionContribution,
@@ -71,21 +66,18 @@ from src.routers.reports import (
 )
 from src.schemas import (
     PersonalReportingFrameworkId,
-    PersonalReportPackageContractResponse,
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
     PersonalReportPackageGenerateRequest,
-    PersonalReportPackageNotesResponse,
     PersonalReportPackageTraceabilityResponse,
 )
-from tests.factories import AccountFactory, AtomicTransactionFactory, UserFactory
+from tests.factories import AccountFactory, UserFactory
 from tests.reporting._report_fixtures import (
     _package_contract_fixture,
     _package_document,
     _package_notes_fixture,
     _patch_package_snapshot_inputs,
 )
-from tests.statement_ingestion import anchored_reviewed_posting_inputs
 
 _PKG_REQ = PersonalReportPackageGenerateRequest(
     framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
@@ -210,7 +202,7 @@ def test_package_contract_and_notes():
         notes["source-confidence-review"]["owner_domain"],
         notes["basis-of-preparation"]["source_state"],
         notes["valuation-basis"]["source_state"],
-    ) == ("reporting", "pricing", "portfolio", "reconciliation", "package_contract", "manual_valuation_snapshots")
+    ) == ("reporting", "pricing", "portfolio", "book", "package_contract", "manual_valuation_snapshots")
 
 
 @pytest.mark.parametrize(
@@ -348,7 +340,7 @@ async def test_package_preview_routes_through_the_single_assembler_and_legacy_re
 
 async def _install_trace_anchored_package_fixture(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch, *, fault_after_trace_flush: bool = False
-) -> UUID:
+) -> None:
     asset, income = (
         await AccountFactory.create_async(db, user_id=test_user.id, name="Anchored cash", type=AccountType.ASSET),
         await AccountFactory.create_async(db, user_id=test_user.id, name="Anchored income", type=AccountType.INCOME),
@@ -368,16 +360,6 @@ async def _install_trace_anchored_package_fixture(
         operation=f"pkg-{uuid4().hex[:8]}",
     )
     await db.commit()
-    disp_txn = await AtomicTransactionFactory.create_async(
-        db,
-        user_id=test_user.id,
-        txn_date=date(2025, 6, 30),
-        description="Package trace",
-        amount=Decimal("1.00"),
-        direction=TransactionDirection.IN,
-        source_documents=[],
-    )
-    await anchored_reviewed_posting_inputs(db, user_id=test_user.id, transaction=disp_txn, intent=EconomicIntent.INCOME)
     fixture = _package_document(
         readiness_state="blocked",
         blocking_count=1,
@@ -443,7 +425,6 @@ async def _install_trace_anchored_package_fixture(
     monkeypatch.setattr(
         "src.reporting.extension.package_document.TraceEmitter", FaultEmitter
     ) if fault_after_trace_flush else None
-    return disp_txn.id
 
 
 async def test_package_generate_creates_draft_or_trusted_snapshot(
@@ -495,21 +476,14 @@ async def test_package_generate_creates_draft_or_trusted_snapshot(
     ) and trusted.document.package_decision_id is not None
 
 
-async def test_extraction_disposition_7_frozen_package_persists_trace_bound_policy_snapshot(
+async def test_extraction_disposition_7_frozen_package_persists_policy_snapshot(
     db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(settings, "enable_ai_classification", False)
     monkeypatch.setattr(settings, "git_commit_sha", "a" * 40)
-    disp_txn_id = await _install_trace_anchored_package_fixture(db, test_user, monkeypatch)
+    await _install_trace_anchored_package_fixture(db, test_user, monkeypatch)
     snapshot = await generate_personal_report_package_snapshot(RequestContext(db, test_user.id), request=_PKG_REQ)
     policy = snapshot.document.statement_disposition_policy
-    trace = (
-        await db.execute(
-            select(TraceRecordRow).where(
-                TraceRecordRow.assertion_kind == "economic_intent", TraceRecordRow.target_id == str(disp_txn_id)
-            )
-        )
-    ).scalar_one()
     note = next(n for n in snapshot.document.sections.notes.notes if n.note_id == "statement-disposition-policy")
     assert policy.model_dump(mode="json") == {
         "schema_version": "1",
@@ -523,13 +497,8 @@ async def test_extraction_disposition_7_frozen_package_persists_trace_bound_poli
         "deployment_git_sha": "a" * 40,
         "semantic_digest": policy.semantic_digest,
     }
-    assert (
-        trace.assertion_version
-        == f"v{policy.schema_version}|{policy.policy_version}|{policy.mode}|machine:{policy.machine_confidence_threshold}|pnl:{policy.pnl_effect_confidence_threshold}|unknown:{policy.unknown_intent_outcome}|ambiguous:{policy.ambiguous_intent_outcome}|llm:{int(policy.live_llm_proposals_enabled)}|git:{policy.deployment_git_sha}"
-    )
     assert note.source_state == "frozen_runtime_policy_snapshot" and all(
-        s in note.disclosure
-        for s in ("disposition-v1", "Machine authority threshold is 0.85", "P&L authority threshold is 0.85", "a" * 40)
+        s in note.disclosure for s in ("the person, whose word wins", "To Confirm", "The AI is off", "a" * 40)
     )
     monkeypatch.setattr(settings, "git_commit_sha", "b" * 40)
     reopened = await get_personal_report_package_snapshot(snapshot_id=snapshot.id, ctx=RequestContext(db, test_user.id))
@@ -968,23 +937,10 @@ async def test_ledger_decision_boundary(db: AsyncSession, test_user: User):
     atomic_txn = (
         await db.execute(select(AtomicTransaction).where(AtomicTransaction.user_id == test_user.id))
     ).scalar_one()
-    decision, counter, source_dec, emitter = await anchored_reviewed_posting_inputs(
-        db, user_id=test_user.id, transaction=atomic_txn, intent=EconomicIntent.INCOME
+    entry = _make_pair_entry(
+        test_user.id, rdate, bank.id, income.id, amount=Decimal("120.00"), source_id=atomic_txn.id, memo="Row income"
     )
-    entry = await create_entry_from_txn(
-        db,
-        atomic_txn,
-        user_id=test_user.id,
-        auto_post=True,
-        source_type=JournalEntrySourceType.USER_CONFIRMED,
-        preloaded_statement=stmt,
-        preloaded_bank_account=bank,
-        disposition=decision,
-        counter_account=counter,
-        source_decision=source_dec,
-        trace_emitter=emitter,
-        base_currency="SGD",
-    )
+    db.add(entry)
     unk_entry = _make_pair_entry(
         test_user.id, rdate, bank.id, income.id, amount=Decimal("88.00"), source_id=unk_id, memo="Unsupported source"
     )

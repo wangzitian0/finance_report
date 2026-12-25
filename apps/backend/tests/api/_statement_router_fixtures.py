@@ -18,17 +18,14 @@ from src.extraction import (
     StatementEvidenceType,
     TransactionDirection,
 )
-from src.extraction.orm.layer1 import UploadedDocument
-from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension.deduplication import dual_write_layer2
 from src.extraction.extension.result_contract import build_statement_extraction_result
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
-from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.runtime import StorageError
 
 
@@ -151,69 +148,6 @@ async def persist_mock_result(
     return result
 
 
-async def add_reviewed_disposition_rule(
-    db,
-    *,
-    user_id,
-    keyword: str,
-    account_type: AccountType,
-    category: str,
-) -> None:
-    account = Account(
-        user_id=user_id, name=f"{account_type.value.title()} - {category}", type=account_type, currency="SGD"
-    )
-    db.add(account)
-    await db.flush()
-    rule = (
-        await db.execute(
-            select(ClassificationRule).where(
-                ClassificationRule.user_id == user_id,
-                ClassificationRule.rule_name == "llm-category-policy",
-                ClassificationRule.version_number == 2,
-            )
-        )
-    ).scalar_one_or_none()
-    if rule is None:
-        rule = ClassificationRule(
-            user_id=user_id,
-            version_number=2,
-            effective_date=date(2025, 1, 1),
-            is_active=False,
-            rule_name="llm-category-policy",
-            rule_type=RuleType.ML_MODEL,
-            rule_config={},
-            created_by=user_id,
-        )
-        db.add(rule)
-        await db.flush()
-    txns = (await db.execute(select(AtomicTransaction).where(AtomicTransaction.user_id == user_id))).scalars().all()
-    kw = keyword.casefold()
-    for txn in txns:
-        if kw not in (txn.description or "").casefold():
-            continue
-        existing = (
-            await db.execute(
-                select(TransactionClassification).where(
-                    TransactionClassification.atomic_txn_id == txn.id,
-                    TransactionClassification.rule_version_id == rule.id,
-                    TransactionClassification.status.in_((ClassificationStatus.DRAFT, ClassificationStatus.APPLIED)),
-                )
-            )
-        ).scalar_one_or_none()
-        if existing is None:
-            db.add(
-                TransactionClassification(
-                    atomic_txn_id=txn.id,
-                    rule_version_id=rule.id,
-                    account_id=account.id,
-                    tags={"category": category, "accepted_by_user": True},
-                    confidence_score=99,
-                    status=ClassificationStatus.APPLIED,
-                )
-            )
-    await db.flush()
-
-
 async def add_txn(
     db,
     statement,
@@ -260,30 +194,6 @@ async def create_statement_with_bank(
     bank = await create_statement_account(db, user_id, bank_name or f"Bank {file_hash}")
     statement = await add_statement(db, user_id, file_hash, confidence=confidence, account_id=bank.id, closing=closing)
     return statement, bank
-
-
-async def counter_account_names(db, txn, bank_id) -> set[str]:
-    entry = (
-        await db.execute(
-            select(JournalEntry).where(JournalEntry.source_id == txn.id).options(selectinload(JournalEntry.lines))
-        )
-    ).scalar_one()
-    account_ids = {line.account_id for line in entry.lines if line.account_id != bank_id}
-    return set((await db.execute(select(Account.name).where(Account.id.in_(account_ids)))).scalars())
-
-
-async def leg_and_entry_for(db, txn) -> tuple[ReconciliationMatch, JournalEntry]:
-    match = (
-        await db.execute(select(ReconciliationMatch).where(ReconciliationMatch.atomic_txn_id == txn.id))
-    ).scalar_one()
-    entry = (
-        await db.execute(
-            select(JournalEntry)
-            .where(JournalEntry.id == match.journal_entry_ids[0])
-            .options(selectinload(JournalEntry.lines))
-        )
-    ).scalar_one()
-    return match, entry
 
 
 async def approve_reviewed(client, statement_id, body: dict | None = None):

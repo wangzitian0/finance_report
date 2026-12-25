@@ -1,13 +1,12 @@
-import pytest
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
-from uuid import uuid4
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.reporting.extension.cash_flow as cf_mod
-from src.audit import JournalEntrySourceType, Money, SqlTraceRecordRepository, TraceEmitter
+from src.audit import Money, SqlTraceRecordRepository, TraceEmitter
 from src.extraction import (
     BankStatementStatus,
     ExtractionMethod,

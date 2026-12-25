@@ -7,7 +7,7 @@ lifecycle verbs; voiding creates its reversal through the system anchored comman
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import cast
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 import src.config
-from src.audit import JournalEntrySourceType, normalize_source_type, promote_entry_source_type
+from src.audit import JournalEntrySourceType, normalize_source_type
 from src.audit.money import Currency
 from src.ledger.base.decision_anchor import DecisionAnchor
 from src.ledger.base.memo import fit_journal_memo
@@ -45,8 +45,6 @@ __all__ = [
     "active_journal_entry_filter",
     "delete_draft_journal_entry",
     "get_owned_journal_entry",
-    "mark_journal_entries_reconciled_by_ids",
-    "mark_journal_entry_reconciled",
     "post_journal_entries",
     "post_journal_entry",
     "validate_line_account_ownership",
@@ -209,7 +207,7 @@ def _build_anchored_journal_entry(
         for account in draft_accounts.values():
             if account.code == PROCESSING_ACCOUNT_CODE:
                 raise ValidationError(
-                    f"Processing account (code {PROCESSING_ACCOUNT_CODE}) is reserved for internal transfer reconciliation and cannot be used in {normalized_source.value} journal entries"
+                    f"Processing account (code {PROCESSING_ACCOUNT_CODE}) is reserved for internal transfers and cannot be used in {normalized_source.value} journal entries"
                 )
 
     entry_pk = uuid4()
@@ -471,51 +469,6 @@ async def delete_draft_journal_entry(db: AsyncSession, entry_id: UUID, user_id: 
     if entry.status != JournalEntryStatus.DRAFT:
         raise ValidationFailedError("Only draft entries can be deleted")
     await db.delete(entry)
-
-
-def mark_journal_entry_reconciled(
-    entry: JournalEntry,
-    *,
-    promote_source_type: JournalEntrySourceType | None = None,
-) -> bool:
-    """Mark a non-void journal entry reconciled, promoting source type when mutable."""
-    if entry.status == JournalEntryStatus.VOID:
-        return False
-    was_immutable = entry.status in (JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED)
-    entry.status = JournalEntryStatus.RECONCILED
-    if promote_source_type is not None and not was_immutable:
-        promote_entry_source_type(entry, promote_source_type)
-    return True
-
-
-async def mark_journal_entries_reconciled_by_ids(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    entry_ids: Collection[UUID],
-    promote_source_type: JournalEntrySourceType | None = None,
-) -> set[UUID]:
-    """Mark non-VOID owned journal entries reconciled by ID and return reconciled IDs."""
-    if not entry_ids:
-        return set()
-    entries = (
-        (
-            await db.execute(
-                select(JournalEntry).where(
-                    JournalEntry.user_id == user_id,
-                    JournalEntry.id.in_(entry_ids),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    reconciled_ids: set[UUID] = set()
-    for entry in entries:
-        mark_journal_entry_reconciled(entry, promote_source_type=promote_source_type)
-        if entry.status == JournalEntryStatus.RECONCILED:
-            reconciled_ids.add(entry.id)
-    return reconciled_ids
 
 
 async def list_journal_entries_page(

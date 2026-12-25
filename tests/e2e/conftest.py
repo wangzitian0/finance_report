@@ -202,7 +202,7 @@ def config() -> TestConfig:
 async def shared_auth_state() -> AsyncGenerator[AuthState, None]:
     # Shared by deterministic page tests only (no `llm` test uses it): AI flags off (finance_report#3454).
     state = await register_e2e_user(
-        TestConfig.APP_URL, "e2e-session", disable_auto_accept=True
+        TestConfig.APP_URL, "e2e-session", disable_ai_classification=True
     )
     yield state
     release_ephemeral_e2e_user(state)
@@ -413,7 +413,6 @@ async def auth_headers_unique(
     state = await register_e2e_user(
         TestConfig.APP_URL,
         "e2e-unique",
-        disable_auto_accept=not is_product_defaults,
         disable_ai_classification=(not is_product_defaults) and (not is_llm),
     )
     record_journey_user(request.node, state.access_token)
@@ -434,7 +433,6 @@ async def authenticated_page_unique(
     state = await register_e2e_user(
         TestConfig.APP_URL,
         "e2e-unique",
-        disable_auto_accept=not is_product_defaults,
         disable_ai_classification=(not is_product_defaults) and (not is_llm),
     )
     record_journey_user(request.node, state.access_token)
@@ -457,7 +455,7 @@ async def mobile_authenticated_page_unique(
 ) -> AsyncGenerator[Page, None]:
     """A fresh user on the review path, in the Pixel 7 context."""
     state = await register_e2e_user(
-        TestConfig.APP_URL, "e2e-mobile", disable_auto_accept=True
+        TestConfig.APP_URL, "e2e-mobile", disable_ai_classification=True
     )
     record_journey_user(request.node, state.access_token)
     page = await open_authenticated_page(

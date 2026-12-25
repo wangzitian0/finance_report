@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 from dataclasses import replace
@@ -12,10 +11,9 @@ from uuid import uuid4
 import pytest
 from httpx import AsyncClient
 from reportlab.pdfgen import canvas
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.advisor.extension.service import AIAdvisorService
 from src.composition import compose_statement_ingestion_use_case
@@ -32,13 +30,9 @@ from src.extraction import (
     StatementIngestionStatus,
     create_run,
 )
-from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension import service as extraction_service_module
 from src.extraction.extension.service import ExtractionService
-from src.extraction.orm.layer2 import AtomicTransaction
-from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
 from src.extraction.orm.statement_run import StatementRun
-from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     AccountType,
     Direction,
@@ -48,11 +42,7 @@ from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.llm import ModelFailureKind
 from src.llm.extension.agent import CallSite, model_call_failed
-from src.reconciliation.extension.review_queue import _get_locked_pending_match
-from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
 from src.reporting.extension import balance_sheet as bs_module
-from src.reporting.extension import income_statement as is_module
-from tests.api._statement_router_fixtures import add_txn, create_statement_with_bank
 from tests.extraction._statement_run_helpers import Sleeps
 from tests.factories import StatementSummaryFactory
 
@@ -69,74 +59,6 @@ def _pdf_bytes_for_statement() -> bytes:
     pdf.showPage()
     pdf.save()
     return buf.getvalue()
-
-
-@pytest.mark.old_path
-async def test_seam1_edit_accept_posts_on_approval_and_rejects_duplicate_feedback(
-    client: AsyncClient, db: AsyncSession, test_user
-) -> None:
-    test_user.ai_settings = {"auto_accept_ai_suggestions": False}
-    statement, bank = await create_statement_with_bank(
-        db, test_user.id, "seam1_edit_accept_hash", closing="85.00", confidence=88
-    )
-    txn = await add_txn(
-        db, statement, txn_date=date(2025, 1, 10), description="Cold Storage", amount=Decimal("15.00"), direction="OUT"
-    )
-    rule = ClassificationRule(
-        user_id=test_user.id,
-        created_by=test_user.id,
-        rule_name=f"seam1-rule-{uuid4()}",
-        version_number=1,
-        effective_date=date(2025, 1, 1),
-        rule_type=RuleType.ML_MODEL,
-        rule_config={},
-    )
-    db.add(rule)
-    await db.flush()
-    draft = TransactionClassification(
-        atomic_txn_id=txn.id,
-        rule_version_id=rule.id,
-        account_id=None,
-        tags={"category": "DINING", "reason": "initial"},
-        confidence_score=72,
-        status=ClassificationStatus.DRAFT,
-    )
-    db.add(draft)
-    await db.commit()
-
-    fb_resp = await client.post(
-        "/statements/classification-feedback",
-        json={
-            "suggestion_id": str(draft.id),
-            "action": "edit_accept",
-            "corrected_value": {"value": "groceries"},
-        },
-    )
-    assert fb_resp.status_code == 201, fb_resp.text
-    assert fb_resp.json()["effect"] == "corrected"
-
-    approve_resp = await client.post(f"/statements/{statement.id}/approvals")
-    assert approve_resp.status_code == 200, approve_resp.text
-    assert approve_resp.json()["journal_entries_created"] >= 1
-
-    entry = (
-        await db.execute(
-            select(JournalEntry).where(JournalEntry.source_id == txn.id).options(selectinload(JournalEntry.lines))
-        )
-    ).scalar_one()
-    assert entry.status is JournalEntryStatus.POSTED
-    counter_ids = [line.account_id for line in entry.lines if line.account_id != bank.id]
-    counter_names = set((await db.execute(select(Account.name).where(Account.id.in_(counter_ids)))).scalars())
-    assert counter_names == {"Expense - Groceries"}
-
-    dup_resp = await client.post(
-        "/statements/classification-feedback",
-        json={"suggestion_id": str(draft.id), "action": "accept"},
-    )
-    assert dup_resp.status_code == 409, dup_resp.text
-    detail = dup_resp.json()["detail"]
-    assert isinstance(detail, dict), detail
-    assert detail.get("status") == ClassificationStatus.APPLIED.value
 
 
 async def test_seam2_real_extraction_service_transient_llm_error_triggers_auto_retry(
@@ -233,49 +155,6 @@ async def test_seam2_real_extraction_service_transient_llm_error_triggers_auto_r
     assert extract_runs[1].trigger is RunTrigger.AUTO_RETRY
 
 
-@pytest.mark.no_ledger_journey(reason="Row locking only")
-async def test_seam3_reconciliation_match_lock_does_not_block_atomic_txn_key_share(
-    db: AsyncSession, db_engine, test_user
-) -> None:
-    txn = AtomicTransaction(
-        user_id=test_user.id,
-        txn_date=date(2026, 1, 5),
-        amount=Decimal("25.00"),
-        direction="OUT",
-        description="Lock order test",
-        currency="SGD",
-        dedup_hash=f"seam3-lock-{uuid4()}",
-        source_documents=[],
-    )
-    db.add(txn)
-    await db.flush()
-    match = ReconciliationMatch(
-        atomic_txn_id=txn.id,
-        journal_entry_ids=[],
-        match_score=90,
-        status=ReconciliationStatus.PENDING_REVIEW,
-    )
-    db.add(match)
-    await db.commit()
-
-    maker = async_sessionmaker(db_engine, expire_on_commit=False)
-    async with maker() as session1:
-        locked_match = await _get_locked_pending_match(session1, match.id, test_user.id)
-        assert locked_match.id == match.id
-
-        async with maker() as session2:
-            await session2.execute(text("SET LOCAL lock_timeout = '500ms'"))
-            locked_txn_id = await asyncio.wait_for(
-                session2.scalar(
-                    select(AtomicTransaction.id).where(AtomicTransaction.id == txn.id).with_for_update(key_share=True)
-                ),
-                timeout=2.0,
-            )
-            assert locked_txn_id == txn.id
-            await session2.rollback()
-        await session1.rollback()
-
-
 @pytest.mark.no_ledger_journey(reason="Review read error: nothing is posted")
 async def test_seam3_review_endpoint_reports_unverifiable_text_layer_on_read_error(
     client: AsyncClient, db: AsyncSession, test_user
@@ -358,21 +237,6 @@ async def test_seam4_reports_return_503_without_raw_sql_leak_on_db_error(
     )
     assert bs_resp.status_code == 503, bs_resp.text
     assert "secret_internal_table" not in bs_resp.text
-
-    orig_execute = AsyncSession.execute
-
-    async def fail_classification_sql(self, statement, *args, **kwargs):
-        if "transaction_classification" in str(statement):
-            raise OperationalError("SELECT * FROM secret_internal_table", {}, Exception("connection dropped"))
-        return await orig_execute(self, statement, *args, **kwargs)
-
-    monkeypatch.setattr(AsyncSession, "execute", fail_classification_sql)
-    is_resp = await client.get(
-        "/reports/income-statement",
-        params={"start_date": "2026-02-01", "end_date": "2026-02-28", "currency": "SGD"},
-    )
-    assert is_resp.status_code == 503, is_resp.text
-    assert "secret_internal_table" not in is_resp.text
 
 
 @pytest.mark.no_ledger_journey(reason="Chat suggestion timeout")

@@ -71,26 +71,6 @@ class StatementConfidenceRow:
     balance_validated: bool | None
 
 
-@dataclass(frozen=True, slots=True)
-class AtomicOutflow:
-    """One earlier money-out fact, as anomaly detection compares it."""
-
-    id: UUID
-    txn_date: date
-    amount: Decimal
-    description: str
-
-
-@dataclass(frozen=True, slots=True)
-class AtomicTransactionAnomalyMetrics:
-    """Aggregated history metrics for transaction anomaly detection."""
-
-    avg_amount: Decimal | None
-    same_day_desc_count: int
-    recent_desc_count: int
-    prior_outflows: tuple[AtomicOutflow, ...] = ()
-
-
 class AtomicTransactionView(Protocol):
     """Structural view of an atomic transaction exposed to consumers."""
 
@@ -147,8 +127,6 @@ class StatementSummaryView(Protocol):
 __all__ = [
     "AtomicPositionColumnLimits",
     "AtomicPositionFact",
-    "AtomicOutflow",
-    "AtomicTransactionAnomalyMetrics",
     "AtomicTransactionView",
     "StatementConfidenceRow",
     "StatementDataQualityRow",

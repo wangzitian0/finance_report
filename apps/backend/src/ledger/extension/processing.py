@@ -92,11 +92,6 @@ def is_money_of_a_row_filter(user_id: UUID) -> ColumnElement[bool]:
     )
 
 
-async def is_taken_back_as_a_repeat(db: AsyncSession, *, user_id: UUID, entry_id: UUID) -> bool:
-    """Whether another statement lists the row of the entry too, and the books took the entry back."""
-    return str(entry_id) in set(await db.scalars(taken_back_entry_ids(user_id)))
-
-
 def _is_leg_line() -> ColumnElement[bool]:
     return or_(JournalLine.event_type.is_(None), JournalLine.event_type.not_in(_SETTLED_LEG_TAGS))
 

@@ -26,7 +26,6 @@ PACKAGE_LAYER: dict[str, PackageClass] = {
     "ledger": "domain",
     "portfolio": "domain",
     "pricing": "domain",
-    "reconciliation": "domain",
     "reporting": "domain",
     "workflow": "domain",
     "backend": "app",
@@ -51,7 +50,6 @@ PACKAGE_TO_GOVERNANCE_DOMAIN: dict[str, str] = {
     "ledger": "ledger",
     "portfolio": "portfolio",
     "pricing": "pricing",
-    "reconciliation": "reconciliation",
     "reporting": "reporting",
     "workflow": "workflow",
 }

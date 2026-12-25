@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
-from dataclasses import replace
 from datetime import date
 from decimal import Decimal
-from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -15,26 +13,19 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import SqlTraceRecordRepository, TraceDecisionPolicyRegistry, TraceEmitter
-from src.book import Category, ask_payers, payer, rebuild, say, settle_accounts, subject
+from src.book import ask_payers, rebuild, settle_accounts
 from src.config import settings
 from src.database import async_session_maker, create_session_maker_from_db
 from src.extraction import (
-    DispositionMode,
-    DispositionPolicy,
     ParseJob,
     StatementIngestionUseCase,
     StatementPostingDependencies,
-    StatementPostingOutcome,
-    TransactionDirection,
-    auto_create_posted_entries_for_statement,
     build_statement_ingestion_use_case,
     extraction_trace_policy_registry,
-    settle_transfers_after_change,
     snapshot_currencies,
     submit_classify_run as _ext_submit_classify_run,
     submit_parse_pipeline as _ext_submit_parse_pipeline,
 )
-from src.extraction.orm.layer2 import AtomicTransaction
 from src.identity import get_effective_base_currency, get_operator_base_currency
 from src.ledger import (
     JournalEntryLike,
@@ -47,16 +38,6 @@ from src.portfolio import active_stock_symbols, cleanup_positions_after_snapshot
 from src.portfolio import known_user_asset_identifiers as known_user_asset_identifiers
 from src.pricing import MarketDataScopes, PricingError, fetch_planned_freshness, get_exchange_rate
 from src.pricing import refresh_market_data_for_scopes
-from src.reconciliation import (
-    ReviewedDispositionDependencies,
-    accepted_transfer_txn_ids,
-    orchestrate_statement_disposition,
-    post_named_transfers_for_user,
-    release_transaction_dispositions,
-    settle_transfers_of_book,
-    supersede_transaction_transfer_legs,
-    void_released_txn_ids,
-)
 from src.runtime import StorageService
 
 
@@ -126,35 +107,18 @@ async def post_guided_opening_balances(
     )
 
 
-def compose_statement_posting_dependencies(
-    disposition_mode: DispositionMode | None = None,
-) -> StatementPostingDependencies:
+def compose_statement_posting_dependencies() -> StatementPostingDependencies:
     return StatementPostingDependencies(
-        transfer_exclusions=accepted_transfer_txn_ids,
-        void_released_txn_ids=void_released_txn_ids,
         fx_rate_provider=get_exchange_rate,
         fx_rate_error=PricingError,
         trace_emitter_factory=compose_financial_trace_emitter,
-        disposition_mode=disposition_mode or DispositionMode(settings.statement_disposition_mode),
-        post_named_transfers=post_named_transfers_for_user,
-        release_reconciliation=lambda db, uid, tids, rsn: release_transaction_dispositions(
-            db, user_id=uid, transaction_ids=tids, reason=rsn
-        ),
         release_positions=lambda db, uid, affected: cleanup_positions_after_snapshot_release(
             db, user_id=uid, affected_assets=affected
         ),
         base_currency_resolver=lambda db, uid: get_effective_base_currency(db, user_id=uid),
-        disposition_orchestrator=orchestrate_statement_disposition,
-        settle_transfers=lambda db, uid, base: settle_transfers_of_book(db, uid, base_currency=base),
-        rebuild_book=rebuild if settings.book_from_rows else None,
-        ask_payers=ask_payers if settings.book_from_rows else None,
-        settle_accounts=settle_accounts if settings.book_from_rows else None,
-    )
-
-
-def compose_reviewed_disposition_dependencies(db: AsyncSession) -> ReviewedDispositionDependencies:
-    return ReviewedDispositionDependencies(
-        trace_emitter=compose_financial_trace_emitter(db), disposition_policy=DispositionPolicy()
+        rebuild_book=rebuild,
+        ask_payers=ask_payers,
+        settle_accounts=settle_accounts,
     )
 
 
@@ -176,7 +140,7 @@ async def submit_parse_pipeline(*, job: ParseJob, content: bytes, db: AsyncSessi
     )
 
 
-async def submit_classify_run(run_id: UUID, *, db: AsyncSession) -> asyncio.Task[int] | None:
+async def submit_classify_run(run_id: UUID, *, db: AsyncSession) -> asyncio.Task[None] | None:
     return await _ext_submit_classify_run(
         run_id,
         session_maker=create_session_maker_from_db(db),
@@ -224,55 +188,3 @@ async def refresh_market_data_for_brokerage_import(
             user_id=user_id,
             fetcher=fetch_planned_freshness,
         )
-
-
-async def rebuild_book(db: AsyncSession, user_id: UUID) -> None:
-    """The last step of each change by hand: an entry, an opening balance, a category or the base currency."""
-    if settings.book_from_rows:
-        await rebuild(db, user_id)
-
-
-async def keep_correction(db: AsyncSession, user_id: UUID, transaction_id: UUID, category: str) -> None:
-    """A category given on a row that waits for approval is the word of the person on its payer."""
-    if not settings.book_from_rows:
-        return
-    txn = await db.get(AtomicTransaction, transaction_id)
-    name = subject((payer(txn.description), txn.direction is TransactionDirection.IN))
-    if await say(db, user_id, name, Category(category)):
-        await rebuild(db, user_id)
-
-
-async def settle_transfers(db: AsyncSession, user_id: UUID, *, base_currency: str | None = None) -> None:
-    """The last step of each operation that posts or voids a row, or changes which rows have a pair."""
-    await settle_transfers_after_change(
-        db, user_id, dependencies=compose_statement_posting_dependencies(), base_currency=base_currency
-    )
-
-
-async def _supersede_transfer_legs(db: AsyncSession, user_id: UUID, transaction_id: UUID, reason: str) -> None:
-    await supersede_transaction_transfer_legs(db, user_id=user_id, transaction_id=transaction_id, reason=reason)
-
-
-def compose_decision_callbacks() -> dict[str, Any]:
-    async def settle(db: AsyncSession, user_id: UUID, base_currency: str) -> None:
-        await settle_transfers(db, user_id, base_currency=base_currency)
-
-    return {"supersede_transfer_legs": _supersede_transfer_legs, "settle": settle}
-
-
-def compose_correction_callbacks() -> dict[str, Any]:
-    # A correction posts a booked row again, so it does not ask again whether the row is a hand-recorded payment.
-    deps = replace(
-        compose_statement_posting_dependencies(DispositionMode.ENFORCE),
-        disposition_orchestrator=partial(orchestrate_statement_disposition, compare_with_hand_entries=False),
-    )
-
-    async def repost(db: AsyncSession, stmt: Any, uid: UUID, txns: list[Any]) -> StatementPostingOutcome:
-        outcome = await auto_create_posted_entries_for_statement(db, stmt, uid, dependencies=deps, transactions=txns)
-        await settle_transfers(db, uid)
-        return outcome
-
-    return {
-        "supersede_transfer_legs": _supersede_transfer_legs,
-        "repost_approved_statement": repost,
-    }

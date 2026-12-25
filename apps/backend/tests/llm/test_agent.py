@@ -20,7 +20,7 @@ from src.llm.extension.agent import (
 pytestmark = pytest.mark.no_db
 
 DECODING = DecodingSpec(decoding_version="test.v1", thinking=False, timeout=5.0)
-SITE = CallSite.RECONCILIATION_SEMANTIC_SCORE
+SITE = CallSite.BOOK_PAYERS
 
 
 def test_to_user_content_maps_the_media_dicts_to_parts() -> None:
@@ -48,6 +48,7 @@ async def test_complete_text_and_iterate_text_return_the_reply_of_the_model(fake
 async def test_the_token_cap_is_passed_via_decoding_spec_for_zai_and_other_providers(fake_llm, monkeypatch) -> None:
     """`agent.py` forwards `DecodingSpec.max_tokens` untouched; `ZaiModel` sets `openai_chat_supports_max_completion_tokens=False`."""
     from infra2_sdk.llm import LlmSettings, create_llm_agent
+
     from src.config import settings
 
     sent = fake_llm("ok")
@@ -220,7 +221,7 @@ async def test_iterate_text_raises_the_failure_of_the_call_in_the_task_of_the_re
     assert (seen, raised.value.kind, failures_counter) == (
         ["a ", "b "],
         ModelFailureKind.UNAVAILABLE,
-        [("reconciliation.semantic_score", "unavailable")],
+        [("book.payers", "unavailable")],
     )
 
     fake_llm(ModelHTTPError(status_code=429, model_name="m", body="x"))  # a failure before the first chunk

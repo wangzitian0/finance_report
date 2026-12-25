@@ -32,8 +32,6 @@ from src.advisor.extension import service as ai_advisor_service
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 from src.audit import JournalEntrySourceType
 from src.config import settings
-from src.extraction import TransactionDirection
-from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import (
     AccountType,
     Direction,
@@ -43,8 +41,6 @@ from src.ledger import (
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.llm import LLMError, ModelCallFailed, ModelFailureKind, estimate_tokens
-from src.reconciliation import ReconciliationStatus
-from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.reporting import ReportError
 from tests.ai.conftest import (
     aboom,
@@ -460,7 +456,7 @@ async def test_get_financial_context_handles_report_errors(
         context["monthly_income"],
         context["monthly_expenses"],
         context["top_expenses"],
-        context["match_rate"],
+        context["movements_count"],
         context["balance_sheet_confidence_tier"],
         context["income_statement_confidence_tier"],
     ) == (
@@ -472,7 +468,7 @@ async def test_get_financial_context_handles_report_errors(
         "unavailable",
         "unavailable",
         "N/A",
-        "0.0%",
+        "0",
         "UNAVAILABLE",
         "UNAVAILABLE",
     )
@@ -491,8 +487,7 @@ async def test_advisor_context_sources_and_degradation(
         "monthly_income": "SGD 5000.00",
         "monthly_expenses": "SGD 3000.00",
         "top_expenses": "Dining: SGD 500.00",
-        "unmatched_count": "1",
-        "pending_review": "2",
+        "to_confirm_count": "1",
     }
     monkeypatch.setattr(
         ai_advisor_service,
@@ -549,7 +544,7 @@ async def test_advisor_context_sources_and_degradation(
     degraded = await service.get_advisor_context(
         db,
         test_user.id,
-        financial_context={**fin, "top_expenses": "N/A", "unmatched_count": "0", "pending_review": "0"},
+        financial_context={**fin, "top_expenses": "N/A", "to_confirm_count": "0"},
         base_currency="SGD",
     )
     assert (
@@ -649,18 +644,18 @@ def test_grounding_metadata_and_confidence_rollup() -> None:
             "total_assets": "SGD 1200.00",
             "equity": "SGD 900.00",
             "monthly_expenses": "SGD 300.00",
-            "pending_review": "2",
+            "to_confirm_count": "2",
             "balance_sheet_confidence_tier": "TRUSTED",
             "income_statement_confidence_tier": "HIGH",
             "advisor_context": json.dumps(
                 {
                     "suggestions": [
                         {
-                            "basis": "Cash-flow context has 2 pending reconciliation review item(s).",
+                            "basis": "Cash-flow context has 2 movement(s) without a category.",
                             "confidence_tier": "review_required",
-                            "source_refs": ["cash_flow", "reconciliation"],
-                            "limitation": "Unreviewed reconciliation items should not be treated as trusted.",
-                            "next_action_href": "/reconciliation?tab=review-queue",
+                            "source_refs": ["cash_flow", "book"],
+                            "limitation": "Money without a category is not complete.",
+                            "next_action_href": "/audit",
                         }
                     ]
                 }
@@ -673,21 +668,21 @@ def test_grounding_metadata_and_confidence_rollup() -> None:
         "income_statement.current_month",
     } and {c.confidence_tier for c in metadata.citations} >= {"TRUSTED", "HIGH"}
     assert [a.model_dump() for a in metadata.actions] == [
-        {"kind": "reconciliation_review", "label": "Review 2", "href": "/reconciliation?tab=review-queue", "count": 2}
+        {"kind": "category_review", "label": "Review 2", "href": "/audit", "count": 2}
     ]
     assert (
         service._safe_chat_href("/reports?tab=balance-sheet&currency=SGD"),
         service._safe_chat_href("/reports?tab=package#readiness"),
-        service._safe_chat_href("/reconciliation?tab=review-queue&limit=10"),
-        service._safe_chat_href("/reconciliation?tab=review-queue?evil=1"),
+        service._safe_chat_href("/audit?tab=needs-you&limit=10"),
+        service._safe_chat_href("/audit?tab=needs-you?evil=1"),
         service._safe_chat_href("/audit?tab=needs-you"),
         service._safe_chat_href("/reports/package"),
         worst_confidence_tier(["HIGH", "UNAVAILABLE", "LOW"]),
     ) == (
         "/reports?tab=balance-sheet",
         "/reports?tab=package",
-        "/reconciliation?tab=review-queue",
-        "/",
+        "/audit",
+        "/audit",
         "/audit",
         "/",
         "UNAVAILABLE",
@@ -698,7 +693,7 @@ def test_grounding_metadata_and_confidence_rollup() -> None:
 def test_build_chat_grounding_metadata_skips_citations_for_non_data_and_write_prompts() -> None:
     """Concept questions and write requests must not carry Financial Summary or review actions (#3219)."""
     service = AIAdvisorService()
-    ctx = {"total_assets": "SGD 1200.00", "pending_review": "2"}
+    ctx = {"total_assets": "SGD 1200.00", "to_confirm_count": "2"}
     for msg in (
         "Tell me a joke about finance",
         "What is double-entry bookkeeping?",
@@ -887,66 +882,6 @@ async def test_every_llm_error_of_the_stream_becomes_a_status_of_the_advisor(
     assert raised.value.status_code == 503 and "no provider" not in str(raised.value)
 
 
-@pytest.mark.old_path
-async def test_get_financial_context_counts_only_the_matches_of_the_user(db: AsyncSession, test_user) -> None:
-    other_id, today = (await UserFactory.create_async(db)).id, date.today()
-    await _seed_ledger(
-        db,
-        test_user.id,
-        entry_date=today,
-        equity_amt=Decimal("1000.00"),
-        income_amt=Decimal("500.00"),
-        expense_amt=Decimal("200.00"),
-    )
-    m = AtomicTransaction(
-        user_id=test_user.id,
-        txn_date=today,
-        description="Salary",
-        amount=Decimal("100.00"),
-        direction=TransactionDirection.IN,
-        currency="SGD",
-        dedup_hash=f"advisor-matched-{uuid4()}",
-        source_documents=[],
-    )
-    u = AtomicTransaction(
-        user_id=test_user.id,
-        txn_date=today,
-        description="Misc",
-        amount=Decimal("50.00"),
-        direction=TransactionDirection.OUT,
-        currency="SGD",
-        dedup_hash=f"advisor-unmatched-{uuid4()}",
-        source_documents=[],
-    )
-    o = AtomicTransaction(
-        user_id=other_id,
-        txn_date=today,
-        description="Other",
-        amount=Decimal("999.00"),
-        direction=TransactionDirection.OUT,
-        currency="SGD",
-        dedup_hash=f"advisor-other-{uuid4()}",
-        source_documents=[],
-    )
-    db.add_all([m, u, o])
-    await db.flush()
-    db.add_all(
-        [
-            ReconciliationMatch(atomic_txn_id=m.id, status=ReconciliationStatus.ACCEPTED),
-            ReconciliationMatch(atomic_txn_id=u.id, status=ReconciliationStatus.PENDING_REVIEW),
-        ]
-    )
-    await db.commit()
-    ctx = await AIAdvisorService().get_financial_context(db, test_user.id, base_currency="SGD")
-    assert (
-        ctx["monthly_income"],
-        ctx["monthly_expenses"],
-        ctx["unmatched_count"],
-        ctx["pending_review"],
-        ctx["match_rate"],
-    ) == ("SGD 500.00", "SGD 200.00", "0", "1", "50.0%")
-
-
 async def test_get_financial_context_shows_a_historical_month_and_the_rollforward(db: AsyncSession) -> None:
     today = date.today()
     u_hist, u_roll = (await UserFactory.create_async(db)).id, (await UserFactory.create_async(db)).id
@@ -1031,7 +966,7 @@ async def test_advisor_2598_1_financial_context_derives_confidence_tiers_from_li
         ("generate_balance_sheet", bs),
         ("generate_income_statement", inc),
         ("get_category_breakdown", {"items": [{"category_name": "Rent", "total": "1200.00"}]}),
-        ("get_reconciliation_stats", SimpleNamespace(unmatched_transactions=0, pending_review=0, match_rate=100.0)),
+        ("read_stats", SimpleNamespace(movements=1, to_confirm=0)),
     ):
         monkeypatch.setattr(ai_advisor_service, attr, lambda *_a, _v=val, **_k: aret(_v))
     context = await AIAdvisorService()._get_financial_summary_context(fake_db, uuid4(), base_currency="SGD")

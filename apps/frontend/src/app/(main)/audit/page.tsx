@@ -19,7 +19,7 @@ import { useApiQuery } from "@/hooks/useApiQuery";
 import { useAttentionQueue } from "@/hooks/useAttentionQueue";
 import { useDataQualityHealth } from "@/hooks/useDataQualityHealth";
 import { isWorkflowStatusResponse, useWorkflowStatusQuery } from "@/hooks/useWorkflowStatus";
-import { RECONCILIATION_STATS_QUERY_KEY, SHARED_STALE_MS } from "@/lib/sharedQueries";
+import { BOOK_STATS_QUERY_KEY, SHARED_STALE_MS } from "@/lib/sharedQueries";
 import { countLabel } from "@/lib/statusLabels";
 
 /**
@@ -113,7 +113,7 @@ export default function AuditPage() {
  */
 function useAuditHold(): { settled: boolean; reason: string | null } {
   const workflow = useWorkflowStatusQuery();
-  const stats = useApiQuery(RECONCILIATION_STATS_QUERY_KEY, "reconciliation_stats_reconciliation_stats_get", {}, { staleTime: SHARED_STALE_MS });
+  const stats = useApiQuery(BOOK_STATS_QUERY_KEY, "stats_book_stats_get", {}, { staleTime: SHARED_STALE_MS });
   const reasons: string[] = [];
   if (workflow.isError || stats.isError) {
     reasons.push("The open items could not be read.");
@@ -121,9 +121,9 @@ function useAuditHold(): { settled: boolean; reason: string | null } {
   if (isWorkflowStatusResponse(workflow.data) && workflow.data.primary_state === "blocked") {
     reasons.push("A blocker holds your reports.");
   }
-  const unmatched = stats.data?.unmatched_transactions ?? 0;
-  if (unmatched > 0) {
-    reasons.push(`${countLabel(unmatched, "transaction")} ${unmatched === 1 ? "waits" : "wait"} for a category.`);
+  const toConfirm = stats.data?.to_confirm ?? 0;
+  if (toConfirm > 0) {
+    reasons.push(`${countLabel(toConfirm, "transaction")} ${toConfirm === 1 ? "waits" : "wait"} for a category.`);
   }
   return { settled: !workflow.isPending && !stats.isPending, reason: reasons.length > 0 ? reasons.join(" ") : null };
 }
@@ -162,7 +162,7 @@ function HealthTab() {
           <InvariantChecksGrid
             equationInvariant={data.equation_invariant}
             temporalInvariant={data.temporal_continuity_invariant}
-            reconciliationInvariant={data.reconciliation_purity_invariant}
+            categoryInvariant={data.category_invariant}
             lineageInvariant={data.lineage_anchors_invariant}
           />
           <TemporalTimelineGrid timeline={data.timeline} />

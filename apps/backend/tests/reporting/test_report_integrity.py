@@ -7,9 +7,8 @@ from src.audit import Money
 from src.ledger import AccountType, Direction, Entry, initialize_opening_positions, post_entry
 from src.ledger.base.types.entry import Leg
 from src.ledger.extension.account_service import update_account
-from src.ledger.extension.processing import find_transfer_pairs, get_or_create_processing_account
+from src.ledger.extension.processing import get_or_create_processing_account
 from src.pricing.orm.market_data import FxRate
-from src.reconciliation import score_description
 from src.reporting import (
     generate_balance_sheet,
     generate_cash_flow,
@@ -26,17 +25,12 @@ from src.request_context import RequestContext
 from src.routers.reports import (
     ExportFormat,
     ExportReportType,
-    PackageSnapshotExportFormat,
-    export_personal_report_package_snapshot,
     export_report,
-    generate_personal_report_package_snapshot,
-    get_personal_report_package_snapshot,
 )
 from src.schemas import IncomeStatementResponse
 from src.schemas.account import AccountUpdate
-from src.schemas.reporting import PersonalReportPackageGenerateRequest, PersonalReportPackageSnapshotStatus
 from tests._support.statement_fixtures import stream_body as _stream_body
-from tests.reporting._report_fixtures import seed_accounts, seed_ready_package_state
+from tests.reporting._report_fixtures import seed_accounts
 
 START = date(2026, 1, 1)
 END = date(2026, 1, 31)
@@ -224,56 +218,11 @@ async def test_uncategorized_history_archiving_and_category_rounding(db, test_us
     assert await snap() == before
 
 
-@pytest.mark.old_path
-async def test_persisted_package_integrity(db, test_user, monkeypatch) -> None:
-    bank, _, _ = await seed_ready_package_state(db, test_user.id, monkeypatch, opening_date=date(2025, 12, 31))
-    await find_transfer_pairs(db, test_user.id, currency="SGD", description_scorer=score_description)
-    await db.commit()
-    snapshot = await generate_personal_report_package_snapshot(
-        RequestContext(db, test_user.id),
-        request=PersonalReportPackageGenerateRequest(
-            framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
-            start_date=date(2026, 6, 1),
-            end_date=date(2026, 6, 30),
-            as_of_date=date(2026, 6, 30),
-            currency="SGD",
-        ),
-    )
-    assert snapshot.status is PersonalReportPackageSnapshotStatus.TRUSTED
-    sec = snapshot.document.sections
-    assert (
-        sec.balance_sheet.total_assets,
-        sec.income_statement.net_income,
-        sec.cash_flow.summary.beginning_cash,
-        sec.cash_flow.summary.ending_cash,
-    ) == (Decimal("14000"), Decimal("4000"), Decimal("10000"), Decimal("13000"))
-    assert any(line.line_id == "assets.cash_in_transit" for line in sec.balance_sheet.assets)
-    frozen = snapshot.document.model_dump(mode="json")
-    exports = {
-        fmt: await _stream_body(
-            await export_personal_report_package_snapshot(snapshot.id, RequestContext(db, test_user.id), fmt)
-        )
-        for fmt in (PackageSnapshotExportFormat.JSON, PackageSnapshotExportFormat.CSV)
-    }
-    await update_account(db, test_user.id, bank.id, AccountUpdate(is_active=False))
-    await db.commit()
-    assert (
-        await get_personal_report_package_snapshot(snapshot.id, RequestContext(db, test_user.id))
-    ).document.model_dump(mode="json") == frozen
-    for fmt, content in exports.items():
-        assert (
-            await _stream_body(
-                await export_personal_report_package_snapshot(snapshot.id, RequestContext(db, test_user.id), fmt)
-            )
-            == content
-        )
-
-
 async def test_archived_foreign_and_portfolio_accounts_keep_valuation(db, test_user) -> None:
-    from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
     from src.ledger import calculate_unrealized_fx_gains
-    from src.pricing.orm.market_data import StockPrice
     from src.portfolio import portfolio_market_basis_by_account as _portfolio_market_basis_by_account
+    from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
+    from src.pricing.orm.market_data import StockPrice
 
     bank, equity, broker = await seed_accounts(
         db,
@@ -354,6 +303,7 @@ async def test_opening_stock_is_beginning_cash(db, test_user, opening, currency)
 async def test_opening_cash_flow_edge_cases_and_csv_disclosure(db, test_user) -> None:
     import csv
     from io import StringIO
+
     from src.ledger import list_opening_positions
     from src.reporting.extension.package_document import PackageAssembler
 
@@ -525,6 +475,7 @@ async def test_opening_cash_flow_edge_cases_and_csv_disclosure(db, test_user) ->
 
 async def test_stale_opening_blocks_cash_flow_proof(db, test_user) -> None:
     from datetime import UTC, datetime
+
     from src.audit import TraceEmitter, TraceRecord, TraceResult, TraceScope, TraceTargetClass, VersionedTraceRef
     from src.audit.extension.trace_repository import SqlTraceRecordRepository
     from src.ledger import ledger_trace_policy_registry

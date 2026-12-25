@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date, timedelta
 from decimal import Decimal
-from itertools import combinations, count
-import re
+from itertools import combinations
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import (
@@ -20,15 +19,9 @@ from src.audit import (
     TraceEmitter,
 )
 from src.audit.money.currency import normalize_currency_code
-from src.extraction.base.account_of_history import AnotherAccount
-from src.extraction.base.disposition import DispositionMode
 from src.extraction.base.shared_days import last_listing
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
-from src.extraction.base.types import (
-    StatementIngestionConfigurationError,
-    StatementPostingOutcome,
-    StatementPostingStatus,
-)
+from src.extraction.base.types import StatementIngestionConfigurationError
 from src.extraction.base.validation import HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD, READING_PROVEN
 from src.extraction.extension.custody_binding import (
     custody_account_names,
@@ -45,12 +38,7 @@ from src.extraction.extension.reviewed_statement_envelope import get_current_sta
 from src.extraction.extension.read_ports import release_atomic_positions_for_statement
 from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids_batch
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
-from src.extraction.extension.shared_days import (
-    account_ids_with_statements,
-    account_it_goes_on_with,
-    listings_of,
-    statements_that_disagree,
-)
+from src.extraction.extension.shared_days import listings_of
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
     acquire_user_statement_approval_lock,
@@ -84,8 +72,6 @@ from src.ledger import (
     list_gap_plug_lines_voided_by_a_person,
     opening_balance_voided_by_a_person,
     list_active_statement_journal_entry_ids,
-    list_legacy_unproven_statement_source_ids,
-    list_non_void_anchored_source_ids,
     list_opening_positions,
     list_user_accounts,
     submit_system_journal_entry,
@@ -93,22 +79,16 @@ from src.ledger import (
     void_linked_fx_settlement_entries,
 )
 from src.observability import get_logger
-from src.platform import ConflictError, ValidationFailedError, require_base_currency
+from src.platform import ValidationFailedError, require_base_currency
 from src.pricing import ExchangeRateLookup
 
 logger = get_logger(__name__)
 
-TransferExclusionsProvider = Callable[[AsyncSession, Sequence[UUID]], Awaitable[set[UUID]]]
 TraceEmitterFactory = Callable[[AsyncSession], TraceEmitter]
-NamedTransferPoster = Callable[[AsyncSession, UUID, Sequence[AtomicTransaction]], Awaitable[int]]
-ReconciliationRelease = Callable[[AsyncSession, UUID, Sequence[UUID], str], Awaitable[int]]
 PositionRelease = Callable[[AsyncSession, UUID, Sequence[tuple[str, str | None]]], Awaitable[int]]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
-DispositionOrchestrator = Callable[..., Awaitable[StatementPostingOutcome]]
 AccountSettler = Callable[[AsyncSession, UUID, UUID | None], Awaitable[None]]
-TransferSettler = Callable[[AsyncSession, UUID, str], Awaitable[set[UUID]]]
 
-ECONOMIC_REVIEW_NOTICE = "Economic review required:"
 _WHICH_ACCOUNT = (
     "The file does not state its account number, and it may be of more than one of your {} accounts. "
     "Choose the account before posting."
@@ -119,39 +99,21 @@ _WHICH_ACCOUNT = (
 class StatementPostingDependencies:
     """Cross-domain ports wired by composition to hand off approved statement facts."""
 
-    transfer_exclusions: TransferExclusionsProvider
-    void_released_txn_ids: TransferExclusionsProvider
     fx_rate_provider: ExchangeRateLookup
     fx_rate_error: type[Exception]
     trace_emitter_factory: TraceEmitterFactory
-    disposition_mode: DispositionMode
-    post_named_transfers: NamedTransferPoster | None = None
-    release_reconciliation: ReconciliationRelease | None = None
-    release_positions: PositionRelease | None = None
-    base_currency_resolver: BaseCurrencyResolver | None = None
-    disposition_orchestrator: DispositionOrchestrator | None = None
-    settle_transfers: TransferSettler | None = None
-    # Makes the entries follow from all rows. With it, nothing here posts, joins or settles.
-    rebuild_book: Callable[[AsyncSession, UUID], Awaitable[None]] | None = None
-    ask_payers: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[tuple[bool, Mapping[str, int]]]] | None = (
-        None
-    )
+    release_positions: PositionRelease
+    base_currency_resolver: BaseCurrencyResolver
+    # Makes the entries follow from all rows.
+    rebuild_book: Callable[[AsyncSession, UUID], Awaitable[None]]
+    ask_payers: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[tuple[bool, Mapping[str, int]]]]
     # Says which own account a file without an account number is of, from all files together.
-    settle_accounts: AccountSettler | None = None
+    settle_accounts: AccountSettler
 
     def __post_init__(self) -> None:
-        for name in (
-            "transfer_exclusions",
-            "void_released_txn_ids",
-            "fx_rate_provider",
-            "fx_rate_error",
-            "trace_emitter_factory",
-            "disposition_mode",
-        ):
-            if getattr(self, name) is None:
-                raise StatementIngestionConfigurationError(f"Missing statement posting dependency: {name}")
-        if not isinstance(self.disposition_mode, DispositionMode):
-            raise StatementIngestionConfigurationError("Statement disposition mode must be explicit")
+        for field in fields(self):
+            if getattr(self, field.name) is None:
+                raise StatementIngestionConfigurationError(f"Missing statement posting dependency: {field.name}")
 
 
 def is_high_confidence_auto_approve_candidate(statement: StatementSummary) -> bool:
@@ -167,30 +129,6 @@ def is_high_confidence_auto_approve_candidate(statement: StatementSummary) -> bo
         and statement.confidence_score is not None
         and statement.confidence_score >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
     )
-
-
-def clear_statement_economic_review_notice(statement: StatementSummary) -> None:
-    """Clear any economic-review validation notice previously written on ``statement``."""
-    if statement.validation_error and statement.validation_error.startswith(ECONOMIC_REVIEW_NOTICE):
-        statement.validation_error = None
-
-
-def _clear_economic_review_notice(statement: StatementSummary) -> None:
-    clear_statement_economic_review_notice(statement)
-
-
-async def mark_statement_economic_review_required(
-    db: AsyncSession,
-    statement: StatementSummary,
-    review_reasons: Sequence[str],
-) -> tuple[str, ...]:
-    """Return a statement to pending Stage 1 review with normalized economic-review reasons."""
-    normalized = tuple(sorted(set(review_reasons)))
-    statement.status = BankStatementStatus.PARSED
-    statement.stage1_status = Stage1Status.PENDING_REVIEW
-    statement.validation_error = f"{ECONOMIC_REVIEW_NOTICE} {', '.join(normalized)}"[:500]
-    await db.flush()
-    return normalized
 
 
 async def assign_statement_account(
@@ -226,44 +164,6 @@ async def create_uploading_statement(
     return statement
 
 
-async def posted_entry_txn_ids(db: AsyncSession, user_id: UUID, txn_ids: Sequence[UUID]) -> set[UUID]:
-    anchored_ids = await list_non_void_anchored_source_ids(
-        db,
-        user_id=user_id,
-        target_kind="journal_command",
-        target_ids=[f"statement-transaction:{txn_id}" for txn_id in txn_ids],
-    )
-    wanted = set(txn_ids)
-    return {source_id for source_id in anchored_ids if source_id in wanted}
-
-
-async def legacy_entry_txn_ids(db: AsyncSession, user_id: UUID, txn_ids: Sequence[UUID]) -> set[UUID]:
-    """The rows of a non-void entry that has no anchor of its own (the legacy kind)."""
-    return set(
-        await list_legacy_unproven_statement_source_ids(
-            db,
-            user_id=user_id,
-            source_types=STATEMENT_SOURCE_TYPES,
-            source_ids=txn_ids,
-        )
-    )
-
-
-async def ledger_covered_txn_ids(
-    db: AsyncSession, user_id: UUID, txn_ids: Sequence[UUID], dependencies: StatementPostingDependencies
-) -> set[UUID]:
-    """The rows that the ledger covers: an anchored entry, a legacy entry, or an accepted transfer match.
-
-    The posting skips these rows, so no run writes an answer for them (#2994).
-    """
-    anchored = await posted_entry_txn_ids(db, user_id, txn_ids)
-    return (
-        anchored
-        | await legacy_entry_txn_ids(db, user_id, txn_ids)
-        | await dependencies.transfer_exclusions(db, txn_ids)
-    )
-
-
 async def resolve_statement_base_currency(
     db: AsyncSession,
     user_id: UUID,
@@ -277,67 +177,6 @@ async def resolve_statement_base_currency(
     if (resolver := getattr(dependencies, "base_currency_resolver", None)) is not None:
         return require_base_currency(await resolver(db, user_id))
     raise ValueError("base_currency or StatementPostingDependencies.base_currency_resolver is required")
-
-
-async def settle_transfers_after_change(
-    db: AsyncSession,
-    user_id: UUID,
-    *,
-    dependencies: StatementPostingDependencies | None,
-    base_currency: str | None = None,
-) -> None:
-    """A statement came into the books or left them, so the other side of any transfer may have changed."""
-    if dependencies is not None and dependencies.rebuild_book is not None:
-        return await dependencies.rebuild_book(db, user_id)
-    if dependencies is not None and dependencies.settle_transfers is not None:
-        base = await resolve_statement_base_currency(
-            db, user_id, base_currency=base_currency, dependencies=dependencies
-        )
-        for account_id in sorted(await dependencies.settle_transfers(db, user_id, base)):
-            # Its statements were joined before the settlement moved money on it.
-            await reconcile_account_statement_chain(
-                db, user_id, account_id, dependencies=dependencies, base_currency=base
-            )
-
-
-async def auto_create_posted_entries_for_statement(
-    db: AsyncSession,
-    statement: StatementSummary,
-    user_id: UUID,
-    *,
-    dependencies: StatementPostingDependencies,
-    transactions: list[AtomicTransaction] | None = None,
-    preloaded_bank_account: AccountLike | None = None,
-    base_currency: str | None = None,
-) -> StatementPostingOutcome:
-    """Delegate the economic disposition of an approved statement to the composed orchestrator."""
-    if dependencies.rebuild_book is not None:
-        return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
-    if transactions is None:
-        transactions = await resolve_statement_transactions(db, statement)
-    if not transactions:
-        _clear_economic_review_notice(statement)
-        return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
-
-    resolved_base_currency = await resolve_statement_base_currency(
-        db, user_id, base_currency=base_currency, dependencies=dependencies
-    )
-    if dependencies.disposition_orchestrator is None:
-        raise StatementIngestionConfigurationError("Missing statement disposition_orchestrator dependency")
-    return await dependencies.disposition_orchestrator(
-        db,
-        statement=statement,
-        user_id=user_id,
-        disposition_mode=dependencies.disposition_mode,
-        trace_emitter=dependencies.trace_emitter_factory(db),
-        transactions=transactions,
-        preloaded_bank_account=preloaded_bank_account,
-        base_currency=resolved_base_currency,
-        transfer_exclusions=dependencies.transfer_exclusions,
-        post_named_transfers=dependencies.post_named_transfers,
-        fx_rate_provider=dependencies.fx_rate_provider,
-        fx_rate_error=dependencies.fx_rate_error,
-    )
 
 
 def _is_non_cash_securities_account(account: AccountLike | None) -> bool:
@@ -451,7 +290,7 @@ async def resolve_statement_posting_account(
 
 
 async def create_statement_account_from_confirmation(
-    db: AsyncSession, statement: StatementSummary, user_id: UUID, *, settle_accounts: AccountSettler | None = None
+    db: AsyncSession, statement: StatementSummary, user_id: UUID, *, settle_accounts: AccountSettler
 ) -> AccountLike:
     """Resolve or auto-create the statement custody/asset account upon user confirmation."""
     document = await resolve_uploaded_document(db, statement, user_id)
@@ -515,18 +354,12 @@ async def create_statement_account_from_confirmation(
         )
     if is_securities_account and not statement.account_last4:
         institution = f"{institution} Cash"
-    elif not statement.account_last4 and settle_accounts is not None:
+    elif not statement.account_last4:
         await settle_accounts(db, user_id, statement.id)
         settled = await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
         if settled is None:
             raise ValidationFailedError(_WHICH_ACCOUNT.format(institution), error_id="custody_account_required")
         return settled
-    elif not statement.account_last4:
-        found, institution = await _account_without_a_number(db, statement, user_id, institution, custody_account_type)
-        if found is not None:
-            statement.account_id = found.id
-            await db.flush()
-            return found
 
     created = await get_or_create_custody_account(
         db,
@@ -540,82 +373,6 @@ async def create_statement_account_from_confirmation(
     statement.account_id = created.id
     await db.flush()
     return created
-
-
-async def _account_without_a_number(
-    db: AsyncSession, statement: StatementSummary, user_id: UUID, institution: str, account_type: AccountType
-) -> tuple[AccountLike | None, str]:
-    """The account that the statement is of, or the name for a new account of the institution.
-
-    Its history says which one it is. Without one, it is the account that a person made for this institution and that
-    has no statement yet.
-    """
-    accounts = {
-        account.id: account
-        for account in await list_user_accounts(db, user_id, account_types=(account_type,))
-        if account.is_active and not _is_non_cash_securities_account(account)
-    }
-    of_history = await account_it_goes_on_with(db, statement, accounts.keys())
-    with_statements = await account_ids_with_statements(db, user_id, accounts)
-    names_the_institution = re.compile(rf"(?<![A-Za-z0-9]){re.escape(institution)}(?![A-Za-z0-9])", re.IGNORECASE)
-    ready = [
-        account
-        for account_id, account in accounts.items()
-        if account_id not in with_statements
-        and account.currency.upper() == (statement.currency or "").strip().upper()
-        and names_the_institution.search(account.name)
-    ]
-    if of_history in (None, AnotherAccount.NEW) and len(ready) == 1:
-        return ready[0], institution
-    if of_history is AnotherAccount.NOT_KNOWN or (of_history in (None, AnotherAccount.NEW) and ready):
-        raise ValidationFailedError(_WHICH_ACCOUNT.format(institution), error_id="custody_account_required")
-    if of_history is AnotherAccount.NEW:
-        taken = {accounts[account_id].name for account_id in with_statements}
-        names = (institution if number == 1 else f"{institution} {number}" for number in count(1))
-        return None, next(name for name in names if name not in taken)
-    return (accounts[of_history] if of_history is not None else None), institution
-
-
-async def validate_statement_period_unique(
-    db: AsyncSession, statement: StatementSummary, user_id: UUID, account_id: UUID
-) -> None:
-    if statement.period_start is None or statement.period_end is None:
-        raise ValidationFailedError(
-            "Statement period required before posting. Confirm the source date range before posting."
-        )
-    if statement.period_start > statement.period_end:
-        raise ValidationFailedError("Statement period is invalid. Confirm the source date range before posting.")
-
-    currency = normalize_currency_code(statement.currency or "")
-    if not currency:
-        raise ValidationFailedError(
-            "Statement currency required before posting. Confirm the source currency before posting.",
-            error_id="missing_statement_currency",
-        )
-
-    overlapping = (
-        await db.execute(
-            select(StatementSummary.id)
-            .where(
-                StatementSummary.user_id == user_id,
-                StatementSummary.id != statement.id,
-                StatementSummary.account_id == account_id,
-                StatementSummary.status == BankStatementStatus.APPROVED,
-                func.upper(StatementSummary.currency) == currency,
-                StatementSummary.period_start.is_not(None),
-                StatementSummary.period_end.is_not(None),
-                StatementSummary.period_start <= statement.period_end,
-                StatementSummary.period_end >= statement.period_start,
-            )
-            .order_by(StatementSummary.period_start, StatementSummary.id)
-        )
-    ).scalars()
-    others = overlapping.all()
-    if others and await statements_that_disagree(db, user_id, statement.id, others):
-        raise ValidationFailedError(
-            "Statement period overlaps an approved statement for this account and currency, and the two do not "
-            "show the same rows and balances for those days. Resolve the duplicate source date range before posting."
-        )
 
 
 def _signed_line_amount(line: JournalLineLike, *, debit_normal: bool) -> Decimal:
@@ -730,7 +487,7 @@ async def release_statement_ledger_effects(
     *,
     was_approved: bool,
     reason: str,
-    dependencies: StatementPostingDependencies | None,
+    dependencies: StatementPostingDependencies,
     tolerate_unresolved_rows: bool = False,
     base_currency: str | None = None,
 ) -> int:
@@ -743,15 +500,13 @@ async def release_statement_ledger_effects(
         statement_id=statement.id,
         uploaded_document_id=statement.uploaded_document_id,
     )
-    if affected_assets and dependencies is not None and dependencies.release_positions is not None:
+    if affected_assets:
         await dependencies.release_positions(db, user_id, affected_assets)
     owned = await statement_owned_transaction_ids(
         db, statement, user_id, was_approved=was_approved, tolerate_unresolved_rows=tolerate_unresolved_rows
     )
     if not owned:
         return 0
-    if dependencies is not None and dependencies.release_reconciliation is not None:
-        await dependencies.release_reconciliation(db, user_id, owned, reason)
     resolved_base = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies
     )
@@ -825,22 +580,12 @@ async def _lookup_fx_rate(
     currency: str,
     base_currency: str,
     as_of: date,
-    dependencies: StatementPostingDependencies | None,
+    dependencies: StatementPostingDependencies,
     error_message: str,
-    require_provider: bool = False,
 ) -> Decimal:
-    if dependencies is not None:
-        try:
-            return await dependencies.fx_rate_provider(db, currency, base_currency, as_of, lazy_load=True)
-        except dependencies.fx_rate_error as exc:
-            raise ValidationFailedError(error_message) from exc
-    if require_provider:
-        raise ValidationFailedError("FX rate provider required for statement opening balance")
-    from src.pricing import PricingError, get_exchange_rate
-
     try:
-        return await get_exchange_rate(db, currency, base_currency, as_of, lazy_load=True)
-    except PricingError as exc:
+        return await dependencies.fx_rate_provider(db, currency, base_currency, as_of, lazy_load=True)
+    except dependencies.fx_rate_error as exc:
         raise ValidationFailedError(error_message) from exc
 
 
@@ -851,7 +596,6 @@ def _project_statement_for_currency_account(
     currency: str,
     opening_amount: Decimal,
     closing_amount: Decimal | None,
-    manual_opening_balance: Decimal | None = None,
 ) -> StatementSummary:
     return StatementSummary(
         id=statement.id,
@@ -864,7 +608,6 @@ def _project_statement_for_currency_account(
         period_end=statement.period_end,
         opening_balance=opening_amount,
         closing_balance=closing_amount,
-        manual_opening_balance=manual_opening_balance,
         status=statement.status,
         current_extraction_result_id=statement.current_extraction_result_id,
     )
@@ -928,7 +671,6 @@ async def _secondary_chain_statements_for_account(
                 currency=bucket.currency.code,
                 opening_amount=bucket.opening.amount,
                 closing_amount=bucket.closing.amount,
-                manual_opening_balance=None,
             )
         )
     return projected
@@ -967,8 +709,7 @@ async def reconcile_account_statement_chain(
     user_id: UUID,
     account_id: UUID,
     *,
-    dependencies: StatementPostingDependencies | None = None,
-    candidate_statement: StatementSummary | None = None,
+    dependencies: StatementPostingDependencies,
     base_currency: str | None = None,
 ) -> bool:
     """Idempotently anchor S_0 to 3199 and calibrate inter-statement gaps to 3198."""
@@ -1008,17 +749,6 @@ async def reconcile_account_statement_chain(
             approved_rows.append(secondary_stmt)
             seen_ids.add(secondary_stmt.id)
     approved_rows.sort(key=StatementSummary.chain_sort_key)
-
-    if (
-        candidate_statement is not None
-        and candidate_statement.account_id == account_id
-        and candidate_statement.period_start is not None
-        and candidate_statement.effective_opening_balance() is not None
-        and candidate_statement.status != BankStatementStatus.RETIRED
-    ):
-        approved_rows = [row for row in approved_rows if row.id != candidate_statement.id]
-        approved_rows.append(candidate_statement)
-        approved_rows.sort(key=StatementSummary.chain_sort_key)
 
     resolved_base_currency = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies
@@ -1156,22 +886,8 @@ async def reconcile_account_statement_chain(
                 as_of=earliest.period_start,
                 dependencies=dependencies,
                 error_message="FX rate required for statement opening balance",
-                require_provider=candidate_statement is not None,
             )
-        trace_emitter = dependencies.trace_emitter_factory(db) if dependencies is not None else None
-        if trace_emitter is None and source_decision_id is not None:
-            from src.audit import SqlTraceRecordRepository, TraceDecisionPolicyRegistry
-            from src.extraction import extraction_trace_policy_registry
-            from src.ledger import ledger_trace_policy_registry
-
-            trace_emitter = TraceEmitter(
-                SqlTraceRecordRepository(
-                    db,
-                    TraceDecisionPolicyRegistry(
-                        (*extraction_trace_policy_registry().policies, *ledger_trace_policy_registry().policies)
-                    ),
-                )
-            )
+        trace_emitter = dependencies.trace_emitter_factory(db)
         try:
             await initialize_opening_positions(
                 db,
@@ -1332,46 +1048,12 @@ def _secondary_custody_account_type(statement: StatementSummary, primary_account
     )
 
 
-async def _reconcile_secondary_currency_opening_balance(
-    db: AsyncSession,
-    *,
-    statement: StatementSummary,
-    user_id: UUID,
-    currency: str,
-    opening_amount: Decimal,
-    closing_amount: Decimal | None = None,
-    secondary_account_type: AccountType | None = None,
-    dependencies: StatementPostingDependencies | None = None,
-    base_currency: str | None = None,
-) -> bool:
-    resolved_account_type = secondary_account_type or _secondary_custody_account_type(statement, None)
-    secondary_account = await resolve_secondary_currency_custody_account(
-        db, statement=statement, user_id=user_id, currency=currency, account_type=resolved_account_type
-    )
-    secondary_candidate = _project_statement_for_currency_account(
-        statement,
-        account_id=secondary_account.id,
-        currency=currency,
-        opening_amount=opening_amount,
-        closing_amount=closing_amount,
-        manual_opening_balance=None,
-    )
-    return await reconcile_account_statement_chain(
-        db,
-        user_id=user_id,
-        account_id=secondary_account.id,
-        dependencies=dependencies,
-        candidate_statement=secondary_candidate,
-        base_currency=base_currency,
-    )
-
-
 async def reconcile_statement_custody_chains(
     db: AsyncSession,
     *,
     statement: StatementSummary,
     user_id: UUID,
-    dependencies: StatementPostingDependencies | None = None,
+    dependencies: StatementPostingDependencies,
     base_currency: str | None = None,
 ) -> bool:
     """Reconcile the primary custody account plus all existing secondary currency custody chains."""
@@ -1423,55 +1105,6 @@ async def reconcile_statement_custody_chains(
     return changed
 
 
-async def try_auto_post_statement_opening_balance(
-    db: AsyncSession,
-    statement: StatementSummary,
-    user_id: UUID,
-    *,
-    dependencies: StatementPostingDependencies | None = None,
-    base_currency: str | None = None,
-) -> bool:
-    if dependencies is not None and dependencies.rebuild_book is not None:
-        return False
-    if statement.effective_opening_balance() is None or statement.period_start is None or statement.account_id is None:
-        raise ValidationFailedError("Statement opening balance, date, and account are required before posting")
-    resolved_base = await resolve_statement_base_currency(
-        db, user_id, base_currency=base_currency, dependencies=dependencies
-    )
-    changed = await reconcile_account_statement_chain(
-        db,
-        user_id=user_id,
-        account_id=statement.account_id,
-        dependencies=dependencies,
-        candidate_statement=statement,
-        base_currency=resolved_base,
-    )
-    typed_balances = statement.typed_currency_balances()
-    if len(typed_balances) > 1:
-        primary_account = await get_account_by_id(db, statement.account_id)
-        primary_currency = normalize_currency_code(
-            (primary_account.currency if primary_account is not None else None) or statement.currency or ""
-        )
-        secondary_type = _secondary_custody_account_type(statement, primary_account)
-        for balance in typed_balances:
-            bucket_currency = balance.currency.code
-            if bucket_currency == primary_currency:
-                continue
-            bucket_changed = await _reconcile_secondary_currency_opening_balance(
-                db,
-                statement=statement,
-                user_id=user_id,
-                currency=bucket_currency,
-                opening_amount=balance.opening.amount,
-                closing_amount=balance.closing.amount,
-                secondary_account_type=secondary_type,
-                dependencies=dependencies,
-                base_currency=resolved_base,
-            )
-            changed = changed or bucket_changed
-    return changed
-
-
 async def try_auto_approve_high_confidence_statement(
     db: AsyncSession,
     statement_id: UUID,
@@ -1480,7 +1113,7 @@ async def try_auto_approve_high_confidence_statement(
     dependencies: StatementPostingDependencies,
     ignore_run_id: UUID | None = None,
     locked_statement: StatementSummary | None = None,
-) -> int:
+) -> None:
     statement = (
         locked_statement
         if locked_statement is not None
@@ -1491,7 +1124,7 @@ async def try_auto_approve_high_confidence_statement(
         ).scalar_one_or_none()
     )
     if statement is None or not is_high_confidence_auto_approve_candidate(statement):
-        return 0
+        return
 
     try:
         async with db.begin_nested():
@@ -1500,24 +1133,10 @@ async def try_auto_approve_high_confidence_statement(
                     db, statement, user_id, settle_accounts=dependencies.settle_accounts
                 )
                 statement.status = BankStatementStatus.APPROVED
-            if locked_statement is not None:
-                approved, transactions = await approve_statement_with_transactions(
-                    db, statement_id, user_id, ignore_run_id=ignore_run_id, statement=locked_statement
-                )
-            else:
-                approved, transactions = await approve_statement_with_transactions(
-                    db, statement_id, user_id, ignore_run_id=ignore_run_id
-                )
-            if await dependencies.void_released_txn_ids(db, [txn.id for txn in transactions]):
-                raise ValueError(
-                    "Not approved automatically: a transaction of this statement was voided. Review and approve it."
-                )
-            outcome = await auto_create_posted_entries_for_statement(
-                db, approved, user_id, dependencies=dependencies, transactions=transactions
+            await approve_statement_with_transactions(
+                db, statement_id, user_id, ignore_run_id=ignore_run_id, statement=locked_statement
             )
-            if outcome.status is not StatementPostingStatus.REVIEW_REQUIRED:
-                await try_auto_post_statement_opening_balance(db, approved, user_id, dependencies=dependencies)
-            await settle_transfers_after_change(db, user_id, dependencies=dependencies)
+            await dependencies.rebuild_book(db, user_id)
             await db.flush()
     except ActiveRunExists:
         raise
@@ -1530,9 +1149,6 @@ async def try_auto_approve_high_confidence_statement(
             if isinstance(exc, BalanceChainValidationError):
                 refreshed.balance_validated = False
             await db.flush()
-        return 0
-
-    return outcome.created_count
 
 
 async def auto_approve_parsed_candidate(
@@ -1542,10 +1158,10 @@ async def auto_approve_parsed_candidate(
     *,
     dependencies: StatementPostingDependencies,
     ignore_run_id: UUID | None = None,
-) -> int:
-    """Approve and post a statement that the parse marked as a candidate, while its classify run is still active (#2994).
+) -> None:
+    """Approve a statement that the parse marked as a candidate, while its classify run is still active (#2994).
 
-    The parse leaves it PARSED, so a statement is APPROVED only when its entries are posted. The row is locked first
+    The parse leaves it PARSED, so a statement is APPROVED only when its entries are in the books. The row is locked first
     (FOR NO KEY UPDATE), and a statement that is no longer PARSED stays as it is. The candidate mark that
     `try_auto_approve_high_confidence_statement` consumes is set here. `ignore_run_id` is the classify run of the
     caller, which is still active. The caller commits.
@@ -1553,13 +1169,13 @@ async def auto_approve_parsed_candidate(
     await acquire_user_statement_approval_lock(db, user_id)
     statement = await lock_statement_for_run(db, statement_id, user_id, allowed=frozenset({BankStatementStatus.PARSED}))
     if statement is None:
-        return 0
+        return
     if statement.account_id is not None:
         statement.status = BankStatementStatus.APPROVED
     if not is_high_confidence_auto_approve_candidate(statement):
         statement.status = BankStatementStatus.PARSED
-        return 0
-    return await try_auto_approve_high_confidence_statement(
+        return
+    await try_auto_approve_high_confidence_statement(
         db,
         statement_id,
         user_id,
@@ -1567,13 +1183,3 @@ async def auto_approve_parsed_candidate(
         ignore_run_id=ignore_run_id,
         locked_statement=statement,
     )
-
-
-def posting_count_or_conflict(outcome: StatementPostingOutcome) -> int:
-    """Return created entry count or raise ConflictError when economic review is required."""
-    if outcome.status is StatementPostingStatus.REVIEW_REQUIRED:
-        raise ConflictError(
-            f"Economic review required: {', '.join(outcome.review_reasons)}",
-            error_id="economic_disposition_required",
-        )
-    return outcome.created_count

@@ -7,9 +7,17 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 
-from tests.integration.test_core_journeys_books import _flows, _say
-from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_user_case_journeys import _account, _approve, _balances, _bank_csv, _get, _money, _upload
+from tests.integration.test_core_journeys_books import _flows, model_names_rows as model_names_rows
+from tests.integration.test_user_case_journeys import (
+    _account,
+    _approve,
+    _balances,
+    _bank_csv,
+    _get,
+    _money,
+    _say,
+    _upload,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.uc("UC-11")]
 MARCH = ("2026-03-01", "2026-03-31")
@@ -61,52 +69,6 @@ async def test_the_mark_goes_when_a_person_decides(client: AsyncClient, model_na
 
     assert await _to_confirm(client, statement) == ([], None)
     assert await _flows(client) == _money("500.00", "120.00", "380.00")
-
-
-async def _name(client: AsyncClient, row_id: str, account_id: str, **answer) -> None:
-    named = await client.post(
-        f"/reconciliation/unmatched/{row_id}/reviewed-dispositions",
-        json={"counter_account_id": account_id, "rationale": "Statement review", **answer},
-    )
-    assert named.status_code == 200, named.text
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("unsure", [True, False], ids=["to-confirm", "the-model-is-sure"])
-async def test_a_person_names_the_card_that_a_booked_row_paid(client: AsyncClient, model_names_rows, unsure) -> None:
-    """The bank file is in the books before anybody could say so, and no file lists the card yet."""
-    model_names_rows(
-        {"PAY ACME": "SALARY", "HAWKER": "DINING", "XK-4471": "CARD_REPAYMENT", "THANK YOU": "CARD_REPAYMENT"},
-        unsure_of={"XK-4471"} if unsure else (),
-    )
-    statement = await _upload(client, "dbs.csv", FILE, "DBS")
-    [row] = [
-        row
-        for row in (await _get(client, f"/statements/{statement}/review"))["transactions"]
-        if row["description"] == "XK-4471"
-    ]
-    card = await _account(client, "Citi Card", "LIABILITY")
-    shop = await _account(client, "Shopping", "EXPENSE")
-
-    for _ in range(2):  # a second click changes nothing
-        await _name(client, row["id"], card, intent="card_repayment")
-        assert await _flows(client) == _money("500.00", "100.00", "400.00")
-        balances = await _balances(client)
-        assert (balances["DBS"], balances["Citi Card"]) == (Decimal("1380.00"), Decimal("-20.00"))
-        rows = (await _get(client, f"/statements/{statement}/review"))["transactions"]
-        assert not any(row["to_confirm"] for row in rows)
-
-    # Another answer takes its place, and the first one can be given again.
-    await _name(client, row["id"], shop, intent="expense", category="SHOPPING")
-    assert await _flows(client) == _money("500.00", "120.00", "380.00")
-    assert (await _balances(client)).get("Citi Card", Decimal("0")) == Decimal("0")
-    await _name(client, row["id"], card, intent="card_repayment")
-
-    # The bill lists the payment too: it is one payment.
-    bill = _bank_csv(*MARCH, "70.00", "50.00", [("2026-03-10", "THANK YOU", "", "20.00")])
-    await _upload(client, "citi.csv", bill, "Citi", account_id=card)
-    assert await _flows(client) == _money("500.00", "100.00", "400.00")
-    assert (await _balances(client))["Citi Card"] == Decimal("50.00")
 
 
 FIRST_BILL = _bank_csv(

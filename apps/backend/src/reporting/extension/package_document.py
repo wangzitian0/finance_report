@@ -29,17 +29,13 @@ from src.audit import (
     shared_current_authority,
 )
 from src.book import read_payers
-from src.config import settings
 from src.extraction import (
     StatementEvidenceType,
     StatementSourceType,
     coverage_bank_custody_account_ids,
     current_statement_disposition_policy_snapshot,
     extraction_trace_policy_registry,
-    find_statement_for_document_ids,
-    get_owned_atomic_transaction,
     list_atomic_positions_for_user,
-    list_atomic_txn_source_document_ids,
     list_statement_contributions,
     statement_disposition_policy_for_user,
 )
@@ -52,7 +48,6 @@ from src.ledger import (
     list_cash_eligible_asset_account_ids,
     list_unclassified_accounts_that_move_money,
     list_journal_contributions,
-    rows_to_confirm,
 )
 from src.portfolio import build_investment_performance_report_schedule
 from src.pricing import (
@@ -249,14 +244,6 @@ def _package_notes(
     include_restricted: bool,
     untyped_holdings: Sequence[str] = (),
 ) -> PersonalReportPackageNotesResponse:
-    any_score_note = (
-        "At the time of this package the system accepts AI suggestions at any score for this user. "
-        "Entries posted under that setting carry a low confidence tier, and a row that the AI could "
-        "not place sits in a general account. The decision record of each entry names the policy "
-        "version that ran. "
-        if sdp.machine_confidence_threshold == 0
-        else ""
-    )
     notes = [
         (
             {
@@ -276,18 +263,16 @@ def _package_notes(
     notes.append(
         {
             "note_id": "statement-disposition-policy",
-            "label": "Statement Disposition Policy",
-            "owner_domain": "reconciliation",
+            "label": "Categories",
+            "owner_domain": "book",
             "basis": "immutable_statement_disposition_policy_snapshot",
             "source_state": "frozen_runtime_policy_snapshot",
             "applies_to_sections": ["balance_sheet", "income_statement", "cash_flow", "traceability_appendix"],
             "disclosure": (
-                f"Statement disposition policy {sdp.policy_version} ran in {sdp.mode} mode. "
-                f"Machine authority threshold is {sdp.machine_confidence_threshold}; "
-                f"P&L authority threshold is {sdp.pnl_effect_confidence_threshold}. "
-                f"Unknown and ambiguous intent route to review. Live LLM proposals are "
-                f"{'enabled' if sdp.live_llm_proposals_enabled else 'disabled'}. "
-                f"{any_score_note}Deployment commit: {sdp.deployment_git_sha}."
+                "A category comes from the answer of the model for each payer, or from the person, whose word wins. "
+                "Money whose purpose nobody knows is in the reports as To Confirm. "
+                f"The AI is {'on' if sdp.live_llm_proposals_enabled else 'off'} for this user. "
+                f"Deployment commit: {sdp.deployment_git_sha}."
             ),
         }
     )
@@ -489,35 +474,17 @@ async def _rows_to_confirm_blockers(
     db: AsyncSession, user_id: UUID, as_of_date: date, base_currency: str
 ) -> list[PersonalReportPackageReadinessBlocker]:
     """The amounts are in the reports already. A person can say whether their categories are right."""
-    if settings.book_from_rows:
-        payers = await read_payers(db, user_id, base_currency, to_confirm=True, until=as_of_date)
-        if not payers:
-            return []
-        names = [f"{of.text} ({of.amount:.2f} {of.currency})" for of in payers]
-        return [
-            _blocker(
-                "transactions_to_confirm",
-                f"The amounts are in the reports. Nobody knows yet what this money was: {_named(names)}.",
-                label="Money to confirm",
-                count=len(payers),
-                href="/audit",
-            )
-        ]
-    rows = await rows_to_confirm(db, user_id, as_of_date=as_of_date)
-    if not rows:
+    payers = await read_payers(db, user_id, base_currency, to_confirm=True, until=as_of_date)
+    if not payers:
         return []
-    names = [f"{row.description} ({row.amount:.2f} {row.currency})" for row in rows]
-    largest = await get_owned_atomic_transaction(db, rows[0].row_id, user_id)
-    documents = await list_atomic_txn_source_document_ids(db, largest) if largest is not None else []
-    statement = await find_statement_for_document_ids(db, user_id, documents)
+    names = [f"{of.text} ({of.amount:.2f} {of.currency})" for of in payers]
     return [
         _blocker(
             "transactions_to_confirm",
-            "These transactions are in the reports under the best guess of their category. "
-            f"Confirm or change it on their statement: {_named(names)}.",
-            label="Transactions to confirm",
-            count=len(rows),
-            href=f"/statements/{statement.id}" if statement is not None else "/upload",
+            f"The amounts are in the reports. Nobody knows yet what this money was: {_named(names)}.",
+            label="Money to confirm",
+            count=len(payers),
+            href="/audit",
         )
     ]
 

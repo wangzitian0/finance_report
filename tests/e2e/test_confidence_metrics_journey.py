@@ -7,7 +7,7 @@ from decimal import Decimal
 import httpx
 import pytest
 from playwright.async_api import Page, expect
-from tests.fixtures.provider_review import FixtureDisposition, FixtureEnvelope
+from tests.fixtures.provider_review import FixtureEnvelope
 
 from tests.e2e._journey_helpers import (
     assert_pinned_via_client,
@@ -16,7 +16,7 @@ from tests.e2e._journey_helpers import (
     e2e_tls_verify,
     get_json,
     get_url,
-    post_json,
+    say_what_the_money_was,
     upload_parse_and_approve_csv,
     upload_statement,
     wait_for_statement,
@@ -28,13 +28,12 @@ CSV_HEADER = "Statement Currency,Statement Period Start,Statement Period End,Sta
 LOW_CONFIDENCE_CSV_HEADER = (
     "Statement Currency,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
 )
-DISPOSITIONS = {"salary credit acme": FixtureDisposition("income", "INCOME", "Monthly salary credit", "SALARY")}
-
 
 @pytest.mark.uc("UC-20")
 @pytest.mark.e2e
 @pytest.mark.journey
 async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_unique: Page, record_property) -> None:
+    """An answer about a payer holds for a file uploaded later, and the share left to confirm falls."""
     page = authenticated_page_unique
     async with httpx.AsyncClient(headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=120.0) as client:
         await assert_pinned_via_client(client, record_property)
@@ -54,7 +53,6 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
             csv_bytes=valid_csv.encode("utf-8"),
             institution="Confidence Valid Bank",
             account_id=account_id,
-            dispositions=DISPOSITIONS,
             expected_txns=2,
             envelope=FixtureEnvelope(
                 currency=CURRENCY,
@@ -66,19 +64,41 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
             ),
         )
         assert valid_parsed["balance_validated"] is True and valid_parsed["confidence_score"] >= 50
-        for txn in valid_parsed["transactions"]:
-            await post_json(
-                client,
-                "/statements/corrections",
-                json={"transaction_id": txn["id"], "corrected_category": "SALARY"},
-                expected_status=(201,),
-            )
+        before = await get_json(client, "/book/stats")
+        assert before == {"movements": 2, "to_confirm": 2}
+        await say_what_the_money_was(client, {"Salary Credit ACME": "SALARY"})
+
+        later_filename = f"confidence_later_{uuid.uuid4().hex[:6]}.csv"
+        later_csv = "\n".join(
+            [CSV_HEADER, "SGD,2026-02-01,2026-02-28,20000.00,25000.00,2026-02-05,Salary Credit ACME,5000.00", ""]
+        )
+        await upload_parse_and_approve_csv(
+            client,
+            filename=later_filename,
+            csv_bytes=later_csv.encode("utf-8"),
+            institution="Confidence Valid Bank",
+            account_id=account_id,
+            expected_txns=1,
+            envelope=FixtureEnvelope(
+                currency=CURRENCY,
+                period_start=date(2026, 2, 1),
+                period_end=date(2026, 2, 28),
+                opening_balance=Decimal("20000.00"),
+                closing_balance=Decimal("25000.00"),
+                rationale="The generated CSV declares these source facts.",
+            ),
+        )
+        # Nobody answered anything about the row of the later file.
+        after = await get_json(client, "/book/stats")
+        assert after == {"movements": 3, "to_confirm": 0}
+        share_before = Decimal(before["to_confirm"]) / Decimal(before["movements"])
+        share_after = Decimal(after["to_confirm"]) / Decimal(after["movements"])
 
         low_filename = f"confidence_low_{uuid.uuid4().hex[:6]}.csv"
         low_csv = "\n".join(
             [
                 LOW_CONFIDENCE_CSV_HEADER,
-                "SGD,20000.00,99999.00,2026-02-10,Unverified Expense,-500.00",
+                "SGD,25000.00,99999.00,2026-03-10,Unverified Expense,-500.00",
                 "",
             ]
         )
@@ -103,52 +123,29 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
             and len(low_parsed["transactions"]) == 1
         )
 
-        replay = await get_json(client, "/statements/correction-loop/replay")
-        prop_before, prop_after = (
-            Decimal(str(replay["proportion_before"])),
-            Decimal(str(replay["proportion_after"])),
-        )
-        assert (
-            replay["holdout_size"] == 1
-            and replay["grounded"] == 1
-            and prop_before == Decimal("1.00000")
-            and prop_after == Decimal("0.00000")
-            and replay["reduced"] is True
-        )
-        stats = await get_json(client, "/reconciliation/stats")
-        match_rate = Decimal(str(stats["match_rate"]))
-        assert (
-            stats["total_transactions"],
-            stats["matched_transactions"],
-            stats["unmatched_transactions"],
-            match_rate,
-        ) == (2, 2, 0, Decimal("100.00"))
-
         stmts = (await get_json(client, "/statements"))["items"]
         low_count = sum(
             1
             for s in stmts
             if (s["confidence_score"] is not None and s["confidence_score"] < 50) or s["balance_validated"] is False
         )
-        ratio = Decimal(low_count) / Decimal(len(stmts))
-        assert len(stmts) == 2 and low_count == 1 and ratio == Decimal("0.5")
+        assert (len(stmts), low_count) == (3, 1)
 
     await page.goto(get_url("/upload"), wait_until="domcontentloaded")
     await page.locator("main").wait_for(state="visible", timeout=30000)
-    await expect(page.get_by_text("2 total")).to_be_visible(timeout=30000)
+    await expect(page.get_by_text("3 total")).to_be_visible(timeout=30000)
     for fname, status_label in (
         (valid_filename, "Approved"),
+        (later_filename, "Approved"),
         (low_filename, "Ready to review"),
     ):
         row = page.locator(".relative.block").filter(has_text=fname)
         await expect(row).to_be_visible(timeout=30000)
         await expect(row).to_contain_text(status_label)
     for k, v in {
-        "replay_proportion_before": str(prop_before),
-        "replay_proportion_after": str(prop_after),
-        "replay_reduced": str(replay["reduced"]),
-        "statement_low_confidence_ratio": str(ratio),
-        "reconciliation_match_rate": str(match_rate),
+        "to_confirm_share_before": str(share_before),
+        "to_confirm_share_after": str(share_after),
+        "statement_low_confidence_count": str(low_count),
     }.items():
         record_property(k, v)
     checkpoint(record_property, "UC-20")

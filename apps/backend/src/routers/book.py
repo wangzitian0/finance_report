@@ -7,14 +7,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from src.book import CATEGORIES, Category, read_book_rows, read_payers, say
-from src.composition import rebuild_book
+from src.book import CATEGORIES, Category, read_book_rows, read_payers, read_stats, rebuild, say
 from src.deps import Ctx, ReadCtx
 from src.ledger import AccountType
 from src.platform import ResourceNotFoundError
 from src.schemas.book import (
     BookRowListResponse,
     BookRowResponse,
+    BookStatsResponse,
     CategoryListResponse,
     CategoryResponse,
     JudgementRequest,
@@ -43,6 +43,12 @@ async def list_categories() -> CategoryListResponse:
             if code is not Category.TO_CONFIRM
         ]
     )
+
+
+@router.get("/stats", response_model=BookStatsResponse)
+async def stats(ctx: ReadCtx) -> BookStatsResponse:
+    """How many movements are in the books, and how many of them wait for a category."""
+    return BookStatsResponse.model_validate(await read_stats(ctx.db, ctx.user_id), from_attributes=True)
 
 
 @router.get("/payers", response_model=PayerListResponse)
@@ -91,4 +97,4 @@ async def put_judgement(body: JudgementRequest, ctx: Ctx) -> None:
     """Say what a payer is, or what one movement was. It wins over the model, and the reports follow."""
     if not await say(ctx.db, ctx.user_id, body.about, body.category):
         raise ResourceNotFoundError("No such payer or movement")
-    await rebuild_book(ctx.db, ctx.user_id)
+    await rebuild(ctx.db, ctx.user_id)

@@ -1,6 +1,6 @@
 # `book` — from statement rows to entries (domain package)
 
-> Backend implementation: [`apps/backend/src/book`](../../apps/backend/src/book). `BOOK_FROM_ROWS=false` brings the old path back in the backend, until it is deleted; that path has no screens any more.
+> Backend implementation: [`apps/backend/src/book`](../../apps/backend/src/book).
 
 A user uploads statements of several accounts. The book reads all rows of all accounts together and works out the entries that the reports add up. The same rows give the same entries in any order of upload.
 
@@ -15,3 +15,5 @@ A person reads and answers through `/book` ([`words.py`](../../apps/backend/src/
 `base/categories.py` is the one table of categories: what each one means for the model, and the account that an entry uses.
 
 An entry that a person typed stays, and the event that it already books is not booked again.
+
+On start `src/old_books.py` converts books that an earlier version made: it voids their entries and works the books out again. It and `src/old_tables.py` go once production has converted.

@@ -1,14 +1,12 @@
-"""Provider-journey handoff across the explicit economic-review boundary.
+"""Approve the statement of a provider journey as the review page does.
 
-This helper is deliberately fixture-driven: transaction direction is not an
-accounting intent, so provider tests must supply the meaning their synthetic
-fixture owns before the helper can post reviewed dispositions.
+The source facts that the page asks a person to confirm come from the fixture, never from the extraction.
 """
 
 from __future__ import annotations
 
 from asyncio import sleep
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -45,16 +43,6 @@ class _Client(Protocol):
 async def _send_get(client: _Client, get: Getter | None, url: str) -> _Response:
     """Send one GET request through ``get`` when the caller passes it, and through ``client.get`` otherwise."""
     return await (client.get(url) if get is None else get(url))
-
-
-@dataclass(frozen=True)
-class FixtureDisposition:
-    """Explicit economic meaning owned by a synthetic provider fixture."""
-
-    intent: str
-    account_type: str
-    rationale: str
-    category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -112,10 +100,6 @@ async def _confirm_fixture_envelope(
         },
     )
     _require_success(response, action="fixture source envelope confirmation")
-
-
-def _description_key(value: str) -> str:
-    return " ".join(value.split()).casefold()
 
 
 def _require_success(response: _Response, *, action: str) -> dict[str, Any]:
@@ -188,118 +172,29 @@ async def approve_statement_with_fixture_review(
     *,
     api_url: Callable[[str], str],
     statement_id: str,
-    transactions: Sequence[Mapping[str, Any]],
-    dispositions: Mapping[str, FixtureDisposition],
     envelope: FixtureEnvelope | None = None,
     get: Getter | None = None,
 ) -> dict[str, Any]:
-    """Wait for the runs, approve, resolve ``intent_missing`` from fixture facts, retry.
+    """Wait for the runs, approve, and confirm the source facts from the fixture when the approval asks for them.
 
     The helper first polls the runs list until no run is active (at least 1 GET request). It then
     reads the review (1 GET request) and names its ``source_result_digest`` in each approval, as the
-    review page does (#3025). It sends 2 more GET requests when the approval needs them: the source
-    review lookup of the envelope and the unmatched lookup. All of them use ``get`` when the caller passes it, and ``client.get`` otherwise. A POST
-    never uses ``get``.
+    review page does (#3025). The source review lookup of the envelope is 1 more GET request. All of
+    them use ``get`` when the caller passes it, and ``client.get`` otherwise. A POST never uses ``get``.
     """
 
-    await wait_for_statement_runs(
-        client, get, api_url(f"/statements/{statement_id}/runs")
-    )
+    await wait_for_statement_runs(client, get, api_url(f"/statements/{statement_id}/runs"))
     approval_path = api_url(f"/statements/{statement_id}/approvals")
     approval_body = await _approval_body(client, get, api_url, statement_id)
     approval = await client.post(approval_path, json=approval_body)
     if 200 <= approval.status_code < 300:
-        return {**approval.json(), "reviewed_dispositions": 0}
+        return approval.json()
 
     detail = str(approval.json().get("detail", ""))
-    if (
-        approval.status_code == 400
-        and detail
-        == "Current source requires explicit human confirmation before posting"
-    ):
-        if envelope is None:
-            raise AssertionError(
-                "source confirmation requires an independently authored fixture envelope"
-            )
-        await _confirm_fixture_envelope(
-            client, api_url, statement_id, envelope, get=get
-        )
-        approval = await client.post(approval_path, json=approval_body)
-        if 200 <= approval.status_code < 300:
-            return {**approval.json(), "reviewed_dispositions": 0}
-        detail = str(approval.json().get("detail", ""))
-    if approval.status_code != 409 or not detail.startswith(
-        "Economic review required:"
-    ):
-        raise AssertionError(
-            f"statement approval failed outside the review boundary: HTTP {approval.status_code}: {approval.text}"
-        )
-
-    plans = {
-        _description_key(description): plan
-        for description, plan in dispositions.items()
-    }
-    unmatched_response = await _send_get(
-        client,
-        get,
-        api_url(f"/reconciliation/unmatched?statement_id={statement_id}"),
-    )
-    unresolved = _require_success(
-        unmatched_response, action="statement-scoped unmatched lookup"
-    ).get("items", [])
-    account_ids: dict[tuple[str, str], str] = {}
-    reviewed = 0
-    known_transactions = {
-        str(transaction.get("id")): transaction for transaction in transactions
-    }
-    for unresolved_transaction in unresolved:
-        transaction = known_transactions.get(
-            str(unresolved_transaction.get("id")), unresolved_transaction
-        )
-        description = str(transaction.get("description", ""))
-        plan = plans.get(_description_key(description))
-        if plan is None:
-            raise AssertionError(
-                f"synthetic fixture has no explicit disposition for {description!r}"
-            )
-
-        currency = str(transaction.get("currency") or "SGD")
-        account_key = (plan.account_type, currency)
-        account_id = account_ids.get(account_key)
-        if account_id is None:
-            account_response = await client.post(
-                api_url("/accounts"),
-                json={
-                    "name": f"E2E reviewed {plan.account_type.title()} {currency}",
-                    "type": plan.account_type,
-                    "currency": currency,
-                },
-            )
-            account_id = str(
-                _require_success(account_response, action="counter-account creation")[
-                    "id"
-                ]
-            )
-            account_ids[account_key] = account_id
-
-        payload: dict[str, Any] = {
-            "intent": plan.intent,
-            "counter_account_id": account_id,
-            "rationale": plan.rationale,
-        }
-        if plan.category is not None:
-            payload["category"] = plan.category
-        disposition_response = await client.post(
-            api_url(
-                f"/reconciliation/unmatched/{transaction['id']}/reviewed-dispositions"
-            ),
-            json=payload,
-        )
-        _require_success(disposition_response, action="reviewed disposition")
-        reviewed += 1
-
-    final_approval = await client.post(approval_path, json=approval_body)
-    return {
-        **_require_success(final_approval, action="approval after economic review"),
-        "reviewed_dispositions": reviewed,
-    }
+    if approval.status_code != 400 or detail != "Current source requires explicit human confirmation before posting":
+        raise AssertionError(f"statement approval failed: HTTP {approval.status_code}: {approval.text}")
+    if envelope is None:
+        raise AssertionError("source confirmation requires an independently authored fixture envelope")
+    await _confirm_fixture_envelope(client, api_url, statement_id, envelope, get=get)
+    approval = await client.post(approval_path, json=approval_body)
+    return _require_success(approval, action="approval after source confirmation")

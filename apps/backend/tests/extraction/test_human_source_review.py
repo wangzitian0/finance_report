@@ -9,7 +9,6 @@ import pytest
 from sqlalchemy import select
 
 from src.audit import TraceRecord, TraceResult, TraceScope, TraceTargetClass, VersionedTraceRef
-from src.identity import set_base_currency
 from src.extraction import (
     BankStatementStatus,
     DocumentSource,
@@ -23,10 +22,11 @@ from src.extraction import (
 from src.extraction.extension.extraction_trace import build_multi_caliber_extraction_traces
 from src.extraction.extension.reviewed_statement_envelope import ReviewedEnvelopeDecisionTracePolicy
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
+from src.identity import set_base_currency
 from src.ledger import list_opening_positions
 from src.ledger.orm.journal import JournalEntry
-from tests.api._statement_router_fixtures import approve_reviewed
 from tests._support.statement_fixtures import pdf_with_text
+from tests.api._statement_router_fixtures import approve_reviewed
 from tests.extraction._envelope_helpers import _missing_source_result
 from tests.extraction._statement_run_helpers import (
     integrity_parse as _parse,
@@ -66,64 +66,6 @@ async def _dormant(db, user_id, amount=Decimal("1000")):
     }
     assert result.confidence == Decimal("0.60") and result.missing_required_facts == () and not result.requires_review
     return account, document, statement, result, record, command
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("amount", [Decimal("1000"), Decimal("0")])
-async def test_complete_dormant_source_human_confirmation(client, db, test_user, amount):
-    account, document, statement, result, record, command = await _dormant(db, test_user.id, amount)
-    review = await client.get(f"/statements/{statement.id}/review")
-    before = await approve_reviewed(client, statement.id, {})
-    confirmation = await client.post(f"/statements/{statement.id}/review-envelopes", json=command)
-    repeated = await client.post(f"/statements/{statement.id}/review-envelopes", json=command)
-    contribution = await resolve_statement_contribution(db, user_id=test_user.id, statement_id=statement.id)
-    approved = await approve_reviewed(client, statement.id, {})
-    positions = await list_opening_positions(db, user_id=test_user.id, as_of=date.max)
-    lineage = await client.get(
-        "/statements/evidence-lineage", params={"entity_type": "opening_position", "entity_id": str(account.id)}
-    )
-    await db.refresh(statement)
-    await db.refresh(record)
-    assert (
-        review.status_code,
-        review.json()["source_envelope_reviewable"],
-        review.json()["source_missing_facts"],
-        before.status_code,
-        confirmation.status_code,
-        repeated.json()["id"],
-        contribution.state,
-        contribution.decision.target.kind,
-        approved.status_code,
-        len(positions),
-        positions[0].amount,
-        positions[0].source_decision,
-        positions[0].journal_entry_id is None,
-        lineage.status_code,
-        statement.confidence_score,
-        record.payload == result.to_payload(),
-        record.payload["confidence"],
-    ) == (
-        200,
-        True,
-        [],
-        400,
-        200,
-        confirmation.json()["id"],
-        "authoritative",
-        "reviewed_statement_envelope",
-        200,
-        1,
-        amount,
-        contribution.decision,
-        amount == 0,
-        200,
-        60,
-        True,
-        "0.6",
-    )
-    assert str(document.id) in {
-        n["entity_id"] for n in lineage.json()["nodes"] if n["entity_type"] == "uploaded_document"
-    }
 
 
 async def test_a_confirmed_month_without_activity_is_in_the_balance_sheet(client, db, test_user):

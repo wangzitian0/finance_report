@@ -8,14 +8,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.reconciliation.extension.auto_fill import (
-    _balance_sheet_disposition_for,
-    _get_or_create_default_counter_account,
-)
-from src.extraction.base.disposition import EconomicIntent
-from src.extraction.base.source_vocabulary import TransactionDirection
-from src.reconciliation.extension.transaction_classification import ClassificationSuggestion, TransactionCategory
-from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import (
     AccountType,
     Direction,
@@ -29,8 +21,13 @@ from src.portfolio import (
     TradeAccounts,
     TradeOrder,
 )
-from src.portfolio.orm.portfolio import DividendIncome, InvestmentLot, InvestmentTransaction
-from src.portfolio.orm.portfolio import CostBasisMethod, PositionStatus
+from src.portfolio.orm.portfolio import (
+    CostBasisMethod,
+    DividendIncome,
+    InvestmentLot,
+    InvestmentTransaction,
+    PositionStatus,
+)
 
 
 @pytest.fixture
@@ -387,61 +384,6 @@ async def test_investment_accounting_rejects_invalid_transactions_and_helpers(
 
 async def _async_val(val):
     return val
-
-
-async def test_portfolio_2427_1_balance_sheet_disposition_honors_trade_account_and_skips_duplicate_trade(
-    db: AsyncSession, test_user, svc: InvestmentAccountingService, chart: dict[str, Account]
-):
-    default_loan = await _get_or_create_default_counter_account(
-        db, test_user.id, AccountType.LIABILITY, "SGD", name="Loans Payable (SGD)", nature=None
-    )
-    default_loan.name = "OCBC Home Mortgage (SGD)"
-    await db.flush()
-    db.info.pop("_default_account_cache", None)
-    resolved_again = await _get_or_create_default_counter_account(
-        db, test_user.id, AccountType.LIABILITY, "SGD", name="Loans Payable (SGD)", nature=None
-    )
-    custom_broker = Account(
-        user_id=test_user.id, name="IBKR Brokerage Assets", code="1325", type=AccountType.ASSET, currency="SGD"
-    )
-    buy_stmt_txn = AtomicTransaction(
-        user_id=test_user.id,
-        txn_date=date(2026, 2, 10),
-        amount=Decimal("1005.00"),
-        currency="SGD",
-        direction=TransactionDirection.OUT,
-        description="IBKR Buy 10 VWRA",
-        source_documents={},
-        dedup_hash="stmt_ibkr_buy_vwra",
-    )
-    db.add_all([custom_broker, buy_stmt_txn])
-    await db.flush()
-    suggestion = ClassificationSuggestion(
-        atomic_txn_id=buy_stmt_txn.id,
-        category=TransactionCategory.INVESTMENT_TRADE.value,
-        confidence=92,
-        account_id=custom_broker.id,
-        applied=False,
-        corrected=True,
-    )
-    intent, counter_account, category, _ = await _balance_sheet_disposition_for(
-        db, test_user.id, buy_stmt_txn, suggestion
-    )
-    await svc.post_buy(
-        db,
-        user_id=test_user.id,
-        order=_order(date(2026, 2, 10), "VWRA", Decimal("10"), Decimal("100.00"), fees=Decimal("5.00")),
-        accounts=TradeAccounts(cash=chart["cash"].id, investment=custom_broker.id),
-    )
-    duplicate = await _balance_sheet_disposition_for(db, test_user.id, buy_stmt_txn, suggestion)
-    assert (default_loan.code, resolved_again.id, intent, counter_account.id, category, duplicate) == (
-        "2210",
-        default_loan.id,
-        EconomicIntent.INVESTMENT_PURCHASE,
-        custom_broker.id,
-        TransactionCategory.INVESTMENT_TRADE.value,
-        None,
-    )
 
 
 async def test_foreign_currency_trade_and_dividend_stamp_user_base_currency(db: AsyncSession, test_user) -> None:

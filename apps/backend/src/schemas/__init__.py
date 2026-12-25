@@ -23,11 +23,6 @@ if TYPE_CHECKING:
         JournalLineCreate,
         VoidJournalEntryRequest,
     )
-    from src.schemas.reconciliation import (
-        ProcessingPendingItem,
-        ProcessingPendingListResponse,
-        ProcessingSummaryResponse,
-    )
     from src.schemas.reporting import (
         AccountLineageResponse,
         AnnualizedIncomeScheduleHolding,
@@ -79,11 +74,6 @@ _GROUPS: dict[str, tuple[str, ...]] = {
         "JournalEntryResponse",
         "JournalLineCreate",
         "VoidJournalEntryRequest",
-    ),
-    "src.schemas.reconciliation": (
-        "ProcessingPendingItem",
-        "ProcessingPendingListResponse",
-        "ProcessingSummaryResponse",
     ),
     "src.schemas.reporting": (
         "AccountLineageResponse",
@@ -155,9 +145,6 @@ __all__ = [
     "PersonalReportPackageTraceabilityAnchorName",
     "PersonalReportPackageTraceabilityResponse",
     "PersonalReportingFrameworkId",
-    "ProcessingPendingItem",
-    "ProcessingPendingListResponse",
-    "ProcessingSummaryResponse",
     "StatementDecisionRequest",
     "StatementRunListResponse",
     "StatementRunRequest",

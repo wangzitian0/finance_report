@@ -5,7 +5,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src import platform as platform_pkg
 from src.platform import (
     BadGatewayError,
     BaseAppException,

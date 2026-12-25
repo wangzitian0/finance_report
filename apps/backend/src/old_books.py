@@ -23,7 +23,7 @@ from src.ledger import AccountType, get_or_create_processing_account, void_journ
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine, active_journal_entry_filter
 from src.observability import get_logger
-from src.reconciliation import classification_suggestions
+from src.old_tables import ClassificationStatus, TransactionClassification
 
 logger = get_logger(__name__)
 _Key = tuple[object, ...]
@@ -79,17 +79,27 @@ async def _void_old_entries(db: AsyncSession, user_id: UUID) -> int:
 
 
 async def _words_of_the_person(db: AsyncSession, user_id: UUID) -> dict[_Key, Category]:
-    """What a person corrected or accepted in the old path, by the facts of the row."""
-    rows = {
-        row.id: row for row in await db.scalars(select(AtomicTransaction).where(AtomicTransaction.user_id == user_id))
-    }
-    said = await classification_suggestions(db, list(rows))
+    """What a person corrected or accepted in the old path, by the facts of the row. The newest answer of a row counts."""
+    answers = await db.execute(
+        select(AtomicTransaction, TransactionClassification.tags)
+        .join(TransactionClassification, TransactionClassification.atomic_txn_id == AtomicTransaction.id)
+        .where(
+            AtomicTransaction.user_id == user_id,
+            TransactionClassification.status.in_((ClassificationStatus.APPLIED, ClassificationStatus.DRAFT)),
+        )
+        .order_by(TransactionClassification.created_at.desc())
+    )
+    newest: dict[UUID, tuple[AtomicTransaction, dict]] = {}
+    for row, tags in answers:
+        if tags and tags.get("category"):
+            newest.setdefault(row.id, (row, tags))
     return {
         (row.txn_date, row.direction is TransactionDirection.IN, row.amount, row.currency, payer(row.description)): (
-            Category(said[row.id].category)
+            Category(tags["category"])
         )
-        for row in rows.values()
-        if row.id in said and (said[row.id].corrected or said[row.id].accepted)
+        for row, tags in newest.values()
+        if tags.get("corrected_by_user") is True
+        or (tags.get("accepted_by_user") is True and tags.get("filled_by_default") is not True)
     }
 
 

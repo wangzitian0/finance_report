@@ -21,8 +21,7 @@ NON_DEPENDENCY_ENV_FIELDS: dict[str, str] = {
         ("domain", "base_currency"),
         (
             "feature",
-            "enable_ai_reconciliation enable_ai_classification auto_accept_ai_suggestions "
-            "market_data_lazy_fetch_enabled statement_disposition_mode book_from_rows",
+            "enable_ai_classification market_data_lazy_fetch_enabled",
         ),
         (
             "tuning",
@@ -32,8 +31,7 @@ NON_DEPENDENCY_ENV_FIELDS: dict[str, str] = {
             "large_model small_model multimodal_model market_data_fx_bridge_currency "
             "api_rate_limit_requests api_rate_limit_window register_rate_limit_requests "
             "register_rate_limit_window otel_service_name otel_resource_attributes "
-            "openpanel_environment reconciliation_auto_accept_threshold "
-            "reconciliation_review_threshold "
+            "openpanel_environment "
             "prefect_worker_query_seconds",
         ),
     )
