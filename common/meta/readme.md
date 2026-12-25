@@ -1,14 +1,10 @@
 <a id="package-model"></a>
-# Package model — a package is a DDD bounded context
+# How a package is built
 
-SSOT for package structure, five-layer DAG topology (`meta < infra < middleware < domain < app`), and business user-case governance. The user-case registry is [`data/user_cases.yaml`](./data/user_cases.yaml) (id, title, level, domain); tests name their case with `@pytest.mark.uc`.
+A package exists because it owns a decision; the list is in [`vision.md`](../../vision.md#one-owner-for-each-decision). Its form serves that and is not a goal.
 
-## What a package is
-
-Each package under `common/<pkg>/` contains `readme.md` documenting its ubiquitous language (`todo.md` is forbidden). Implementations live under `apps/backend/src/<pkg>/` and `apps/frontend/src/lib/<pkg>/`, converging into `base` (pure), `extension` (impure adapters/ports), and `data` (read projections).
-
-## Five-layer topology
-
-`PACKAGE_LAYER` (`common/meta/base/layering.py`) assigns every package to `meta` (L0), `infra` (L1), `middleware` (L2), `domain` (L3), or `app` (L4), defining the downward dependency DAG across package specs (`common/<pkg>/readme.md`) and implementations (`apps/backend/src/<pkg>/`).
-
-See: [`migration-standard.md`](./migration-standard.md) · [`../../vision.md`](../../vision.md) · [`../../docs/project/traceability-exceptions.md`](../../docs/project/traceability-exceptions.md)
+- `common/<pkg>/readme.md` says what the package does. The code is in `apps/backend/src/<pkg>/` and `apps/frontend/src/lib/<pkg>/`.
+- `base` is pure and does no I/O. `extension` reads and writes: services, ORM models, adapters. `data` holds read projections.
+- Imports go down: `meta < infra < middleware < domain < app` ([`base/layering.py`](./base/layering.py)). Other packages, `routers/` and `schemas/` use what `__init__.py` exports.
+- A foreign key to the table of another package is allowed, a `relationship()` is not.
+- The user cases are listed in [`data/user_cases.yaml`](./data/user_cases.yaml), and a test names its case with `@pytest.mark.uc`.

@@ -88,9 +88,6 @@ nav:
       - Staging Test-Account Cleanup: contributing/staging-test-account-cleanup.md
   - Development:
       - Project Overview: project/README.md
-      - Audits: project/AUDITS.md
-      - Delivery Engine Recommendations: project/DELIVERY_ENGINE_RECOMMENDATIONS.md
-      - Traceability Exceptions: project/traceability-exceptions.md
 
 extra:
   social:

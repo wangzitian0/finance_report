@@ -17,7 +17,7 @@ The single definition of the production reservation. Other tiers, skills and gat
 
 ## Main line
 
-**Files in, reports out.** A user uploads statements and reads right reports. Work that does not move this waits.
+**Files in, reports out.** A user uploads statements and reads right reports. Work that does not move this waits. The top-level design is [vision.md](vision.md), and it is fixed: a fault becomes an issue, and a reason to change the design is talked over with the owner first.
 
 The pipeline runs one way, in four steps. A step reads the step before it and writes only its own records. No step changes an earlier one.
 
@@ -75,7 +75,8 @@ Full policy: **[docs/contributing/branch-policy.md](docs/contributing/branch-pol
 
 | Topic | Read |
 |---|---|
-| Repo overview & stack | [`README.md`](README.md) · [`vision.md`](vision.md) |
+| Goal and top-level design | [`vision.md`](vision.md) |
+| Repo overview & stack | [`README.md`](README.md) |
 | Package hierarchy & schema | [`common/meta/readme.md`](common/meta/readme.md) · [`common/meta/schema.md`](common/meta/schema.md) |
 | Dev commands & environments | [`common/meta/development.md`](common/meta/development.md) · [`common/runtime/environments.md`](common/runtime/environments.md) |
 | CI & Deployment | [`common/testing/ci-cd.md`](common/testing/ci-cd.md) · [`common/runtime/deployment.md`](common/runtime/deployment.md) |

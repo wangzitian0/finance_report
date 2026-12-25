@@ -3,69 +3,21 @@
 [![CI](https://github.com/wangzitian0/finance_report/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wangzitian0/finance_report/actions/workflows/ci.yml)
 [![Docs](https://github.com/wangzitian0/finance_report/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/wangzitian0/finance_report/actions/workflows/docs.yml)
 
-Personal finance system for accurate, auditable asset reporting and generated
-personal financial-report packages: double-entry bookkeeping, statement import,
-reconciliation, reports, AI-assisted review, and portfolio tracking.
+Upload the statements of all your accounts, get one set of reports: balance sheet,
+income statement, cash flow and holdings. The aim is that more model tokens make
+them more right.
 
-## Operating Model
+The goal, the four steps from file to report and the owner of each decision are on
+one page: [`vision.md`](vision.md). The packages are listed in
+[`common/readme.md`](common/readme.md).
 
-Engineering truth uses a streamlined two-layer model:
-
-```text
-vision.md -> bounded-context invariants & tests -> UI / API / E2E
-```
-
-- **README** is the project entry point: governance checks, architecture map,
-  and local development commands.
-- **Layer 1 — Bounded Contexts & Package Specs** (`common/<pkg>/`,
-  `apps/backend/src/<pkg>/`): each package owns its domain rules, verified by
-  executable domain tests and layered dependency structure (`common/meta/base/layering.py`).
-- **Layer 2 — End-to-End & Benchmark Journeys** (`tests/e2e/`, `tests/benchmarks/`):
-  verify full-stack user workflows, live AI extraction, and 3-statement mathematical
-  invariants.
-- **Project governance index** (`docs/project/README.md`): links domain package
-  specs, milestone trackers, and project audit reports.
-
-`vision.md` is intentionally different. It owns the product's north-star goal
-and culture — the axioms, trade-off rules, and decision filter for ambiguous
-product and architecture choices. It guides endless iteration, but it does not
-own implementation status.
-
-## Structure & SSOT Layers
-
-| Layer | Owner | What It Shows | Proof / Guard |
-|---|---|---|---|
-| Goal & culture | `vision.md` | North-star goal, axioms, trade-off rules, and direction for ambiguous choices | Decision filter |
-| Bounded contexts & specs | `common/<pkg>/`, `apps/backend/src/<pkg>/` | Package specs (`readme.md`) and five-layer dependency topology | `common/meta/base/layering.py`, domain tests |
-| End-to-end journeys | `tests/e2e/`, `tests/benchmarks/` | Full-stack journeys and 3-statement mathematical oracles | `tests/e2e/`, `tests/tooling/test_benchmark_scenario_suite.py` |
-| Project governance index | `docs/project/README.md` | Milestone tracker, domain package index, and audit reports | [Project Index](docs/project/README.md) |
-
-Implementation facts live in code and executable tests rather than prose.
-
-### LLM & Data-Driven Verification Guardrail
+## Model Recordings
 
 - **Persist real LLM outputs (`tests/**/cassettes/`)**: Generalization belongs to the LLM; a committed VCR recording freezes one real provider exchange to verify the request body and the wiring. **Never hand-write a recording** — always record it through real execution (`pytest --record-mode=rewrite <test>`).
 - **Zero-token deterministic PR CI**: Development/PR CI runs the recorded tests with `--record-mode=none` (zero network, zero API key) and a fake model elsewhere, through the real extraction/conform/approval pipeline. Never bypass extraction post-processing when testing a stored reading.
 - **Live-token Staging E2E, Smoke & 3-Statement Oracle (`staging.post` / `scheduled_audit`)**: Deployed Staging hooks (`runtime-hooks.manifest.json`) run with real tokens (`LLM_API_KEY`, `glm-5.3-flash`) to execute live E2E journeys, the 20-PDF 7-invariant 3-Statement Oracle (`tests/benchmarks/pdf_corpus_oracle.py`), and the Business Scenario Benchmark (`tests/benchmarks/run_financial_scenario_benchmark.py`).
 
 See [`common/llm/readme.md#recordings`](common/llm/readme.md#recordings) and [`common/testing/ci-cd.md`](common/testing/ci-cd.md).
-
-## Architecture & Package Map
-
-Bounded-context specs live in [`common/readme.md`](common/readme.md) and [`docs/project/README.md`](docs/project/README.md). Live tracker status lives in GitHub Issues and CI outputs.
-
-## Core Business Journeys
-
-Six core financial outcomes anchor E2E and benchmark proof:
-
-| Outcome ID | Purpose |
-|---|---|
-| `personal-financial-report-package` | Generated personal report package with statements, schedules, notes, and source traceability |
-| `asset-distribution-net-worth` | Asset distribution, liabilities, and as-of net worth |
-| `monthly-income-spending` | Current-period income, expenses, and net income |
-| `investment-performance` | Portfolio import, valuation, and performance proof path |
-| `annualized-income-long-term` | Salary, dividends, ESOP/restricted holdings, and long-term income proof path |
-| `source-ledger-report-traceability` | Source document -> ledger -> report traceability |
 
 ## Quick Start
 
@@ -134,16 +86,16 @@ apps/
 
 common/          # Bounded-context domain specs (meta, testing, runtime,
                  # ledger, extraction, llm, ...) and shared cross-cutting validators
-docs/project/    # Project governance index and audit reports
+docs/project/    # Index of packages and user cases
 ```
 
 ## Key Links
 
 | Resource | Purpose |
 |---|---|
-| [vision.md](vision.md) | Decision filter and long-term direction |
-| [docs/project/](docs/project/) | Project governance index and audits |
-| [common/readme.md](common/readme.md) | Bounded-context architecture and structural boundary guards |
+| [vision.md](vision.md) | Goal and top-level design |
+| [docs/project/](docs/project/) | Index of packages and user cases |
+| [common/readme.md](common/readme.md) | The packages |
 | [docs/index.md](docs/index.md) | Documentation portal and system architecture |
 | [docs/agents/](docs/agents/) | Agent workflow and red-line rules |
 
