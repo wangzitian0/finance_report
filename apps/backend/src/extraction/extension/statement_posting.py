@@ -401,13 +401,9 @@ async def book_read_statement(
         raise ActiveRunExists(run.id)
 
     try:
-        # The account stays with the file when its entries cannot be made yet, as without an exchange rate.
         async with db.begin_nested():
             if statement.account_id is None:
-                await create_statement_account(
-                    db, statement, user_id, settle_accounts=dependencies.settle_accounts
-                )
-        async with db.begin_nested():
+                await create_statement_account(db, statement, user_id, settle_accounts=dependencies.settle_accounts)
             _require_what_the_books_need(statement)
             # Proves that the rows of the file can be told apart.
             await resolve_statement_transactions(db, statement)
