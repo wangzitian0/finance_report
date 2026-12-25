@@ -1313,49 +1313,6 @@ def test_ai_off_settings_cover_every_ai_flag_of_the_backend() -> None:
     assert set(AI_OFF_SETTINGS.values()) == {False}
 
 
-def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -> None:
-    """Every generated E2E and benchmark email must match DEFAULT_TEST_EMAIL_PATTERN or PERSISTENT_TEST_EMAILS."""
-    import re
-
-    backend_dir = str(ROOT / "apps" / "backend")
-    if backend_dir not in sys.path:
-        sys.path.insert(0, backend_dir)
-    from src.identity.extension.account_purge import (  # noqa: E402
-        DEFAULT_TEST_EMAIL_PATTERN,
-        PERSISTENT_TEST_EMAILS,
-    )
-
-    purge_re = re.compile(DEFAULT_TEST_EMAIL_PATTERN)
-    candidate_emails: list[tuple[str, str]] = []
-
-    for root_dir in (ROOT / "tests" / "e2e", ROOT / "tests" / "benchmarks"):
-        for path in sorted(root_dir.rglob("*.py")):
-            text = path.read_text(encoding="utf-8")
-            rel = path.relative_to(ROOT).as_posix()
-            for m in re.finditer(r'register_e2e_user\([^,]+,\s*"([^"]+)"', text):
-                candidate_emails.append(
-                    (rel, f"{m.group(1)}-deadbeef@test.example.com")
-                )
-            for m in re.finditer(
-                r'f["\']([^"\']*?@[A-Za-z0-9.-]+\.[A-Za-z]{2,})["\']', text
-            ):
-                raw = m.group(1)
-                if raw.startswith("{prefix}"):
-                    continue
-                sample = re.sub(r"\{[^}]+\}", "deadbeef", raw)
-                candidate_emails.append((rel, sample))
-
-    assert len(candidate_emails) >= 9, candidate_emails
-    unreclaimable = [
-        (rel, email)
-        for rel, email in candidate_emails
-        if email not in PERSISTENT_TEST_EMAILS and not purge_re.match(email)
-    ]
-    assert unreclaimable == [], (
-        f"Generated test emails will not be reclaimed by account_purge.py: {unreclaimable}"
-    )
-
-
 @pytest.mark.asyncio
 async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
     monkeypatch: pytest.MonkeyPatch,

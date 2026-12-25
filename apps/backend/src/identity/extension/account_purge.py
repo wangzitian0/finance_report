@@ -23,27 +23,8 @@ from src.runtime import resolve_tier_or_production
 
 logger = get_logger(__name__)
 
-DEFAULT_TEST_EMAIL_PATTERN = (
-    r"^(?:"
-    r"qa[._].*|qa-(?!staging-verify$)[^@]*|"
-    r"e2e[-_].*|load-test[-_].*|agent[-_](?:random|acceptance)[-_].*|"
-    r"(?:statements|accounts)_journey[-_].*|recon_(?:disposition|probe)[-_].*|"
-    r"journal_(?:create|falsify)[-_].*|case\d+[-_].*|case_ui[-_].*|"
-    r"pdf_oracle[-_].*|holdout[-_].*|oracle_\d+[-_].*|"
-    r"probe\w*[-_].*|test_(?:bench|wf|ping)[-_].*|test-probe-staging|"
-    r"ux_(?:empty|pop|verify|review|bench|extended_walk|browser_walk)[-_].*|"
-    r"ui_(?:probe|agent|bench|test)[-_].*|staging_(?:verify|open_verify|adv|e2e_\d+|bsb_.*|real_ai|gap_verify)[-_]?.*|"
-    r"staging-playwright\+.*|jui\d+[-_].*|diag(?:_.*|-\w+)?|browser-probe[-_].*|manual-test[-_].*|"
-    r"model_probe[-_].*|codex-(?:staging|debug|mobile|api|upload).*|flow_(?:ui_verifier|debug)[-_].*|"
-    r"debug[_-].*|poststress\d*[-_].*|ssot_probe_\d+[-_].*|u13_probe[-_].*|bc_probe[-_].*|"
-    r"hygiene_test[-_].*|pw_(?:locator_test\d*|test_\d+)|fx-test[-_].*|rl_[ab][-_].*|silk[-_].*|"
-    r"bughunt\d*[-_+].*|oos-(?:trial|seq)[-_].*|cf_(?:fetch|check)[-_].*|fetch_me_test[-_].*|"
-    r"link_nav[-_].*|links[-_].*|exact_err[-_].*|why-stuck[-_].*|nav_test[-_].*|inspect[-_].*|"
-    r"correct_cookie[-_].*|curl_test_cookie|dogfood(?:_bench)?[-_].*|benchmark[-_].*|walk[-_].*|"
-    r"s3_probe[-_].*|card_click[-_].*|bsb\d+[-_].*"
-    r")@(?:test\.)?example\.com$"
-    r"|^qa-(?:sweep|combo|bughunt)-.*@test\.zitian\.party$"
-)
+# example.com is reserved for examples: nobody owns an address there, so whatever the name, it is a test's.
+DEFAULT_TEST_EMAIL_PATTERN = r"^[^@]+@(?:test\.)?example\.com$|^qa-(?:sweep|combo|bughunt)-.*@test\.zitian\.party$"
 PERSISTENT_TEST_EMAILS: frozenset[str] = frozenset(
     {
         "qa_real_statements@test.example.com",

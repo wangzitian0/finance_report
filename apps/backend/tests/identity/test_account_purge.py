@@ -56,8 +56,8 @@ async def _count_where(db, model, cond) -> int:
 
 class TestTestAccountSelection:
     async def test_selection_matches_test_accounts_and_excludes_real_ones(self, db):
-        matched_emails = ("qa.alice@example.com", "e2e-bob@test.example.com", "load-test-carol@example.com")
-        excluded_emails = ("real.person@gmail.com", "founder@example.com")
+        matched_emails = ("qa.alice@example.com", "e2e-bob@test.example.com", "a_name_of_next_year@test.example.com")
+        excluded_emails = ("real.person@gmail.com", "someone@example.com.sg", "example.com@gmail.com")
         for email in (*matched_emails, *excluded_emails):
             await UserFactory.create_async(db, email=email)
         await db.commit()
@@ -172,7 +172,7 @@ class TestStagingTenantRotation:
         )
         protected = [
             await UserFactory.create_async(db, email=e, created_at=old_ts, updated_at=old_ts)
-            for e in [*sorted(PERSISTENT_TEST_EMAILS), "founder@example.com", "real.person@gmail.com"]
+            for e in [*sorted(PERSISTENT_TEST_EMAILS), "real.person@gmail.com"]
         ]
         await db.commit()
 

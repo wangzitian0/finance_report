@@ -123,7 +123,7 @@ async def parsing_supervisor_reap_flow() -> dict[str, int]:
 
 
 @flow(name="staging-db-hygiene", retries=2, retry_delay_seconds=30)
-async def staging_db_hygiene_flow(*, older_than_days: int = 14) -> dict[str, int]:
+async def staging_db_hygiene_flow(*, older_than_days: int = 2) -> dict[str, int]:
     """Scheduled staging test-account and append-only rotation purge."""
     with flow_run_telemetry():
         from scripts.purge_test_accounts import _parse_args, _run
