@@ -97,6 +97,7 @@ from src.reconciliation.extension.phases.transfer_detection import post_transfer
 
 _DEFAULT_POST_TRANSFER_LEG = post_transfer_leg
 from src.reconciliation.extension.repository import SqlReconciliationRepository, rows_awaiting_a_match_decision
+from src.reconciliation.extension.reviewed_disposition import ReviewedDispositionDependencies, book_as_a_person_decided
 from src.reconciliation.extension.scoring import score_description
 from src.reconciliation.extension.transfer_pairs import paired_transfer_entry_ids, persist_transfer_pairs
 from src.reconciliation.orm.reconciliation import DispositionKind, ReconciliationMatch, ReconciliationStatus
@@ -697,8 +698,8 @@ async def orchestrate_statement_disposition(
 ) -> StatementPostingOutcome:
     """Reconciliation's unified disposition orchestrator for approved statements.
 
-    ``compare_with_hand_entries`` is False when a row that was booked before is posted again: whether it is a
-    hand-recorded payment was settled when it was first booked.
+    ``compare_with_hand_entries`` is False when a correction posts a booked row again: whether it is a hand-recorded
+    payment was settled when it was first booked, and the correction replaces what a person had decided before.
     """
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
@@ -734,9 +735,21 @@ async def orchestrate_statement_disposition(
         return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
 
     resolved_base_currency = require_base_currency(base_currency)
-    # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.
-    # An accepted match covers its row; a suggestion holds the approval below.
+    decided: set[UUID] = set()
     if compare_with_hand_entries:
+        decided = await book_as_a_person_decided(
+            db,
+            user_id=user_id,
+            transactions=txns_to_post,
+            dependencies=ReviewedDispositionDependencies(trace_emitter, DispositionPolicy()),
+            base_currency=resolved_base_currency,
+        )
+        txns_to_post = [txn for txn in txns_to_post if txn.id not in decided]
+        if not txns_to_post:
+            clear_statement_economic_review_notice(statement)
+            return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=len(decided))
+        # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.
+        # An accepted match covers its row; a suggestion holds the approval below.
         await match_rows_with_hand_entries(
             db, user_id=user_id, transactions=txns_to_post, currency=resolved_base_currency
         )
@@ -1050,4 +1063,6 @@ async def orchestrate_statement_disposition(
         await ensure_txn_source_document_links(db, user_id=user_id, transactions=[txn for _, txn in postings])
 
     clear_statement_economic_review_notice(statement)
-    return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=legs_posted + len(postings))
+    return StatementPostingOutcome(
+        status=StatementPostingStatus.POSTED, created_count=len(decided) + legs_posted + len(postings)
+    )

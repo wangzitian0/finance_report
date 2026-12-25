@@ -76,6 +76,7 @@ from src.reconciliation.extension.repository import (
 )
 from src.reconciliation.extension.reviewed_disposition import (
     ReviewedDispositionDependencies,
+    book_as_a_person_decided,
     ensure_statement_cash_account,
 )
 from src.reconciliation.extension.transaction_classification import (
@@ -363,6 +364,11 @@ async def auto_fill_default_statement_dispositions(
     if not unmatched_txns:
         return 0
     base_currency = (await get_effective_base_currency(db, user_id=user_id)).upper()
+    dependencies = _compose_reviewed_disposition_dependencies(db)
+    decided = await book_as_a_person_decided(
+        db, user_id=user_id, transactions=unmatched_txns, dependencies=dependencies, base_currency=base_currency
+    )
+    unmatched_txns = [txn for txn in unmatched_txns if txn.id not in decided]
     # Before a row is filled, look for it among the entries the person typed in (the rows are locked by now).
     matched = await match_rows_with_hand_entries(
         db, user_id=user_id, transactions=unmatched_txns, currency=base_currency
@@ -371,14 +377,14 @@ async def auto_fill_default_statement_dispositions(
     # another row's, and a row posted beside the suggestion would then be booked twice.
     statement_txn_ids = [txn.id for txn in await resolve_statement_transactions(db, statement)]
     if await rows_awaiting_a_match_decision(db, user_id, statement_txn_ids):
-        return 0
+        return len(decided)
     found = {match.atomic_txn_id for match in matched}
     # Only a person's decision posts a row that a void released: a default category would be a guess. The comparison
     # above still reads it, because the person's own entry may be what replaced the voided one.
     released = await void_released_txn_ids(db, [txn.id for txn in unmatched_txns])
     unmatched_txns = [txn for txn in unmatched_txns if txn.id not in found | released]
     if not unmatched_txns:
-        return 0
+        return len(decided)
     txn_ids = [txn.id for txn in unmatched_txns]
 
     # Global #3055 lock order step 3: active ReconciliationMatch rows.
@@ -397,7 +403,6 @@ async def auto_fill_default_statement_dispositions(
     if matched_row is not None:
         raise ReviewedDispositionError("Transaction already has a reconciliation match")
 
-    dependencies = _compose_reviewed_disposition_dependencies(db)
     suggestions = await classification_suggestions(db, txn_ids)
     left_to_posting = await applied_rows_the_policy_accepts(
         db,
@@ -575,9 +580,12 @@ async def auto_fill_default_statement_dispositions(
         existing_decisions = await repo.current_decisions(
             scope, [item.trace_bundle[3].lineage for item in planned_items]
         )
+        # A decision whose entry was voided with its statement holds no money, so the row is decided anew.
+        decided_ids = [item.txn.id for item in planned_items if item.trace_bundle[3].lineage in existing_decisions]
+        posted_ids = await posted_entry_txn_ids(db, user_id, decided_ids) if decided_ids else set()
         for item in planned_items:
             current_decision = existing_decisions.get(item.trace_bundle[3].lineage)
-            if current_decision is not None:
+            if current_decision is not None and item.txn.id in posted_ids:
                 parents = await repo.get_many(scope, current_decision.parent_ids)
                 manual_observation = next(
                     (
@@ -596,11 +604,6 @@ async def auto_fill_default_statement_dispositions(
                     continue
             new_items.append(item)
 
-        if idempotent_settlements:
-            existing_idem = await posted_entry_txn_ids(db, user_id, [txn_id for txn_id, _, _ in idempotent_settlements])
-            if len(existing_idem) != len(idempotent_settlements):
-                raise RuntimeError("Recorded reviewed disposition is missing its source journal entry")
-
         if new_items:
             new_txn_ids = [item.txn.id for item in new_items]
             if await posted_entry_txn_ids(db, user_id, new_txn_ids):
@@ -612,7 +615,7 @@ async def auto_fill_default_statement_dispositions(
 
     # Atomic savepoint guarantees K/N failure zero-residue rollback across custody, trace, ledger, and drafts.
     async with db.begin_nested():
-        resolved_count = 0
+        resolved_count = len(decided)
         if new_items:
             bank_account = await ensure_statement_cash_account(
                 db,

@@ -59,8 +59,6 @@ TRANSFER_OPENING_EVENT_TYPE = "transfer_in_opening_balance"
 REPEATED_ROW_EVENT_TYPE = "repeated_statement_row"
 #: On its lines: the event type of the line that it takes back.
 TAKEN_BACK_EVENT_TAG = "taken_back_event_type"
-#: On the lines of an entry whose other side a person chose. The whole book does not name such a row again.
-NAMED_BY_TAG = "named_by"
 #: The tags of each settlement line that name the transfer legs it closes.
 _SETTLED_LEG_TAGS = {
     FX_TRANSFER_SETTLEMENT_EVENT_TYPE: ("settled_out_entry_id", "settled_in_entry_id"),

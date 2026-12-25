@@ -92,6 +92,10 @@ _CONFIDENCE_TIER_RANK: dict[str, int] = {
 }
 
 
+#: On the lines of an entry whose other side a person chose. The whole book does not name such a row again.
+NAMED_BY_TAG = "named_by"
+
+
 def worst_confidence_tier(tiers: Iterable[str | None], *, default: str | None = None) -> str | None:
     """Return the least-trusted tier, failing closed for unknown values."""
     present = [str(tier).upper() for tier in tiers if tier]

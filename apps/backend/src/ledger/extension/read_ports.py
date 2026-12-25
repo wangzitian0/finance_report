@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -12,7 +13,7 @@ from sqlalchemy import ScalarSelect, Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.audit import JournalEntrySourceType
+from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.ledger.base.read_models import (
     AccountLike,
     AccountView,
@@ -22,6 +23,7 @@ from src.ledger.base.read_models import (
     JournalLineView,
 )
 from src.ledger.base.vocabulary import (
+    NAMED_BY_TAG,
     NON_CASH_ASSET_CODES,
     AccountType,
     JournalEntryAuthorityState,
@@ -386,6 +388,52 @@ async def list_non_void_anchored_source_ids(
         .all()
     )
     return [entry.source_id for entry in rows if entry.source_id is not None]
+
+
+@dataclass(frozen=True, slots=True)
+class VoidedAnswer:
+    """What a person named in the last entry of a statement row, which is void now."""
+
+    entry_id: UUID
+    booked_at: datetime
+    #: Account, its type, amount, category.
+    legs: tuple[tuple[UUID, AccountType, Decimal, str | None], ...]
+
+
+async def voided_answers_of_a_person(
+    db: AsyncSession, *, user_id: UUID, source_ids: Collection[UUID]
+) -> dict[UUID, VoidedAnswer]:
+    """By statement row, for the rows that have no entry now and whose last one a person had named."""
+    if not source_ids:
+        return {}
+    last: dict[UUID, JournalEntry] = {}
+    entries = await db.scalars(
+        select(JournalEntry)
+        .options(selectinload(JournalEntry.lines).selectinload(JournalLine.account))
+        .where(
+            JournalEntry.user_id == user_id,
+            JournalEntry.source_id.in_(source_ids),
+            JournalEntry.source_type.in_(STATEMENT_SOURCE_TYPES),
+        )
+        .order_by(JournalEntry.created_at, JournalEntry.id)
+    )
+    live: set[UUID] = set()
+    for entry in entries:
+        if entry.source_id is None:
+            continue
+        last[entry.source_id] = entry
+        if entry.status is not JournalEntryStatus.VOID:
+            live.add(entry.source_id)
+    answers = {}
+    for row, entry in last.items():
+        named = [
+            (line.account_id, line.account.type, line.amount, (line.tags or {}).get("economic_category"))
+            for line in entry.lines
+            if line.event_type == "bank_txn" and NAMED_BY_TAG in (line.tags or {})
+        ]
+        if named and row not in live:
+            answers[row] = VoidedAnswer(entry.id, entry.created_at, tuple(named))
+    return answers
 
 
 async def list_legacy_unproven_statement_source_ids(
@@ -917,6 +965,8 @@ __all__ = [
     "list_journal_entries_by_source_id",
     "list_journal_entry_owners_by_ids",
     "list_legacy_unproven_statement_source_ids",
+    "VoidedAnswer",
+    "voided_answers_of_a_person",
     "list_non_void_anchored_source_ids",
     "list_non_void_entry_ids_for_transaction",
     "list_non_void_processing_entry_ids",

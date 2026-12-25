@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType, TraceEmitter, canonical_json_digest
@@ -22,6 +23,7 @@ from src.extraction import (
     IntentProposalOrigin,
     StatementSummaryView,
     StatementTransaction,
+    TransactionDirection,
     assign_statement_account,
     build_disposition_trace_records,
     create_entry_from_txn,
@@ -33,14 +35,17 @@ from src.extraction import (
     lock_effective_atomic_transaction,
     lock_effective_transaction_statements,
 )
+from src.observability import get_logger
 from src.platform import ResourceNotFoundError
 from src.ledger import (
     NON_CASH_ASSET_CODES,
     AccountLike,
+    AccountType,
     JournalEntryLike,
     get_owned_account_or_none,
     lock_anchored_non_void_entry_for_transaction,
     lock_legacy_unproven_source_entry,
+    voided_answers_of_a_person,
 )
 from src.reconciliation.base import (
     ReviewedDispositionCommand,
@@ -48,7 +53,12 @@ from src.reconciliation.base import (
     ReviewedDispositionLeg,
     ReviewedSplitCommand,
 )
+from src.reconciliation.base.classification_vocabulary import ClassificationStatus
+from src.reconciliation.base.repository import RELEASED_BY_VOID
+from src.reconciliation.orm.classification import TransactionClassification
 from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
+
+logger = get_logger(__name__)
 
 # A split leg that moves a balance-sheet account states what moved it on the line, because the transaction as a whole
 # has no single intent. The cash-flow report reads this category.
@@ -376,3 +386,88 @@ async def submit_reviewed_disposition(
         )
     except ValueError as exc:
         raise ReviewedDispositionError(str(exc)) from exc
+
+
+def _intent_of_leg(account_type: AccountType, category: str | None, direction: TransactionDirection) -> EconomicIntent:
+    """The meaning of a booked leg. The account, the category and the direction of the row say it."""
+    incoming = direction == TransactionDirection.IN
+    if account_type is AccountType.INCOME:
+        return EconomicIntent.INCOME
+    if account_type is AccountType.EXPENSE:
+        return EconomicIntent.EXPENSE_REFUND if incoming else EconomicIntent.EXPENSE
+    if category == "INVESTMENT_TRADE":
+        return EconomicIntent.INVESTMENT_SALE if incoming else EconomicIntent.INVESTMENT_PURCHASE
+    named = {category: intent for intent, category in _BALANCE_SHEET_LEG_CATEGORIES.items()}
+    return named.get(category or "", EconomicIntent.TRANSFER)
+
+
+async def book_as_a_person_decided(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transactions: Sequence[AtomicTransactionView],
+    dependencies: ReviewedDispositionDependencies,
+    base_currency: str,
+) -> set[UUID]:
+    """Book again the rows whose entry, named by a person, went with a statement that was removed or rejected.
+
+    A row is left alone when a person voided that entry, or gave the row another category since.
+    """
+    answers = await voided_answers_of_a_person(db, user_id=user_id, source_ids=[txn.id for txn in transactions])
+    if not answers:
+        return set()
+    voided_by_a_person = {
+        UUID(entry_id)
+        for entry_ids in await db.scalars(
+            select(ReconciliationMatch.journal_entry_ids).where(
+                ReconciliationMatch.atomic_txn_id.in_(answers),
+                ReconciliationMatch.score_breakdown.has_key(RELEASED_BY_VOID),
+            )
+        )
+        for entry_id in entry_ids
+    }
+    corrected_at = {
+        row: last
+        for row, last in await db.execute(
+            select(TransactionClassification.atomic_txn_id, func.max(TransactionClassification.updated_at))
+            .where(
+                TransactionClassification.atomic_txn_id.in_(answers),
+                TransactionClassification.status == ClassificationStatus.APPLIED,
+                TransactionClassification.tags["corrected_by_user"].astext == "true",
+            )
+            .group_by(TransactionClassification.atomic_txn_id)
+        )
+    }
+    booked: set[UUID] = set()
+    for txn in transactions:
+        answer = answers.get(txn.id)
+        if answer is None or answer.entry_id in voided_by_a_person:
+            continue
+        if txn.id in corrected_at and corrected_at[txn.id] > answer.booked_at:
+            continue
+        legs = []
+        for account_id, account_type, amount, category in answer.legs:
+            intent = _intent_of_leg(account_type, category, txn.direction)
+            stated = None if intent in _BALANCE_SHEET_LEG_CATEGORIES and len(answer.legs) > 1 else category
+            legs.append(ReviewedDispositionLeg(account_id=account_id, intent=intent, amount=amount, category=stated))
+        rationale = "As decided before the statement was removed or rejected"
+        command: ReviewedDispositionCommand | ReviewedSplitCommand
+        if len(legs) > 1:
+            command = ReviewedSplitCommand(legs=tuple(legs), rationale=rationale)
+        else:
+            command = ReviewedDispositionCommand(legs[0].intent, legs[0].account_id, legs[0].category, rationale)
+        try:
+            async with db.begin_nested():
+                await submit_reviewed_disposition(
+                    db,
+                    transaction_id=txn.id,
+                    user_id=user_id,
+                    command=command,
+                    dependencies=dependencies,
+                    base_currency=base_currency,
+                )
+        except ReviewedDispositionError as exc:
+            logger.info("A person's earlier decision cannot be booked again", transaction_id=txn.id, reason=str(exc))
+            continue
+        booked.add(txn.id)
+    return booked

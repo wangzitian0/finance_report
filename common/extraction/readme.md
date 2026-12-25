@@ -14,6 +14,7 @@
 - `StatementIngestionUseCase` owns load -> extract -> persist -> promote/review -> posting across API and Prefect workers.
 - Upload atomically stores object bytes, creates `UploadedDocument` (ODS) keyed by `(user_id, file_hash)` via savepoint race recovery, binds `StatementSummary` (DWD), and enqueues an extract `StatementRun`.
 - `DELETE /statements/{id}` retires (`RETIRED`) the statement and releases only transactions no longer owned by an active/approved statement (`release_transaction_dispositions` -> `VOID` entries under user advisory lock) while preserving stored artifacts and audit lineage.
+- <a id="removed-file"></a>**A removed file can be uploaded again.** The same bytes are refused (`409`) while a statement of them is listed or still being read. When every statement of the file was removed, they and their document give up the file's hash at the next upload (`release_file_of_removed_statements`; the document keeps it as `removed_file_hash`). The new upload is a new document with new statements. Its rows are the stored ones, so what a person decided about a row stays, and its trace decisions supersede the earlier ones (`emit_after_earlier`). In a file with several accounts, a row's own identity record says which account it is of. A removed file no longer says where a row is held: its rows come back for the same file or the same account, and another account gets rows of its own (`resolve_transaction_identity`).
 
 ## Extraction Result And Economic Disposition
 

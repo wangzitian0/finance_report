@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -12,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentStatus, DocumentType
 from src.extraction.base.types import RetireStatementCommand
+from src.extraction.extension.statement_runs import active_run_kinds
+from src.extraction.extension.transaction_identity import REMOVED_FILE_HASH
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.platform import ResourceNotFoundError, is_unique_violation
@@ -76,6 +79,42 @@ async def resolve_source_identity(
         return winner, False
 
 
+async def release_file_of_removed_statements(db: AsyncSession, user_id: UUID, file_hash: str) -> bool:
+    """Let a file be uploaded again after every statement of it was removed. ``False``: one of them still stands.
+
+    The removed statements and their document keep what they were read from, and give up the name that a second upload
+    of the same bytes needs. A statement that is still being read keeps it.
+    """
+    statements = list(
+        await db.scalars(
+            select(StatementSummary)
+            .where(StatementSummary.user_id == user_id, StatementSummary.file_hash == file_hash)
+            .with_for_update()
+        )
+    )
+    if any(statement.status is not BankStatementStatus.RETIRED for statement in statements):
+        return False
+    if await active_run_kinds(db, [statement.id for statement in statements]):
+        return False
+    documents = list(
+        await db.scalars(
+            select(UploadedDocument)
+            .where(UploadedDocument.user_id == user_id, UploadedDocument.file_hash == file_hash)
+            .with_for_update()
+        )
+    )
+    if not statements:
+        return True
+    released = hashlib.sha256(f"{file_hash}:{statements[0].id}".encode()).hexdigest()
+    for document in documents:
+        document.extraction_metadata = {**(document.extraction_metadata or {}), REMOVED_FILE_HASH: file_hash}
+        document.file_hash = released
+    for statement in statements:
+        statement.file_hash = released
+    await db.flush()
+    return True
+
+
 async def retire_statement(
     db: AsyncSession,
     command: RetireStatementCommand,
@@ -138,6 +177,7 @@ async def retire_statement(
 __all__ = [
     "RetireStatementCommand",
     "SourceIdentityCommand",
+    "release_file_of_removed_statements",
     "resolve_source_identity",
     "retire_statement",
 ]

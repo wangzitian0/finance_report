@@ -31,12 +31,11 @@ from src.ledger.base.transfer_settlement import (
     TransferSettlement,
     settle_transfers,
 )
-from src.ledger.base.vocabulary import AccountType, general_account_name
+from src.ledger.base.vocabulary import NAMED_BY_TAG, AccountType, general_account_name
 from src.ledger.extension import account_service
 from src.ledger.extension.anchored_posting import SystemJournalCommandSpec, submit_system_journal_entries
 from src.ledger.extension.processing import (
     DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
-    NAMED_BY_TAG,
     REPEATED_ROW_EVENT_TYPE,
     TAKEN_BACK_EVENT_TAG,
     TRANSFER_OPENING_EVENT_TYPE,

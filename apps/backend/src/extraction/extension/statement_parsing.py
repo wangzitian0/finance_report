@@ -49,8 +49,7 @@ from src.extraction.extension.prompts.statement import (
 from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
 from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
 from src.extraction.extension.extraction_trace import (
-    build_extraction_trace_records,
-    build_multi_caliber_extraction_traces,
+    emit_extraction_traces,
 )
 from src.extraction.extension.result_contract import build_caliber_observation_result
 from src.extraction.extension.reviewed_statement_envelope import (
@@ -888,14 +887,14 @@ async def _persist_statement_ingestion_phase(
                             evidence_type=extraction_result.evidence_type,
                         )
                     )
-            trace_records, primary_obs, caliber_obs_map = build_multi_caliber_extraction_traces(
+            primary_obs, caliber_obs_map = await emit_extraction_traces(
+                trace_emitter_factory(session),
                 extraction_result,
                 user_id=job.user_id,
-                execution_id=f"statement:{statement.id}:result:{extraction_result.result_id}",
+                statement_id=statement.id,
                 occurred_at=occurred_at,
                 caliber_results=caliber_results,
             )
-            await trace_emitter_factory(session).emit_many(trace_records)
             for cal_res in caliber_results:
                 await persist_caliber_observation_result(
                     session,
@@ -999,18 +998,18 @@ async def _persist_statement_ingestion_phase(
                     sib_occurred_at = sibling.created_at or occurred_at
                     if sib_occurred_at.tzinfo is None:
                         sib_occurred_at = sib_occurred_at.replace(tzinfo=UTC)
-                    sib_traces = build_extraction_trace_records(
+                    sib_observation, _ = await emit_extraction_traces(
+                        trace_emitter_factory(session),
                         sib_result,
                         user_id=job.user_id,
-                        execution_id=f"statement:{sibling.id}:result:{sib_result.result_id}",
+                        statement_id=sibling.id,
                         occurred_at=sib_occurred_at,
                     )
-                    await trace_emitter_factory(session).emit_many(sib_traces)
                     await persist_statement_extraction_result(
                         session,
                         statement=sibling,
                         result=sib_result,
-                        source_trace_record_id=sib_traces[0].record_id,
+                        source_trace_record_id=sib_observation.record_id,
                     )
                     sib_resolved_model_id = sib_result.provenance.model or settings.multimodal_model
                     sibling.extraction_metadata = {

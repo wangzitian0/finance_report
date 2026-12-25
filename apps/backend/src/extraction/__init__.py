@@ -226,7 +226,7 @@ from src.extraction.extension.reviewed_statement_envelope import (
     persist_statement_extraction_result,
 )
 from src.extraction.extension.service import ExtractionError, ExtractionService
-from src.extraction.extension.source_lifecycle import retire_statement
+from src.extraction.extension.source_lifecycle import release_file_of_removed_statements, retire_statement
 from src.extraction.extension.statement_contribution import (
     list_statement_contributions,
     load_evidence_lineage,
@@ -575,6 +575,7 @@ __all__ = [
     "list_atomic_position_asset_brokers_for_user",
     "release_atomic_positions_for_statement",
     "reject_statement_workflow",
+    "release_file_of_removed_statements",
     "retire_statement",
     "resolve_custody_account_id",
     "resolve_custody_account_id_for_transaction",
