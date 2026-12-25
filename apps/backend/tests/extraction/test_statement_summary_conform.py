@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from uuid import uuid4
 
 from src.extraction import (
     BankStatementStatus,
@@ -12,7 +11,6 @@ from src.extraction import (
 )
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
-from tests.extraction._statement_run_helpers import make_account
 from tests.factories import StatementSummaryFactory
 
 

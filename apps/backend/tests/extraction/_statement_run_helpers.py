@@ -27,7 +27,6 @@ from src.extraction import (
     DocumentSource,
     DocumentStatus,
     DocumentType,
-    EconomicIntent,
     ExtractedTransactionRow,
     HintsNotApplicable,
     ParseJob,
@@ -128,10 +127,7 @@ from tests.factories import (
     StatementSummaryFactory,
     UserFactory,
 )
-from tests.statement_ingestion import (
-    anchored_reviewed_posting_inputs,
-    parse_and_load_statement_projection,
-)
+from tests.statement_ingestion import parse_and_load_statement_projection
 
 CSV = (
     b"Statement Currency,Date,Description,Debit Amount,Credit Amount\n"

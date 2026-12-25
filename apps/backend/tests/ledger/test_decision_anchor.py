@@ -330,7 +330,7 @@ async def test_anchored_sink_failure_rollback_and_single_persistence_boundary(
     assert buckets["ctor"] == {"ledger/extension/repository.py"}
     assert buckets["raw_create"] == {"ledger/extension/anchored_posting.py"}
     assert buckets["raw_post"] == {"ledger/extension/anchored_posting.py", "routers/journal.py"}
-    assert "extraction/extension/review_queue.py" in buckets["anchored"]
+    assert buckets["anchored"] == {"ledger/extension/anchored_posting.py"}
     model_txt = (src_root / "ledger" / "orm" / "journal.py").read_text()
     mig_txt = (Path(__file__).parents[2] / "migrations/versions/0056_decision_anchored_journal_entries.py").read_text()
     assert all(f not in model_txt and f not in mig_txt for f in ("decision_anchor_target", "decision_anchor_policy"))

@@ -1,25 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, date, datetime
 from decimal import Decimal
-from uuid import uuid4
 
 import pytest
 
 from src.config import settings
-from src.extraction import (
-    DispositionContext,
-    DispositionMode,
-    DispositionPolicy,
-    DispositionStatus,
-    EconomicIntent,
-    IntentProposal,
-    IntentProposalOrigin,
-    StatementTransaction,
-    TransactionDirection,
-    current_statement_disposition_policy_snapshot,
-)
+from src.extraction import current_statement_disposition_policy_snapshot
 from src.extraction.extension.disposition_policy import statement_disposition_policy_for_user
 
 

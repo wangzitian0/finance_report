@@ -23,16 +23,6 @@ from src.audit import (
     TraceTargetClass,
     VersionedTraceRef,
 )
-from src.extraction import (
-    DispositionCommand,
-    DispositionDecision,
-    DispositionMode,
-    DispositionStatus,
-    EconomicIntent,
-    TransactionDirection,
-)
-from src.extraction.orm.layer2 import AtomicTransaction
-from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
     AccountType,

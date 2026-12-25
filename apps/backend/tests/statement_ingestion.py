@@ -2,39 +2,25 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import UTC, datetime
-from decimal import Decimal
 from unittest.mock import patch
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.audit import TraceEmitter, TraceRecord
 from src.composition import compose_statement_ingestion_use_case, compose_statement_posting_dependencies
 from src.database import create_session_maker_from_db
 from src.extraction import (
-    DispositionContext,
-    DispositionDecision,
-    DispositionMode,
-    DispositionPolicy,
     DocumentSource,
-    EconomicIntent,
-    IntentProposal,
-    IntentProposalOrigin,
     ParseJob,
     StatementExtractionResult,
     StatementIngestionOutcome,
     StatementPostingDependencies,
-    StatementTransaction,
 )
-from src.extraction.extension.disposition_trace import emit_disposition_trace_records
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_validation import resolve_statement_transactions
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import AccountType
-from src.ledger.orm.account import Account
 from src.llm import ModelCallFailed
 
 

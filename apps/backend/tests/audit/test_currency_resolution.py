@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-from datetime import date
-from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 
-from src.audit.money import Currency, InvalidCurrencyError
 from src.extraction.extension.currency_resolution import (
     UNRESOLVED_PLACEHOLDER,
     resolve_ingest_currency,

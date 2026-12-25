@@ -12,17 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
 from src.composition import compose_statement_posting_dependencies
-from src.extraction import (
-    DispositionContext,
-    DispositionPolicy,
-    DispositionStatus,
-    EconomicIntent,
-    IntentProposal,
-    IntentProposalOrigin,
-    RetireStatementCommand,
-    StatementTransaction,
-    TransactionDirection,
-)
+from src.extraction import RetireStatementCommand
 from src.extraction.base.caliber_reconciler import check_brokerage_positions, splice_targeted_page_rows
 from src.extraction.extension.source_lifecycle import retire_statement
 from src.extraction.orm.layer2 import AtomicPosition

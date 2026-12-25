@@ -6,7 +6,7 @@ from decimal import Decimal
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select
@@ -19,7 +19,6 @@ from src.deps import PaginationParams
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
-    EconomicIntent,
     ExtractedTransactionRow,
     Stage1Status,
     StatementSourceType,
@@ -72,7 +71,7 @@ from src.schemas import (
     PersonalReportPackageGenerateRequest,
     PersonalReportPackageTraceabilityResponse,
 )
-from tests.factories import AccountFactory, AtomicTransactionFactory, UserFactory
+from tests.factories import AccountFactory, UserFactory
 from tests.reporting._report_fixtures import (
     _package_contract_fixture,
     _package_document,
