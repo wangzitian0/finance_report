@@ -1654,11 +1654,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 pages=len(render_pages),
                 escalate=(_RETRY_ESCALATE_CV.get() or bool(valid_forced)),
             )
-        except ModelCallFailed as exc:
-            if exc.retryable:
-                raise
-            # The provider refuses this second look. The first reading is complete, and it stands.
-            logger.warning("statement.extraction.targeted_refused", kind=exc.kind.value)
+        except ExtractionError as exc:
+            # The provider refuses this second look, or answers no reading. The first one is complete, and it stands.
+            logger.warning("statement.extraction.targeted_refused", error=str(exc))
             return rows_obs.payload, verdict
         targeted_obs = CaliberObservation(
             caliber=ExtractionCaliber.TARGETED_PAGE,

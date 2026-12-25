@@ -1,0 +1,305 @@
+"""A file is in the books when it is read: upload, then the reports. Nothing is pressed."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import fitz
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.extraction import BankStatementStatus, wait_for_parse_tasks
+from src.extraction.orm.statement_summary import StatementSummary
+from src.llm import ModelCallFailed, ModelFailureKind
+from src.old_books import convert_old_books
+from src.pricing.orm.market_data import FxRate
+from tests._support.fake_llm import install_fake_model
+from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
+from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _upload
+
+pytestmark = [pytest.mark.integration, pytest.mark.uc("UC-11")]
+
+UNEXPLAINED = "Unexplained on statements"
+
+
+def _row(day: str, text: str, amount: str, direction: str, currency: str = "SGD") -> dict[str, Any]:
+    return {"date": day, "description": text, "amount": amount, "direction": direction, "currency": currency}
+
+
+def _file(rows: list[dict], **printed: Any) -> dict[str, Any]:
+    """A March bank statement as the model reads it: by default it prints 1000.00 and 1400.00."""
+    return {
+        "institution": "DBS",
+        "account_last4": "4417",
+        "currency": "SGD",
+        "period_start": "2026-03-01",
+        "period_end": "2026-03-31",
+        "opening_balance": "1000.00",
+        "closing_balance": "1400.00",
+        "transactions": rows,
+        **printed,
+    }
+
+
+PAY = _row("2026-03-05", "PAY ACME", "500.00", "IN")
+SHOP = _row("2026-03-09", "GROCER", "100.00", "OUT")
+MISREAD = _row("2026-03-09", "GROCER", "1100.00", "OUT")
+
+
+@pytest.fixture
+def upload(client: AsyncClient, monkeypatch, model_names_rows):
+    """Upload one PDF that the stand-in model reads as ``payload``; ``send.reads`` changes what it reads next."""
+    model_names_rows({"PAY ACME": "SALARY", "GROCER": "GROCERIES", "CASH DIVIDEND": "INVESTMENT_INCOME"})
+    shown: dict[str, Any] = {}
+    refuse: list[str] = []
+
+    def reply(content) -> str:
+        text = content if isinstance(content, str) else " ".join(part for part in content if isinstance(part, str))
+        if any(marker in text for marker in refuse):
+            raise ModelCallFailed(ModelFailureKind.REJECTED, "the stand-in refuses")
+        if "TRANSACTION ROWS EXTRACTION" in text:
+            return json.dumps({**shown, "opening_balance": None, "closing_balance": None})
+        if "HEADER & BALANCES CHECK ONLY" in text:
+            return json.dumps({**shown, "transactions": []})
+        return json.dumps(shown)
+
+    sent = install_fake_model(monkeypatch, reply)
+
+    def reads(payload: dict[str, Any] | None) -> None:
+        refuse[:] = [""] if payload is None else []
+        if payload is not None:
+            shown.clear()
+            shown.update(payload)
+
+    async def send(payload: dict[str, Any], **form: str) -> str:
+        shown.clear()
+        shown.update(payload)
+        with fitz.open() as document:
+            document.new_page().insert_text((72, 72), f"Statement {json.dumps(payload)[:2000]}")
+            content = document.tobytes()
+        response = await client.post(
+            "/statements",
+            files={"file": ("march.pdf", content, "application/pdf")},
+            data={"institution": payload["institution"], **form},
+        )
+        assert response.status_code == 202, response.text
+        await wait_for_parse_tasks()
+        return response.json()["id"]
+
+    send.reads = reads
+    send.refuse = refuse
+    send.sent = sent
+    return send
+
+
+async def _page(client: AsyncClient, statement: str) -> tuple[str, str]:
+    """The status of a file and what its page says about it."""
+    detail = await _get(client, f"/statements/{statement}")
+    return detail["status"], detail["validation_error"] or ""
+
+
+async def _lines(client: AsyncClient) -> dict[str, str]:
+    """The lines of the income statement of the year."""
+    report = await _get(client, "/reports/income-statement?start_date=2026-01-01&end_date=2026-12-31&currency=SGD")
+    return {line["name"]: line["amount"] for line in report["income"] + report["expenses"]}
+
+
+async def _assets(client: AsyncClient) -> str:
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-12-31&currency=SGD")
+    assert sheet["is_balanced"], sheet
+    return sheet["total_assets"]
+
+
+async def _type_a_line(client: AsyncClient, bank: str, amount: str) -> str:
+    """The person types that groceries were paid from the bank."""
+    groceries = await _account(client, "Typed Groceries", "EXPENSE")
+    lines = [
+        {"account_id": account, "direction": side, "amount": amount, "currency": "SGD"}
+        for account, side in ((groceries, "DEBIT"), (bank, "CREDIT"))
+    ]
+    entry = await client.post("/journal-entries", json={"entry_date": "2026-03-10", "memo": "Shop", "lines": lines})
+    assert entry.status_code == 201, entry.text
+    posted = await client.post(f"/journal-entries/{entry.json()['id']}/postings")
+    assert posted.status_code == 200, posted.text
+    return entry.json()["id"]
+
+
+async def test_a_misread_row_shows_in_the_income_statement_and_the_printed_balance_holds(client, upload):
+    statement = await upload(_file([PAY, MISREAD]))
+
+    status, says = await _page(client, statement)
+    assert status == "approved"
+    assert "lead to 400.00, but it prints 1400.00" in says and UNEXPLAINED in says
+    assert await _lines(client) == {
+        "Income - Salary": "500.00",
+        "Expense - Groceries": "1100.00",
+        UNEXPLAINED: "-1000.00",
+    }
+    assert await _assets(client) == "1400.00"
+
+
+async def test_a_second_look_that_the_provider_refuses_leaves_the_first_reading(client, upload):
+    """The rows do not reach the printed balance, so the page is asked about once more. That is refused."""
+    upload.refuse.append("HIGH-RESOLUTION TARGETED PAGE")
+    statement = await upload(_file([{**PAY, "page": 1}, {**MISREAD, "page": 1}]))
+
+    assert any("HIGH-RESOLUTION TARGETED PAGE" in str(content) for content in upload.sent)
+    assert (await _page(client, statement))[0] == "approved"
+    assert await _assets(client) == "1400.00"
+
+
+@pytest.mark.parametrize("typed_first", [True, False], ids=["typed-first", "file-first"])
+async def test_a_typed_line_stands_for_the_misread_row_until_it_is_voided(client, upload, typed_first):
+    bank = await _account(client, "DBS Savings", "ASSET")
+    if typed_first:
+        entry = await _type_a_line(client, bank, "100.00")
+    await upload(_file([PAY, MISREAD]), account_id=bank)
+    if not typed_first:
+        entry = await _type_a_line(client, bank, "100.00")
+
+    assert await _lines(client) == {"Income - Salary": "500.00", "Typed Groceries": "100.00"}
+    assert await _assets(client) == "1400.00"
+
+    voided = await client.post(f"/journal-entries/{entry}/voidings", json={"reason": "Wrong"})
+    assert voided.status_code == 200, voided.text
+    assert (await _lines(client))["Expense - Groceries"] == "1100.00"
+    assert await _assets(client) == "1400.00"
+
+
+async def test_a_typed_line_of_another_amount_stays_beside_the_row(client, upload):
+    bank = await _account(client, "DBS Savings", "ASSET")
+    await upload(_file([PAY, SHOP]), account_id=bank)
+    await _type_a_line(client, bank, "60.00")
+
+    lines = await _lines(client)
+    assert (lines["Expense - Groceries"], lines["Typed Groceries"]) == ("100.00", "60.00")
+
+
+async def test_a_file_without_balances_counts_its_rows(client) -> None:
+    bank = await _account(client, "DBS Savings", "ASSET")
+    rows = [("2026-03-05", "PAY ACME", "", "500.00"), ("2026-03-09", "GROCER", "100.00", "")]
+    content = _bank_csv("2026-03-01", "2026-03-31", "", "", rows)
+    statement = await _upload(client, "march.csv", content, "DBS", account_id=bank)
+
+    status, says = await _page(client, statement)
+    assert status == "approved"
+    assert "prints no opening and closing balance" in says
+    assert (await _balances(client))["DBS Savings"] == Decimal("400.00")
+
+
+async def test_a_currency_without_a_closing_counts_its_rows_and_the_other_keeps_its_balance(client, db, upload):
+    db.add(
+        FxRate(
+            base_currency="USD",
+            quote_currency="SGD",
+            rate=Decimal("1.350000"),
+            rate_date=date(2026, 3, 1),
+            source="test",
+        )
+    )
+    await db.commit()
+    rows = [PAY, SHOP, _row("2026-03-12", "PAY ACME", "70.00", "IN", "USD")]
+    balances = [
+        {"currency": "SGD", "opening": "1000.00", "closing": "1400.00"},
+        {"currency": "USD", "opening": "20.00", "closing": None},
+    ]
+    statement = await upload(_file(rows, opening_balance=None, closing_balance=None, balances=balances))
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    assert "USD" in says
+    by_currency = {
+        item["currency"]: item["balance"]
+        for item in (await _get(client, "/accounts?include_balance=true"))["items"]
+        if item["type"] == "ASSET"
+    }
+    assert by_currency == {"SGD": "1400.00", "USD": "70.00"}
+
+
+async def test_a_broker_file_with_one_closing_missing_is_booked(client, db, upload):
+    db.add(
+        FxRate(
+            base_currency="USD",
+            quote_currency="SGD",
+            rate=Decimal("1.350000"),
+            rate_date=date(2026, 3, 1),
+            source="test",
+        )
+    )
+    await db.commit()
+    rows = [
+        _row("2026-03-04", "CASH DIVIDEND", "40.00", "IN"),
+        _row("2026-03-06", "CASH DIVIDEND", "7.00", "IN", "USD"),
+    ]
+    balances = [
+        {"currency": "SGD", "opening": "100.00", "closing": "140.00"},
+        {"currency": "USD", "opening": "3.00", "closing": None},
+    ]
+    held = {"symbol": "VOO", "quantity": "2", "market_value": "900.00", "currency": "SGD", "asset_type": "stock"}
+    payload = _file(rows, institution="Moomoo", opening_balance=None, closing_balance=None, balances=balances)
+    statement = await upload({**payload, "positions": [held]})
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    # 140.00 SGD and 7.00 USD of cash, and what the list holds.
+    assert await _assets(client) == "1049.45"
+
+
+@pytest.mark.parametrize(
+    "missing,says",
+    [
+        pytest.param({"period_start": None, "period_end": None}, "names no period", id="no-period"),
+        pytest.param({"currency": None}, "names no currency: SGD is used", id="no-currency"),
+    ],
+)
+async def test_what_a_file_does_not_name_is_taken_from_what_is_known(client, upload, missing, says):
+    rows = [{**PAY, "currency": None}, {**SHOP, "currency": None}] if "currency" in missing else [PAY, SHOP]
+    statement = await upload(_file(rows, **missing))
+
+    status, said = await _page(client, statement)
+    assert status == "approved", said
+    assert says in said
+    assert await _lines(client) == {"Income - Salary": "500.00", "Expense - Groceries": "100.00"}
+
+
+async def _read_again(client: AsyncClient, statement: str) -> None:
+    started = await client.post(f"/statements/{statement}/runs", json={"kind": "extract"})
+    assert started.status_code == 202, started.text
+    await wait_for_parse_tasks()
+
+
+async def test_a_file_in_the_books_is_read_again_and_a_failed_reading_keeps_the_old_one(client, upload):
+    statement = await upload(_file([PAY, MISREAD]))
+
+    upload.reads(_file([PAY, SHOP]))
+    await _read_again(client, statement)
+    assert (await _page(client, statement))[0] == "approved"
+    better = {"Income - Salary": "500.00", "Expense - Groceries": "100.00"}
+    assert await _lines(client) == better
+
+    for failing in (None, _file([], opening_balance=None, closing_balance=None)):
+        upload.reads(failing)
+        await _read_again(client, statement)
+        assert (await _page(client, statement))[0] == "approved"
+        assert await _lines(client) == better
+        assert await _assets(client) == "1400.00"
+
+
+async def test_a_file_that_waited_for_an_approval_is_booked_at_the_start(client, db: AsyncSession, db_engine, upload):
+    statement = await upload(_file([PAY, SHOP]))
+    # As the file was left before: read, and not in the books.
+    stored = await db.get(StatementSummary, statement)
+    stored.status = BankStatementStatus.PARSED
+    await db.commit()
+    started = await client.put("/book/judgements", json={"about": "out GROCER", "category": "DINING"})
+    assert started.status_code == 204, started.text
+    assert await _lines(client) == {}
+
+    await convert_old_books(async_sessionmaker(db_engine, expire_on_commit=False))
+
+    assert (await _page(client, statement))[0] == "approved"
+    assert await _lines(client) == {"Income - Salary": "500.00", "Expense - Dining": "100.00"}
