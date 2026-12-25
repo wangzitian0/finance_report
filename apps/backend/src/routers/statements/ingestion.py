@@ -232,6 +232,7 @@ async def list_statement_coverage(
         ctx.user_id,
         as_of=as_of,
         stale_after_days=stale_after_days,
+        one_history=await _pkg.statements_of_one_history(ctx.db, ctx.user_id),
     )
 
 

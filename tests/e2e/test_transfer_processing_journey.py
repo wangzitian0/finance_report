@@ -35,8 +35,11 @@ async def _run_transfer_pair(
     specs: list[tuple[str, str, str, Decimal, Decimal, str, str]],
     period_start: str,
     period_end: str,
-    expected_reconciliation: dict[str, int] | None = None,
 ) -> list[tuple[str, str, dict]]:
+    """Upload both statements, say that each row is a transfer, and approve them.
+
+    A matching run before the approvals books nothing: a row comes into the books with the approval of its statement.
+    """
     items = []
     for account_name, institution, day, opening, closing, amount, description in specs:
         acc_id = await create_account(client, account_name, currency=CURRENCY)
@@ -77,9 +80,20 @@ async def _run_transfer_pair(
         expected_status=(200,),
         label="transfer matching",
     )
-    if expected_reconciliation is not None:
-        assert matching == expected_reconciliation
+    assert (matching["matches_created"], matching["auto_accepted"]) == (0, 0)
+    entries = await get_json(client, "/journal-entries?limit=100")
+    parsed_ids = {parsed["transactions"][0]["id"] for _, _, parsed, _, _ in parsed_items}
+    assert not parsed_ids & {entry["source_id"] for entry in entries["items"]}
     for _, stmt_id, parsed, opening, closing in parsed_items:
+        await post_json(
+            client,
+            "/statements/corrections",
+            json={
+                "transaction_id": parsed["transactions"][0]["id"],
+                "corrected_category": "TRANSFER",
+            },
+            expected_status=(201,),
+        )
         await approve_statement_with_fixture_review(
             client,
             api_url=api_url,
@@ -134,12 +148,6 @@ async def test_transfer_between_accounts_clears_through_processing(
             ],
             period_start=PERIOD_START,
             period_end=PERIOD_END,
-            expected_reconciliation={
-                "matches_created": 2,
-                "auto_accepted": 2,
-                "pending_review": 0,
-                "unmatched": 0,
-            },
         )
         account_a, account_b = pair_1[0][0], pair_1[1][0]
 
@@ -151,14 +159,15 @@ async def test_transfer_between_accounts_clears_through_processing(
             if m["transaction"]["description"] == TRANSFER_DESCRIPTION
         ]
         by_kind = {
-            next(iter(m["score_breakdown"])): m
+            kind: m
             for m in legs
-            if len(m["score_breakdown"]) == 1
+            for kind in ("transfer_out", "transfer_in")
+            if kind in m["score_breakdown"]
         }
         assert len(legs) == 2 and set(by_kind) == {"transfer_out", "transfer_in"}
         out_leg, in_leg = by_kind["transfer_out"], by_kind["transfer_in"]
         assert (
-            out_leg["status"] == in_leg["status"] == "auto_accepted"
+            out_leg["status"] == in_leg["status"] == "accepted"
             and out_leg["transaction"]["direction"] == "OUT"
             and in_leg["transaction"]["direction"] == "IN"
         )

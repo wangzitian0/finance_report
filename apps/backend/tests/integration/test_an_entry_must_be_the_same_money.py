@@ -24,6 +24,7 @@ from src.reconciliation.extension.matching import (
     match_rows_with_hand_entries,
 )
 from src.reconciliation.orm.reconciliation import ReconciliationStatus
+from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
 from tests.integration.test_user_case_journeys import _account, _approve, _balances, _bank_csv, _get, _upload
 
 pytestmark = pytest.mark.integration
@@ -616,7 +617,7 @@ async def test_a_correction_does_not_void_an_entry_that_is_also_another_row(clie
     assert corrected.status_code == 201, corrected.text
 
 
-async def test_a_matched_row_of_an_overlapping_statement_is_refused_and_nothing_is_posted(client: AsyncClient) -> None:
+async def test_a_matched_row_of_an_overlapping_statement_is_booked_once(client: AsyncClient) -> None:
     """The same purchase under another description, recognized by the matching run."""
     books = await _books(client)
     first = await _statement_of(
@@ -629,13 +630,12 @@ async def test_a_matched_row_of_an_overlapping_statement_is_refused_and_nothing_
     )
     again = await _upload(client, "june.csv", export, "DBS", account_id=books["dbs"])
     await _run_matching(client)
-    balances, statuses = await _balances(client), await _entry_statuses(client)
 
-    refused = await _approve(client, again, auto_fill_default_categories=True)
+    approved = await _approve(client, again, auto_fill_default_categories=True)
 
-    assert refused.status_code == 400, refused.text
-    assert "overlaps an approved statement" in refused.json()["detail"]
-    assert (await _balances(client), await _entry_statuses(client)) == (balances, statuses)
+    assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["General Expense (SGD)"]) == (Decimal("950.00"), Decimal("50.00"))
 
 
 async def test_a_statement_that_starts_on_the_day_the_approved_one_ends_is_filled(client: AsyncClient) -> None:
@@ -656,20 +656,34 @@ async def test_a_statement_that_starts_on_the_day_the_approved_one_ends_is_fille
     assert len(await _entry_statuses(client)) == 3
 
 
-async def test_the_matching_run_does_not_post_an_overlapping_row_again_as_a_transfer(client: AsyncClient) -> None:
-    """The payee reads like a transfer. The entry that the first statement posted is this row, not its second leg."""
+async def test_a_card_receipt_stands_on_its_own_when_the_payment_it_was_matched_to_goes(
+    client: AsyncClient, model_places_nothing
+) -> None:
+    """The person removes the bank statement while the bill waits. The bill still lists 500.00 that came in."""
     books = await _books(client)
-    first = await _statement_of(client, books["dbs"], "1000.00", "950.00", [("2026-05-25", "FAST NTUC", "50.00", "")])
-    approved = await _approve(client, first, auto_fill_default_categories=True)
-    assert approved.status_code == 200, approved.text
-    export = _bank_csv("2026-05-20", "2026-06-30", "1000.00", "950.00", [("2026-05-25", "FAST NTUC #12", "50.00", "")])
-    await _upload(client, "june.csv", export, "DBS", account_id=books["dbs"])
-    balances, statuses = await _balances(client), await _entry_statuses(client)
-
+    paid = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "500.00", [("2026-05-31", "CARD PAYMENT", "500.00", "")])
+    bank = await _upload(client, "may.csv", paid, "DBS", account_id=books["dbs"])
+    [row] = (await _row_ids(client, bank)).values()
+    named = await client.post(
+        f"/reconciliation/unmatched/{row}/reviewed-dispositions",
+        json={"intent": "card_repayment", "counter_account_id": books["card"], "rationale": "It paid the card"},
+    )
+    assert named.status_code == 200, named.text
+    received = _bank_csv("2026-05-01", "2026-05-31", "700.00", "200.00", [("2026-05-31", "CARD PAYMENT", "", "500.00")])
+    bill = await _upload(client, "card.csv", received, "Citi", account_id=books["card"])
     await _run_matching(client)
+    for suggestion in (await _get(client, "/reconciliation/pending"))["items"]:
+        accepted = await client.patch(f"/reconciliation/matches/{suggestion['id']}", json={"action": "accept"})
+        assert accepted.status_code == 200, accepted.text
+    # The bank's entry is the bill's row too: nothing is left to match.
+    assert (await _get(client, "/reconciliation/unmatched"))["items"] == []
 
-    assert await _balances(client) == balances
-    assert len(await _entry_statuses(client)) == len(statuses)
+    removed = await client.delete(f"/statements/{bank}")
+
+    assert removed.status_code == 204, removed.text
+    approved = await _approve(client, bill, auto_fill_default_categories=True)
+    assert approved.status_code == 200, approved.text
+    assert (await _balances(client))["Citi Card"] == Decimal("200.00")
 
 
 async def test_a_voided_row_that_was_typed_in_by_hand_since_is_that_entry(client: AsyncClient) -> None:

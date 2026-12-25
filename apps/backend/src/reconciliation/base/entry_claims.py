@@ -18,24 +18,29 @@ class EntryClaims:
 
     ``matched`` holds the accounts of the rows with a live journal match, where ``None`` is a row with no known
     account. ``posted_from`` is the row that the entry was posted from and its account. It has no match of its own,
-    so it keeps its side once another row's match shares the entry. An entry that no match holds is open to any row:
-    a row of an overlapping statement can be that very money under another description.
+    and always keeps its side. A row that another statement of the account lists for the same money is posted too, and
+    the books take one of the two entries back (``extraction/base/shared_days``): a match would leave that row with
+    no entry on the day when the first statement goes.
     """
 
     matched: dict[str, set[UUID | None]] = field(default_factory=dict)
     posted_from: dict[str, tuple[UUID, UUID]] = field(default_factory=dict)
 
+    def is_of_another_row(self, entry: Any, account_id: UUID | None, txn_id: UUID) -> bool:
+        """Say whether another row of the account posted this entry. With no account, any other row is one."""
+        source = self.posted_from.get(str(entry.id))
+        return source is not None and source[0] != txn_id and account_id in (None, source[1])
+
     def is_free(self, entry: Any, account_id: UUID | None, txn_id: UUID) -> bool:
         """Say whether row ``txn_id`` on ``account_id`` can still be this entry's money."""
         held = self.matched.get(str(entry.id), set())
+        if self.is_of_another_row(entry, account_id, txn_id):
+            return False
         if account_id is None:
             # With no account there is no side to compare, so the row needs an entry that no match holds.
             return not held
         if not held:
             return True
-        source = self.posted_from.get(str(entry.id))
-        if source is not None and source[1] == account_id and source[0] != txn_id:
-            return False
         moved = {line.account_id for line in entry.lines}
         # A holder with no account, or on an account that the entry does not move, holds the whole entry.
         return all(holder is not None and holder != account_id and holder in moved for holder in held)

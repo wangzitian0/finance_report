@@ -89,6 +89,7 @@ from src.ledger.extension.processing import (
     find_processing_account,
     find_transfer_pairs,
     get_or_create_processing_account,
+    is_taken_back_as_a_repeat,
     get_processing_balance,
     get_unpaired_transfers,
     list_processing_transfer_legs,
@@ -96,7 +97,11 @@ from src.ledger.extension.processing import (
     settle_fx_transfer_pair,
     void_linked_fx_settlement_entries,
 )
-from src.ledger.extension.transfer_settlement import LegEvidence, settle_open_transfers
+from src.ledger.extension.transfer_settlement import (
+    LegEvidence,
+    RepeatedRows,
+    settle_open_transfers,
+)
 from src.ledger.extension.reporting_reads import (
     aggregate_account_balances_sql,
     aggregate_category_breakdown_buckets,
@@ -234,6 +239,8 @@ __all__ = [
     "post_entry",
     "settle_fx_transfer_pair",
     "LegEvidence",
+    "RepeatedRows",
+    "is_taken_back_as_a_repeat",
     "settle_open_transfers",
     "void_linked_fx_settlement_entries",
     "posted_journal_entry_ids_subquery",

@@ -250,26 +250,6 @@ async def test_a_row_can_be_decided_the_same_way_again(
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
 
 
-async def test_a_run_posted_leg_can_be_voided_and_then_approved(client: AsyncClient, db, test_user, monkeypatch):
-    monkeypatch.setattr(settings, "enable_ai_classification", False)
-    user_id = test_user.id
-    bank = await create_statement_account(db, user_id, "Run Leg Bank")
-    bank_id = bank.id
-    statement_id, txn_id = await _statement(
-        db, user_id, bank_id, "hash_run_leg", 1, "100.00", "70.00", "Transfer to savings", "30.00"
-    )
-    run = await client.post("/reconciliation/runs", json={})
-    assert run.json()["matches_created"] == 1, run.text
-    [(leg_id, _)] = await _live_entries(db, JournalEntry.source_id == txn_id)
-    await _void(client, leg_id)
-
-    await _correct(client, txn_id, "TRANSFER")
-    await _approve(client, statement_id)
-
-    assert len(await _live_entries(db, JournalEntry.source_id == txn_id)) == 1
-    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
-
-
 @pytest.mark.parametrize("set_again_by_hand", [False, True], ids=["stays-removed", "set-again-by-user"])
 async def test_a_voided_opening_balance_is_only_set_again_by_the_user(
     client: AsyncClient, db, test_user, monkeypatch, set_again_by_hand
@@ -592,7 +572,7 @@ async def _nonzero_balances(db: AsyncSession, user_id) -> dict[str, Decimal]:
 
 @pytest.mark.parametrize("decided", ["one-account", "split", "split-of-a-categorised-row"])
 async def test_auto_fill_leaves_a_voided_row_to_the_person(client: AsyncClient, db, test_user, decided):
-    """Default categories would replace the person's void with a guess. The other rows still post."""
+    """Default categories would replace the person's void with a guess. No row counts until the person decides."""
     user_id = test_user.id
     _bank_id, statement_id, txn_id, (dining, travel) = await _two_rows_in_review(db, user_id, f"hash_fill_{decided}")
     cafe_id = await db.scalar(select(AtomicTransaction.id).where(AtomicTransaction.description == "Cafe"))
@@ -622,17 +602,12 @@ async def test_auto_fill_leaves_a_voided_row_to_the_person(client: AsyncClient, 
         "Economic review required: voided_transaction_needs_decision",
     )
     unmatched = (await client.get(f"/reconciliation/unmatched?statement_id={statement_id}")).json()["items"]
-    assert [row["id"] for row in unmatched] == [str(txn_id)]
-    # The other row is booked. No entry books the voided row, and no opening balance or gap adjustment does.
+    assert {row["id"] for row in unmatched} == {str(txn_id), str(cafe_id)}
+    # The statement waits, so nothing of it is booked: no row, no opening balance and no gap adjustment.
     entries = await _every_entry(db, user_id)
     reversal_source = next(source for source, _status, reversal in entries if reversal)
-    assert entries == sorted(
-        [(cafe_id, "posted", False), (txn_id, "void", False), (reversal_source, "posted", True)], key=str
-    )
-    assert await _nonzero_balances(db, user_id) == {
-        "Fill Bank": Decimal("-12.00"),
-        "General Expense (SGD)": Decimal("12.00"),
-    }
+    assert entries == sorted([(txn_id, "void", False), (reversal_source, "posted", True)], key=str)
+    assert await _nonzero_balances(db, user_id) == {}
 
     # The person decides the row again, and the same approval then completes.
     again = await client.post(f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions", json=decision)

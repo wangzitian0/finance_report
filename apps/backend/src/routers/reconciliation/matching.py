@@ -160,6 +160,8 @@ async def update_match_decision(
         match = await reject_match_service(db, match_id, user_id=user_id)
     await db.flush()
     if payload.action == "accept":
+        # The entry is the money of this row too now, which can change what stands for a row of several statements.
+        await settle_transfers(db, user_id)
         log_financial_mutation(
             _pkg.logger,
             "reconciliation.match.accepted",
@@ -190,6 +192,7 @@ async def batch_update_matches(
     if payload.match_ids:
         await db.flush()
         if payload.action == "accept":
+            await settle_transfers(db, user_id)
             log_financial_mutation(
                 _pkg.logger,
                 "reconciliation.match.batch_accepted",

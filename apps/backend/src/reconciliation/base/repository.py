@@ -17,7 +17,11 @@ RELEASED_BY_VOID = "released_by_void"
 class ReconciliationRepository(Protocol):
     """Port for reconciliation matching reads/writes."""
 
-    async def list_pending_transactions(self, user_id: UUID, limit: int | None = None) -> list[Any]: ...
+    async def list_pending_transactions(
+        self, user_id: UUID, limit: int | None = None, *, include_pending_stage1: bool = True
+    ) -> list[Any]:
+        """Rows without an entry or a match. ``include_pending_stage1`` adds those of statements in review."""
+        ...
 
     async def list_journal_candidates(
         self,

@@ -592,10 +592,12 @@ async def execute_matching(
     # only a fallback for transactions left without a disposition.
     matches.extend(await _match_against_books(db, transactions, matched_txn_ids, context, repo, user_id))
 
+    # This phase posts an entry. A row comes into the books with the approval of its statement, not before.
+    in_books = {txn.id for txn in await repo.list_pending_transactions(user_id, include_pending_stage1=False)}
     matches.extend(
         await run_transfer_detection_phase(
             db,
-            transactions=transactions,
+            transactions=[txn for txn in transactions if txn.id in in_books],
             matched_txn_ids=matched_txn_ids,
             repository=repo,
             user_id=user_id,

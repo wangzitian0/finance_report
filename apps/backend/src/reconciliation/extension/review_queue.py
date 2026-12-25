@@ -6,9 +6,10 @@ from decimal import Decimal
 from typing import Literal, cast
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.extraction import (
     AtomicTransactionView,
     filter_owned_atomic_transaction_ids,
@@ -19,6 +20,8 @@ from src.ledger import (
     JournalEntryLike,
     JournalEntryStatus,
     get_journal_entry_by_id,
+    is_taken_back_as_a_repeat,
+    list_active_statement_journal_entry_ids,
     list_anchored_entries_by_ids,
     list_anchored_non_void_entries_for_transactions,
     list_non_void_processing_entry_ids,
@@ -28,6 +31,7 @@ from src.observability import get_logger
 from src.reconciliation.base.errors import (
     AmountMismatchError,
     EntryCreationError,
+    EntryTakenBackError,
     MatchNotFoundError,
     UnresolvedConsistencyChecksError,
 )
@@ -38,7 +42,11 @@ from src.reconciliation.extension.repository import statement_account_ids
 from src.reconciliation.extension.matching import (
     sync_reconciliation_matches_journal_entry_links_batch,
 )
-from src.reconciliation.orm.reconciliation import ReconciliationMatch, ReconciliationStatus
+from src.reconciliation.orm.reconciliation import (
+    ReconciliationMatch,
+    ReconciliationMatchJournalEntry,
+    ReconciliationStatus,
+)
 
 logger = get_logger(__name__)
 
@@ -299,7 +307,8 @@ async def release_transaction_dispositions(
     """Supersede the active matches of rows that a rejected or retired statement released (#2888).
 
     The caller names only rows that no other statement keeps. The call reads the rows of ``user_id`` alone.
-    It voids no entry: the statement owner voids the entries after this call. A superseded match leaves
+    It voids no entry: the statement owner voids the entries after this call. A match of any other row to one of
+    those entries goes too: that row stands on its own again, and its approval posts it. A superseded match leaves
     every reader of current dispositions, so a transfer pair that held it is no longer a current pair.
     Return the number of matches that changed.
     """
@@ -308,10 +317,23 @@ async def release_transaction_dispositions(
     owned_ids = await filter_owned_atomic_transaction_ids(db, user_id, transaction_ids)
     if not owned_ids:
         return 0
+    entries_to_void = await list_active_statement_journal_entry_ids(
+        db,
+        user_id=user_id,
+        source_ids=list(owned_ids),
+        source_types=(*STATEMENT_SOURCE_TYPES, JournalEntrySourceType.SYSTEM),
+    )
     result = await db.execute(
         select(ReconciliationMatch)
         .where(
-            ReconciliationMatch.atomic_txn_id.in_(owned_ids),
+            or_(
+                ReconciliationMatch.atomic_txn_id.in_(owned_ids),
+                ReconciliationMatch.id.in_(
+                    select(ReconciliationMatchJournalEntry.match_id).where(
+                        ReconciliationMatchJournalEntry.journal_entry_id.in_(entries_to_void)
+                    )
+                ),
+            ),
             ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
             ReconciliationMatch.superseded_by_id.is_(None),
         )
@@ -341,9 +363,18 @@ async def void_entry_releasing_dispositions(
     those matches, and the row that the entry was posted from, are marked ``RELEASED_BY_VOID``: the matching
     run may match them to another entry, but never posts them. A linked FX settlement is voided too.
     Return the reversal entry and the number of released matches.
+
+    An entry that the books took back is refused: its void would change nothing now, and lose the row on the day
+    when the other statement goes.
     """
     from src.ledger import void_journal_entry, void_linked_fx_settlement_entries
 
+    if await is_taken_back_as_a_repeat(db, user_id=user_id, entry_id=entry_id):
+        raise EntryTakenBackError(
+            "Another statement of the account lists this row too, so the books count this entry for nothing. To "
+            "remove the payment, void the entry of the other statement. If they are two payments, void the entry "
+            '"On another statement too".'
+        )
     entry = await get_journal_entry_by_id(db, entry_id)
     matches = list(
         await db.scalars(

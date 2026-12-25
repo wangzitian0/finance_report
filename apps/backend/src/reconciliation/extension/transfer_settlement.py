@@ -6,11 +6,18 @@ from uuid import UUID
 
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from src.extraction import TransactionDirection, approved_periods_by_account, get_atomic_transactions_by_ids
+from src.extraction import (
+    TransactionDirection,
+    approved_periods_by_account,
+    get_atomic_transactions_by_ids,
+    rows_on_several_statements,
+)
 from src.identity import get_effective_base_currency
-from src.ledger import LegEvidence, settle_open_transfers
+from src.ledger import LegEvidence, RepeatedRows, settle_open_transfers
 from src.reconciliation.base.category_table import TransactionCategory
+from src.reconciliation.extension.repository import entries_that_stand_for_rows, rows_matched_with_entries
 from src.reconciliation.extension.transaction_classification import POLICY_VERSIONS
 from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses, live_transfer_pair_clauses
 from src.reconciliation.orm.reconciliation import (
@@ -48,14 +55,16 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
             breakdown["ai_category"].astext == TransactionCategory.TRANSFER.value,
             ReconciliationMatch.match_score < POLICY_VERSIONS[-1].auto_apply_threshold,
         )
+        other_leg, other_entry = aliased(ReconciliationTransferPairLeg), aliased(ReconciliationMatchJournalEntry)
         legs = (
             await db.execute(
                 select(
                     ReconciliationMatchJournalEntry.journal_entry_id,
-                    ReconciliationTransferPair.id.is_not(None).label("is_paired"),
+                    other_entry.journal_entry_id.label("paired_with"),
                     or_(breakdown.has_key("user_category"), breakdown["ai_category"].astext.in_(_NOT_SPENT)).label(
                         "is_named"
                     ),
+                    breakdown.has_key("user_category").label("is_said_by_a_person"),
                     is_guess.label("is_guess"),
                 )
                 .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
@@ -70,14 +79,29 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
                         *live_transfer_pair_clauses(),
                     ),
                 )
+                .outerjoin(
+                    other_leg,
+                    and_(
+                        other_leg.pair_id == ReconciliationTransferPair.id,
+                        other_leg.disposition_id != ReconciliationMatch.id,
+                    ),
+                )
+                .outerjoin(other_entry, other_entry.match_id == other_leg.disposition_id)
                 .where(ReconciliationMatchJournalEntry.journal_entry_id.in_(leg_ids), *current_transfer_leg_clauses())
             )
         ).all()
         return LegEvidence(
-            paired={leg.journal_entry_id for leg in legs if leg.is_paired},
+            paired={leg.journal_entry_id: leg.paired_with for leg in legs if leg.paired_with is not None},
             named={leg.journal_entry_id for leg in legs if leg.is_named},
+            said_by_a_person={leg.journal_entry_id for leg in legs if leg.is_said_by_a_person},
             guessed={leg.journal_entry_id for leg in legs if leg.is_guess},
         )
+
+    async def covered(transaction_ids: set[UUID]) -> dict[UUID, UUID]:
+        return await entries_that_stand_for_rows(db, transaction_ids, user_id=user_id)
+
+    async def matched(entry_ids: set[UUID]) -> set[tuple[UUID, UUID]]:
+        return await rows_matched_with_entries(db, entry_ids)
 
     periods = await approved_periods_by_account(db, user_id)
     touched = await settle_open_transfers(
@@ -88,5 +112,11 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
         unnamed_categories=_UNNAMED,
         rows_that_came_in=came_in,
         evidence_of_legs=evidence,
+        repeated_rows=[
+            RepeatedRows(row_ids_by_statement=group.row_ids_by_statement, events=group.events)
+            for group in await rows_on_several_statements(db, user_id)
+        ],
+        covered_rows=covered,
+        matched_rows=matched,
     )
     return touched & periods.keys()

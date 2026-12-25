@@ -718,12 +718,7 @@ async def orchestrate_statement_disposition(
             review_reasons=normalized_reasons,
         )
 
-    exclusions_fn = transfer_exclusions or accepted_transfer_txn_ids
-    txns_to_post = [txn for txn in transactions if txn.id not in existing_entry_txn_ids]
-    if not txns_to_post:
-        clear_statement_economic_review_notice(statement)
-        return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
-
+    # Also when every row is posted already, by Auto-Fill or by a person: this is what lets the statement in.
     if (
         preloaded_bank_account is None
         or preloaded_bank_account.user_id != user_id
@@ -731,6 +726,12 @@ async def orchestrate_statement_disposition(
     ):
         preloaded_bank_account = await resolve_statement_posting_account(db, statement, user_id)
     await validate_statement_period_unique(db, statement, user_id, preloaded_bank_account.id)
+
+    exclusions_fn = transfer_exclusions or accepted_transfer_txn_ids
+    txns_to_post = [txn for txn in transactions if txn.id not in existing_entry_txn_ids]
+    if not txns_to_post:
+        clear_statement_economic_review_notice(statement)
+        return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
 
     resolved_base_currency = require_base_currency(base_currency)
     # Before a row is posted, look for it among the entries the person typed in, whether or not matching ever ran.

@@ -392,14 +392,14 @@ async def test_void_of_an_independent_entry_frees_its_row_but_never_offers_the_r
     assert str(txn_id) not in await _matched_txn_ids(db)
 
 
-async def test_void_of_one_paired_leg_leaves_the_other_in_transit(client: AsyncClient, db, test_user):
+async def test_void_of_one_paired_leg_frees_its_row_for_another_pair(client: AsyncClient, db, test_user):
     """The run paired the wrong rows: after the void, the person can pair the freed row with another one."""
     user_id = test_user.id
 
     async def _seed_row(name: str, direction: str, description: str) -> tuple[UUID, UUID]:
         bank = await create_statement_account(db, user_id, f"{name} Bank")
         statement = build_statement(user_id, f"hash_void_pair_{name}", 90)
-        statement.account_id = bank.id
+        statement.account_id, statement.status = bank.id, BankStatementStatus.APPROVED
         db.add(statement)
         await db.flush()
         txn = await add_txn(
@@ -433,7 +433,10 @@ async def test_void_of_one_paired_leg_leaves_the_other_in_transit(client: AsyncC
 
     assert (await _void(client, entry_ids[out_txn])).status_code == 200
 
-    assert await _pending_transfer_entry_ids(client) == {str(entry_ids[in_txn])}
+    # No other account of the book sent the arrival now, so it is money from outside.
+    assert await _pending_transfer_entry_ids(client) == set()
+    income = await client.get("/reports/income-statement?start_date=2025-01-01&end_date=2025-01-31")
+    assert Decimal(income.json()["total_income"]) == Decimal("30.00")
     assert await _run_matching(client) == 0
 
     # The stale check cannot pair the arrival with the void entry.
@@ -441,7 +444,8 @@ async def test_void_of_one_paired_leg_leaves_the_other_in_transit(client: AsyncC
         f"/reconciliation/consistency-checks/{stale_check['id']}/resolutions", json={"action": "approve"}
     )
     assert resolved.status_code == 200, resolved.text
-    assert await _pending_transfer_entry_ids(client) == {str(entry_ids[in_txn])}
+    income = await client.get("/reports/income-statement?start_date=2025-01-01&end_date=2025-01-31")
+    assert Decimal(income.json()["total_income"]) == Decimal("30.00")
 
     # The freed row is offered to its real counterpart.
     _, real_counterpart = await _seed_row("other", "IN", "Received")
@@ -523,7 +527,7 @@ async def test_void_of_a_settled_fx_leg_voids_its_settlement(client: AsyncClient
     assert await get_processing_balance(db, user_id, currency="SGD") == Decimal("-1365.00")
 
 
-@pytest.mark.parametrize("voided", [False, True], ids=["nothing-voided", "leg-voided"])
+@pytest.mark.parametrize("voided", [False, True], ids=["nothing-voided", "row-voided"])
 async def test_automatic_approval_leaves_a_statement_with_a_voided_row_to_the_person(
     client: AsyncClient, db, test_user, monkeypatch, voided
 ):
@@ -542,16 +546,22 @@ async def test_automatic_approval_leaves_a_statement_with_a_voided_row_to_the_pe
     bank_id, statement_id = bank.id, statement.id
     keyword_id, cafe_id = (row.id for row in rows)
     await db.commit()
+    made = await client.post("/accounts", json={"name": "Lunches", "type": "EXPENSE", "currency": "SGD"})
+    dining = made.json()["id"]
     for txn_id in (keyword_id, cafe_id):
         corrected = await client.post(
             "/statements/corrections", json={"transaction_id": str(txn_id), "corrected_category": "DINING"}
         )
         assert corrected.status_code == 201, corrected.text
-    # The run posts the keyword row as a transfer leg while the statement is still in review.
-    assert await _run_matching(client) == 1
+    # The person decides one row while the statement is still in review, which posts it.
+    decided = await client.post(
+        f"/reconciliation/unmatched/{keyword_id}/reviewed-dispositions",
+        json={"intent": "expense", "counter_account_id": dining, "category": "DINING", "rationale": "Lunch"},
+    )
+    assert decided.status_code == 200, decided.text
     if voided:
-        leg_id = await db.scalar(select(JournalEntry.id).where(JournalEntry.source_id == keyword_id))
-        assert (await _void(client, leg_id)).status_code == 200
+        entry_id = await db.scalar(select(JournalEntry.id).where(JournalEntry.source_id == keyword_id))
+        assert (await _void(client, entry_id)).status_code == 200
     await db.rollback()
 
     posted = await auto_approve_parsed_candidate(

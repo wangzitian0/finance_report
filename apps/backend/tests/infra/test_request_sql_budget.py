@@ -274,8 +274,9 @@ async def test_extraction_statement_approve_2_3_sql_budget_and_scaling(
     )
     # 98 + 1 for same-month other-account check (#2917) + 1 for suggestions that wait for a decision + 1 to look
     # the rows up among hand-recorded entries before they are posted + 4 to settle the transfers of the whole book: its
-    # lock, the approved periods, the settlements booked so far, and the open rows.
-    assert len(small_sql) <= 105, len(small_sql)
+    # lock, the approved periods, the settlements booked so far, and the open rows + 1 to look for statements of one
+    # account that list the same days.
+    assert len(small_sql) <= 106, len(small_sql)
     assert len(large_sql) <= 104 and per_entry == 0 and slope <= 0.5
 
 

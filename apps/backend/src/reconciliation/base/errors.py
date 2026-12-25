@@ -27,6 +27,10 @@ class ReviewedDispositionError(ReconciliationError):
     """A reviewed source-posting command fails policy or posting validation."""
 
 
+class EntryTakenBackError(ConflictError, ReconciliationError):
+    """The entry counts for nothing: another statement lists its row too, and the books took it back."""
+
+
 class ConsistencyCheckNotFoundError(ResourceNotFoundError, ReconciliationError):
     """The requested consistency check is not visible to the caller."""
 

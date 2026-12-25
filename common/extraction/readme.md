@@ -50,7 +50,7 @@
 | Split header vs rows check | `0.45` | Independent header/balance call agrees with row-extraction call |
 | Running balance progression | `0.35 * ratio` | Consecutive `balance_after` steps reconcile within tolerance |
 
-- `>= 85`: eligible for auto-accept only after printed balance validation, independent source proof (`source_verified=True`), custody mapping, and non-overlapping source period checks pass.
+- `>= 85`: eligible for auto-accept only after printed balance validation, independent source proof (`source_verified=True`), custody mapping, and the check of [days that another statement covers](#shared-days) pass.
 - Image uploads are correlation-capped (`<= 80`) and routed to `parsed` (`pending_review`, `#2918`).
 - Missing printed opening/closing balances (`balance_proof_available=False`) force `balance_validated=None` and cap confidence at `<= 59`, requiring explicit Stage-1 confirmation or reviewed envelope without fabricating opening/closing balances (`#3112`).
 - Brokerage under-extraction (`< 2` txns) is capped at `UNDER_EXTRACTION_SCORE_CAP` (`60`).
@@ -106,13 +106,22 @@
 - **Preselected custody account.** When the statement states its account number, the source facts form preselects only an account of the institution whose name shows that number (`carriesAccountNumber`), and reads "xx1234" and a full number as that number. With nothing selected it always offers to create `<institution> ••<last4>`. A guess by institution name books the rows into another account. The household benchmark client selects by the same rule.
 - **Run again & MultiCaliberWorksheet.** The statement review page renders `MultiCaliberWorksheet` (`caliber_observations`, `caliber_reconciliation`) with a one-click button to re-extract discrepancy pages via `hints.target_pages`, alongside `"Extract again"` and `"Classify again"` (`RunAgainPanel`).
 
+## <a id="shared-days"></a>Days That Several Statements List
+
+Statements of one account often list the same days: two of them list the day on which one ends and the next begins, a quarter repeats its months, and one month is exported twice. `base/shared_days.py` decides from dates, amounts and balances which rows are the same event. It does not read the wording, because two files word a row differently.
+
+- **Two statements show one history** when each adds up, the later one opens with what the earlier one held at that moment, and both list the same amounts on every day that both cover. Two days may differ: a statement may go on, or have been saved, in the middle of its first or last day.
+- An event is then on each of them once, so equal rows of one day are as many events as the statement with the most of them lists. A row that two files word alike is stored once, and is one event on both. A statement that opens with the closing balance of the earlier one goes on after it: an equal row on that day is another event.
+- The books show each event once ([repeated rows](../ledger/readme.md#repeated-rows)). Every change derives this again from the approved statements, so the order of the uploads does not matter and a removed statement leaves its rows to the other one.
+- Every currency that both list has to agree. A statement that disagrees shares nothing. Every approval answers `400` for it, with default categories or without. Coverage shows an `OVERLAP` or `DUPLICATE` issue for one that was approved before this rule.
+
 ## Planner Statistics Refresh After Approval
 
 - After committing an approval, `approve_statement_workflow` schedules non-blocking background `ANALYZE` on ledger/extraction/reconciliation tables (`timeout` guarded, skipped in `testing` / non-Postgres).
 
 ## Account Coverage Contract
 
-- `GET /api/statements/coverage` checks adjacent approved statements per account/currency against `STATEMENT_BALANCE_TOLERANCE` (`0.001`) and `CROSS_PERIOD_GAP_PLUG_TOLERANCE` (`0.10`), surfacing `GAP`, `OVERLAP`, or `DUPLICATE` issues while exempting zero-change gaps (`|delta| <= 0.10`) and daily broker snapshots.
+- `GET /api/statements/coverage` checks adjacent approved statements per account/currency against `STATEMENT_BALANCE_TOLERANCE` (`0.001`) and `CROSS_PERIOD_GAP_PLUG_TOLERANCE` (`0.10`), surfacing `GAP`, `OVERLAP`, or `DUPLICATE` issues while exempting zero-change gaps (`|delta| <= 0.10`), daily broker snapshots, and statements that agree on the [days that both cover](#shared-days).
 
 ## Typed Issue Codes, Failure Codes, and Diagnostics
 

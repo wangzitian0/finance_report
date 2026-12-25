@@ -248,6 +248,7 @@ from src.extraction.extension.statement_pipeline import (
     track_parse_task,
     wait_for_parse_tasks,
 )
+from src.extraction.extension.shared_days import rows_on_several_statements, statements_of_one_history
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     assign_statement_account,
@@ -592,6 +593,8 @@ __all__ = [
     "list_atomic_txn_source_document_ids",
     "list_atomic_txn_source_document_ids_batch",
     "resolve_statement_posting_account",
+    "rows_on_several_statements",
+    "statements_of_one_history",
     "settle_transfers_after_change",
     "resolve_statement_transactions",
     "effective_statement_transaction_filter",
