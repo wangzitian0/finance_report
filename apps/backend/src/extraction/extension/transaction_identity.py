@@ -177,7 +177,7 @@ async def resolve_transaction_identity(
         # A v2 source-isolated fact or a proven different account is a novel
         # event. Its current source still requires custody review before posting.
     # Files that were read before they had an account can each hold a row for one event. The books count it once
-    # (common/ledger/readme.md#repeated-rows), so any of the rows serves.
+    # (common/book/readme.md), so any of the rows serves.
     usable = [*sorted(compatible, key=_age), *sorted(of_removed_files, key=_age)]
     if alias is None:
         return identity_hash, usable[0] if usable else None

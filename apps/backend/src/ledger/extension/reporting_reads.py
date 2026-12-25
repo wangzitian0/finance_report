@@ -33,7 +33,7 @@ from src.ledger.base.vocabulary import (
     JournalEntryAuthorityState,
     JournalEntryStatus,
 )
-from src.ledger.extension.processing import TAKEN_BACK_EVENT_TAG
+from src.ledger.base.processing import TAKEN_BACK_EVENT_TAG
 from src.ledger.extension.read_ports import (
     _to_account_view,
     _to_journal_entry_view,

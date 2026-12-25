@@ -20,10 +20,6 @@ from src.ledger import (
     AccountType,
     Direction,
     account_service,
-    create_transfer_in_entry,
-    create_transfer_out_entry,
-    find_transfer_pairs,
-    get_processing_balance,
     initialize_opening_positions,
     post_journal_entry,
     submit_system_journal_entry,
@@ -32,7 +28,6 @@ from src.ledger import (
 from src.ledger.extension.account_service import (
     get_or_create_unexplained_gap_equity_account,
 )
-from src.ledger.extension.processing import get_unpaired_transfers, settle_fx_transfer_pair
 from src.ledger.orm.account import Account
 from src.portfolio import InvestmentAccountingService, PortfolioService, PositionService, TradeAccounts, TradeOrder
 from src.portfolio.orm.portfolio import ManagedPosition
@@ -56,18 +51,11 @@ from tests.reporting._report_fixtures import post_lines, seed_accounts
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.uc("UC-27")
-@pytest.mark.known_invariant_gap(
-    "statement_unavailable: cash flow answered 400: No FX rate available for USD/SGD",
-    "articulation: balance sheet is not balanced (delta 1350.00)",
-    reason="The journey books a USD line with no market rate: the cash flow refuses the period, and the balance sheet "
-    "answers with the USD account as 0.00, unbalanced, with a warning",
-)
-async def test_s1_unclassified_card_and_sequential_transfer_clearing(db: AsyncSession, test_user) -> None:
-    """S1/S2: card LIABILITY and ±2d FX clearing."""
+async def test_s1_unclassified_card_liability(db: AsyncSession, test_user) -> None:
+    """S1: a card liability raises what is owed and leaves cash alone."""
     uid = test_user.id
 
-    # (a) Credit card LIABILITY statement increases Liabilities/Expenses, keeping Cash Asset = 0.00.
+    # Credit card LIABILITY statement increases Liabilities/Expenses, keeping Cash Asset = 0.00.
     card_liab = await AccountFactory.create_async(
         db, user_id=uid, name="Citi Visa", code="2100", type=AccountType.LIABILITY
     )
@@ -99,47 +87,6 @@ async def test_s1_unclassified_card_and_sequential_transfer_clearing(db: AsyncSe
     assert bs_card["equation_delta"] == Decimal("0.00")
     assert bs_card["total_liabilities"] == Decimal("620.00")
     assert bs_card["net_income"] == Decimal("-120.00")
-
-    # (b) Sequential Bank A (USD, day 20) -> 1199 -> Bank B (SGD, day 22, different description) pairs & clears 1199.
-    fx_user = await UserFactory.create_async(db)
-    fx_uid = fx_user.id
-    usd_bank = await AccountFactory.create_async(
-        db, user_id=fx_uid, name="USD Bank", code="1111", type=AccountType.ASSET, currency="USD"
-    )
-    sgd_bank = await AccountFactory.create_async(
-        db, user_id=fx_uid, name="SGD Bank", code="1110", type=AccountType.ASSET, currency="SGD"
-    )
-    await db.flush()
-    out_je = await create_transfer_out_entry(
-        db,
-        user_id=fx_uid,
-        source_account_id=usd_bank.id,
-        amount=Decimal("1000.00"),
-        txn_date=date(2026, 2, 20),
-        description="OUTBOUND USD WIRE",
-        currency="USD",
-        base_currency="SGD",
-        fx_rate=Decimal("1.350000"),
-        source_id=uuid4(),
-    )
-    assert await get_processing_balance(db, fx_uid, currency="SGD") == Decimal("1350.00")
-    in_je = await create_transfer_in_entry(
-        db,
-        user_id=fx_uid,
-        dest_account_id=sgd_bank.id,
-        amount=Decimal("1365.00"),
-        txn_date=date(2026, 2, 22),
-        description="FAST DEPOSIT DBS",
-        currency="SGD",
-        base_currency="SGD",
-        source_id=uuid4(),
-    )
-    pairs = await find_transfer_pairs(db, fx_uid, currency="SGD", description_scorer=lambda _a, _b: 0.0, threshold=85)
-    assert [(p.out_entry.id, p.in_entry.id) for p in pairs] == [(out_je.id, in_je.id)]
-    await settle_fx_transfer_pair(db, user_id=fx_uid, out_entry_id=out_je.id, in_entry_id=in_je.id, base_currency="SGD")
-    assert await get_processing_balance(db, fx_uid, currency="SGD") == Decimal("0.00")
-    assert await get_unpaired_transfers(db, fx_uid, currency="SGD") == []
-    assert await verify_accounting_equation(db, user_id=fx_uid, base_currency="SGD") is True
 
 
 async def test_s2_multicurrency_cta_non_plugging_and_offline_missing_fx_block(db: AsyncSession, test_user) -> None:

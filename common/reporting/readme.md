@@ -84,7 +84,7 @@ def consolidate_amount(amount: Decimal, currency: str, target: str, as_of: date)
 
 ### <a id="internal-transfer-net-worth-neutrality"></a>Internal-transfer net-worth neutrality
 
-- Reports look for no transfers of their own. The ledger decides from the whole book which rows are the two sides of one own transfer (`ledger.settle_open_transfers` and the pairing of legs), and books them so that they touch neither income nor spending. Every report reads those entries.
+- Reports look for no transfers of their own. [`book`](../book/readme.md) decides from all rows which two are the two sides of one own transfer, and books them so that they touch neither income nor spending. Every report reads those entries.
 
 ### Report integrity across account and source lifecycles
 

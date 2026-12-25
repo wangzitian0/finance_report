@@ -9,7 +9,8 @@ import pytest
 from sqlalchemy import delete
 
 from src.config import settings
-from src.ledger import AccountType, Direction
+from src.audit import JournalEntrySourceType
+from src.ledger import AccountType, Direction, get_or_create_processing_account
 from src.reporting import (
     PackageAssembler,
     generate_balance_sheet,
@@ -370,8 +371,6 @@ async def test_offline_fx_allows_db_inverse_and_blocks_missing_fx_end_to_end(
 
 async def test_cross_currency_processing_transfer_balances_in_native_and_base_currency(db, test_user_id) -> None:
     """Pingan CNY->SGD 1199 Processing transfers must balance on BS in both CNY and SGD (#3192)."""
-    from src.ledger import create_transfer_out_entry
-
     cash_cny, eq_cny, inc_cny = await seed_accounts(
         db,
         test_user_id,
@@ -413,21 +412,24 @@ async def test_cross_currency_processing_transfer_balances_in_native_and_base_cu
         ]
     )
     await db.flush()
+    processing = await get_or_create_processing_account(db, test_user_id, currency="SGD")
     for txn_date, amt, desc in (
         (date(2025, 2, 2), Decimal("1397.00"), "Transfer 1"),
         (date(2025, 2, 8), Decimal("1967.00"), "Transfer 2"),
         (date(2025, 2, 9), Decimal("1781.00"), "Card repayment"),
     ):
-        await create_transfer_out_entry(
-            db,
-            test_user_id,
-            cash_cny.id,
-            amt,
-            txn_date,
-            desc,
-            currency="CNY",
-            base_currency="SGD",
-            fx_rate=Decimal("0.185000"),
+        db.add(
+            make_pair_entry(
+                user_id=test_user_id,
+                entry_date=txn_date,
+                memo=desc,
+                debit_account=processing,
+                credit_account=cash_cny,
+                amount=amt,
+                currency="CNY",
+                fx_rate=Decimal("0.185000"),
+                source_type=JournalEntrySourceType.SYSTEM,
+            )
         )
     await db.commit()
 

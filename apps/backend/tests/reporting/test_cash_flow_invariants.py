@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -562,12 +563,7 @@ async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package
 
 async def test_1199_card_repayment_liability_classifies_as_financing(db: AsyncSession, test_user: User) -> None:
     """Credit card repayment through 1199 Processing -> LIABILITY classifies as Financing, never Unclassified."""
-    from src.ledger import (
-        create_transfer_in_entry,
-        create_transfer_out_entry,
-        get_or_create_processing_account,
-        get_processing_balance,
-    )
+    from src.ledger import calculate_account_balance, get_or_create_processing_account, submit_system_journal_entry
 
     bank, card = await seed_accounts(
         db,
@@ -584,29 +580,32 @@ async def test_1199_card_repayment_liability_classifies_as_financing(db: AsyncSe
         currency="SGD",
         base_currency="SGD",
     )
-    await create_transfer_out_entry(
-        db,
-        user_id=test_user.id,
-        source_account_id=bank.id,
-        amount=Decimal("500.00"),
-        txn_date=date(2026, 2, 5),
-        description="Credit card payment",
-        currency="SGD",
-        base_currency="SGD",
-    )
-    await create_transfer_in_entry(
-        db,
-        user_id=test_user.id,
-        dest_account_id=card.id,
-        amount=Decimal("500.00"),
-        txn_date=date(2026, 2, 6),
-        description="Payment received",
-        currency="SGD",
-        base_currency="SGD",
-    )
+    for entry_date, memo, event_type, debit, credit in (
+        (date(2026, 2, 5), "Credit card payment", "transfer_out", processing, bank),
+        (date(2026, 2, 6), "Payment received", "transfer_in", card, processing),
+    ):
+        await submit_system_journal_entry(
+            db,
+            user_id=test_user.id,
+            entry_date=entry_date,
+            memo=memo,
+            lines_data=[
+                {
+                    "account_id": account.id,
+                    "direction": direction,
+                    "amount": Decimal("500.00"),
+                    "currency": "SGD",
+                    "event_type": event_type,
+                }
+                for account, direction in ((debit, Direction.DEBIT), (credit, Direction.CREDIT))
+            ],
+            base_currency="SGD",
+            operation="test-card-repayment",
+            source_id=uuid4(),
+        )
     await db.commit()
 
-    assert await get_processing_balance(db, test_user.id, currency="SGD") == Decimal("0.00")
+    assert await calculate_account_balance(db, processing.id, test_user.id) == Decimal("0.00")
     cf = await generate_cash_flow(
         db,
         test_user.id,
