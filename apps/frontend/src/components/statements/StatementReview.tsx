@@ -5,7 +5,6 @@ import type {
   BankStatementTransaction,
   BankStatement,
   BalanceValidationResult,
-  BrokerageImportResponse,
   CaliberObservation,
   CaliberReconciliation,
   MoneyValue,
@@ -64,8 +63,8 @@ export function BalanceIndicator({ openingBalance, closingBalance, validationRes
   return (
     <div className="mb-4 space-y-2">
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-        <div className="card p-4"><div className="text-xs text-muted mb-1">Opening Balance</div><div className="text-lg font-semibold">{openingKnown ? formatCurrencyLocale(openingBalance, currency) : "—"}</div></div>
-        <div className="card p-4"><div className="text-xs text-muted mb-1">Closing Balance</div><div className="text-lg font-semibold">{closingBalancedKnown ? formatCurrencyLocale(closingBalance, currency) : "—"}</div></div>
+        <div className="card p-4"><div className="text-xs text-muted mb-1">Opening Balance</div><div className="text-lg font-semibold">{openingKnown ? formatCurrencyLocale(openingBalance, currency) : "Not printed"}</div></div>
+        <div className="card p-4"><div className="text-xs text-muted mb-1">Closing Balance</div><div className="text-lg font-semibold">{closingBalancedKnown ? formatCurrencyLocale(closingBalance, currency) : "Not printed"}</div></div>
         <div className="card p-4"><div className="text-xs text-muted mb-1">Calculated Closing</div><div className="text-lg font-semibold">{validationResult ? formatCurrencyLocale(validationResult.calculated_closing, currency) : "—"}</div></div>
         <div className="card p-4">
           <div className="text-xs text-muted mb-2">Balance Validation</div>
@@ -433,8 +432,8 @@ export function TransactionTable({ transactions, currency, onSelectTransaction }
   );
 }
 
-export function StatementHeader({ statement, canImport, canDelete = true, importLoading, deleteLoading = false, onBrokerageImport, onDelete, formatCode, formatPeriod }: {
-  statement: BankStatement; canImport: boolean; canDelete?: boolean; importLoading: boolean; deleteLoading?: boolean; onBrokerageImport: () => void; onDelete?: () => void; formatCode: (c?: string | null) => string; formatPeriod: (s?: string | null, e?: string | null, missing?: string) => string;
+export function StatementHeader({ statement, canDelete = true, deleteLoading = false, onDelete, formatCode, formatPeriod }: {
+  statement: BankStatement; canDelete?: boolean; deleteLoading?: boolean; onDelete?: () => void; formatCode: (c?: string | null) => string; formatPeriod: (s?: string | null, e?: string | null, missing?: string) => string;
 }) {
   return (
     <div className="page-header flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -447,25 +446,8 @@ export function StatementHeader({ statement, canImport, canDelete = true, import
         <p className="page-description">{institutionLabel(statement.institution)} • {formatCode(statement.currency)} • {formatPeriod(statement.period_start, statement.period_end, statement.status === "parsing" ? "Parsing..." : undefined)}{statement.confidence_score != null && <> • Confidence {statement.confidence_score}% ({confidenceLabel(statement.confidence_score)})</>}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {canImport && <button type="button" onClick={onBrokerageImport} disabled={importLoading} className="btn-secondary flex items-center gap-2" aria-label="Import brokerage positions to portfolio">{importLoading ? "Importing..." : "Import to Portfolio"}</button>}
         {canDelete && onDelete && <button type="button" onClick={onDelete} disabled={deleteLoading} className="btn-secondary text-[var(--error)] border-[var(--error)]/30 hover:bg-[var(--error-muted)] flex items-center gap-2" aria-label="Delete statement">Delete</button>}
       </div>
-    </div>
-  );
-}
-
-export function BrokerageImportResultBanner({ importResult }: { importResult: BrokerageImportResponse }) {
-  return (
-    <div className="mb-4 p-4 border border-[var(--success)]/30 bg-[var(--success-muted)] rounded-lg" data-testid="import-result-banner">
-      <div className="font-medium text-[var(--success)] mb-2">Brokerage positions imported successfully</div>
-      <div className="text-sm space-y-0.5 mb-3">
-        <div><span className="text-muted">Broker:</span> <span className="font-medium">{importResult.broker}</span></div>
-        <div><span className="text-muted">Positions parsed:</span> <span className="font-medium">{importResult.parsed_positions}</span></div>
-        <div><span className="text-muted">New holdings created:</span> <span className="font-medium">{importResult.created_atomic_positions}</span></div>
-        <div><span className="text-muted">Holdings reconciled:</span> <span className="font-medium">{importResult.reconcile_created + importResult.reconcile_updated}</span></div>
-        {importResult.skipped > 0 && <div><span className="text-muted">Skipped:</span> <span className="font-medium">{importResult.skipped}</span></div>}
-      </div>
-      <Link href="/portfolio" className="btn-secondary text-sm" aria-label="View portfolio after import">View Portfolio →</Link>
     </div>
   );
 }

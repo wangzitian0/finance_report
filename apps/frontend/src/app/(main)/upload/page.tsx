@@ -17,7 +17,7 @@ import { useToast } from "@/components/ui/Toast";
 import { Alert, Badge, Button, EmptyState, IconButton, LoadingState, PageHeader, type BadgeVariant } from "@/components/ui";
 import { apiOperation } from "@/lib/api";
 import { apiOperationAllPages } from "@/lib/apiPages";
-import { invalidateLedgerDerivedQueries, invalidatePortfolioQueries } from "@/lib/queryClient";
+import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
 import { SHARED_STALE_MS, STATEMENTS_LIST_QUERY_KEY } from "@/lib/sharedQueries";
 import { BankStatement, normalizeBankStatement } from "@/lib/types";
 import { formatCurrencyLocale } from "@/lib/audit/money";
@@ -33,16 +33,6 @@ function statusDisplay(status: string): { label: string; variant: BadgeVariant }
     case "uploaded": return { label: "Uploaded", variant: "muted" };
     default: return { label: status, variant: "muted" };
   }
-}
-
-/**
- * The state label of an upload row (#2648). A failed brokerage import wins over the parse state:
- * the file is parsed, but its positions are not in the portfolio. The backend sets
- * `brokerage_import_failed` only for a parsed or approved statement.
- */
-function rowStateDisplay(statement: BankStatement): { label: string; variant: BadgeVariant } {
-  if (statement.brokerage_import_failed) return { label: "Import failed", variant: "error" };
-  return statusDisplay(statement.status);
 }
 
 /** The balance check badge (#2648). */
@@ -61,7 +51,6 @@ export default function UploadPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletingStatementId, setDeletingStatementId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [retryingImportId, setRetryingImportId] = useState<string | null>(null);
   const mountedRef = useRef(false);
 
   const statementsQuery = useQuery({
@@ -86,22 +75,6 @@ export default function UploadPage() {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
-
-  const retryBrokerageImport = async (statementId: string) => {
-    setRetryingImportId(statementId);
-    try {
-      await apiOperation("import_brokerage_positions_portfolio_brokerage_imports_post", { body: { statement_id: statementId } });
-      showToast("Brokerage positions imported", "success");
-      // The import changed the holdings: the portfolio reads are stale (#2648).
-      void invalidatePortfolioQueries(queryClient);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Brokerage import failed", "error");
-    } finally {
-      setRetryingImportId(null);
-      // The server records the outcome on the statement: read the list again.
-      await invalidateLedgerDerivedQueries(queryClient);
-    }
-  };
 
   const handleDeleteConfirm = async () => {
     if (!deletingStatementId || deleting) return;
@@ -210,9 +183,8 @@ export default function UploadPage() {
         ) : (
           <div className="divide-y divide-[var(--border)]">
             {statements.map((statement) => {
-              const state = rowStateDisplay(statement);
+              const state = statusDisplay(statement.status);
               const balanceCheck = balanceCheckDisplay(statement);
-              const importFailed = state.label === "Import failed";
               const isParsing = statement.status === "parsing";
               const currency = statement.currency || "SGD";
               return (
@@ -231,10 +203,7 @@ export default function UploadPage() {
                         {state.label}
                       </Badge>
                     </div>
-                    {/* A failed import states its own reason. An earlier note in validation_error is not about the import. */}
-                    {importFailed && statement.brokerage_import_failure_reason ? (
-                      <div className="text-xs text-[var(--error)] mt-1 line-clamp-2 [overflow-wrap:anywhere]">{statement.brokerage_import_failure_reason}</div>
-                    ) : statement.status === "rejected" && statement.validation_error ? (
+                    {statement.status === "rejected" && statement.validation_error ? (
                       <div className="text-xs text-[var(--error)] mt-1 line-clamp-2 [overflow-wrap:anywhere]">{statement.validation_error}</div>
                     ) : null}
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
@@ -246,11 +215,7 @@ export default function UploadPage() {
                     </div>
                   </div>
                   <div className="relative z-10 flex flex-wrap items-center gap-2 sm:flex-shrink-0 sm:flex-col sm:items-end">
-                    {importFailed ? (
-                      <Button variant="primary" className="text-sm" disabled={retryingImportId === statement.id} onClick={() => void retryBrokerageImport(statement.id)}>
-                        {retryingImportId === statement.id ? "Retrying..." : "Retry import"}
-                      </Button>
-                    ) : statement.status === "parsed" ? (
+                    {statement.status === "parsed" ? (
                       <div className="flex flex-wrap items-center gap-2">
                         <Button variant="primary" className="text-sm" onClick={() => router.push(`/statements/${statement.id}`)}>Review & Approve →</Button>
                         <Button variant="secondary" className="text-xs hidden sm:inline-flex" onClick={() => router.push("/reports?tab=balance-sheet")}>View Report</Button>
@@ -285,11 +250,11 @@ export default function UploadPage() {
                   <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
                     <div>
                       <span className="text-muted">Opening:</span>{" "}
-                      <span>{statement.opening_balance == null ? "—" : formatCurrencyLocale(statement.opening_balance, currency)}</span>
+                      <span>{statement.opening_balance == null ? "Not printed" : formatCurrencyLocale(statement.opening_balance, currency)}</span>
                     </div>
                     <div>
                       <span className="text-muted">Closing:</span>{" "}
-                      <span>{statement.closing_balance == null ? "—" : formatCurrencyLocale(statement.closing_balance, currency)}</span>
+                      <span>{statement.closing_balance == null ? "Not printed" : formatCurrencyLocale(statement.closing_balance, currency)}</span>
                     </div>
                     {balanceCheck.label === "Needs Review" ? (
                       <span className="relative z-10 inline-flex items-center">

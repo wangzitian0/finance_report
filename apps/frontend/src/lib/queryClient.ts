@@ -45,9 +45,8 @@ function isPortfolioQueryKey(queryKey: QueryKey): boolean {
 
 /**
  * Mark the reads of `/portfolio` stale, for example `["portfolio-holdings", ...]`,
- * `["portfolio-summary", ...]` and `["reports-net-worth-allocation", ...]` (#2648). A successful
- * brokerage import changes them. They are not ledger-derived prefixes: each read has its own first
- * key element.
+ * `["portfolio-summary", ...]` and `["reports-net-worth-allocation", ...]` (#2648). They are not
+ * ledger-derived prefixes: each read has its own first key element.
  */
 export function invalidatePortfolioQueries(client: QueryClient): Promise<void> {
   return client.invalidateQueries({
@@ -56,9 +55,11 @@ export function invalidatePortfolioQueries(client: QueryClient): Promise<void> {
 }
 
 export function invalidateLedgerDerivedQueries(client: QueryClient): Promise<unknown> {
-  return Promise.all(
-    LEDGER_DERIVED_QUERY_KEYS.map((queryKey) => client.invalidateQueries({ queryKey })),
-  );
+  // The holdings follow from the approved files, like the entries, so a change of one changes the other.
+  return Promise.all([
+    ...LEDGER_DERIVED_QUERY_KEYS.map((queryKey) => client.invalidateQueries({ queryKey })),
+    invalidatePortfolioQueries(client),
+  ]);
 }
 
 /**

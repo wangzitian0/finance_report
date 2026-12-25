@@ -6,7 +6,6 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { ANALYTICS_EVENTS, track } from "@/lib/observability/analytics";
 import { ApiError, apiOperation } from "@/lib/api";
 import {
-  canImportBrokerageStatement,
   statementDisplayTitle,
 } from "@/lib/statusLabels";
 import * as F from "./helpers/statementTestFixtures";
@@ -278,13 +277,12 @@ describe("StatementReviewPage", () => {
     },
   );
 
-  it("hides Import & collapses preview", async () => {
-    F.revTitleOk(statementDisplayTitle, canImportBrokerageStatement);
+  it("names a file without a name and collapses the preview", async () => {
+    F.revTitleOk(statementDisplayTitle);
     void StatementHeader;
     renP("bank");
     const wb = await fTid(R.wb);
     E(await within(wb).findAllByText("Salary")).not.toHaveLength(0);
-    noBtn(/import brokerage/i);
     F.noTxt("pending");
     E(
       within(wb).getByRole("heading", { name: R.pdfH }).closest(".order-2"),

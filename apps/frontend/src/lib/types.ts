@@ -382,7 +382,6 @@ export type InvestmentPerformanceReportSchedule = Schemas["InvestmentPerformance
 export type AllocationBreakdown = Schemas["AllocationBreakdownResponse"];
 export type PriceUpdate = Schemas["PriceUpdateRequest"];
 export type PriceUpdateBatchResponse = Schemas["PriceUpdateBatchResponse"];
-export type BrokerageImportResponse = Schemas["BrokerageImportResponse"];
 export type StatementRun = Schemas["StatementRunRecord"];
 export type StatementRunHints = Schemas["RunHints"];
 export type StatementRunKind = Schemas["StatementRunRequest"]["kind"];
