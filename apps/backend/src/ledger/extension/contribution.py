@@ -13,6 +13,7 @@ from src.ledger.base.contribution import JournalLineContribution, ResolvedJourna
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import (
     JournalEntry,
+    JournalEntrySourceType,
     JournalLine,
     active_journal_entry_filter,
 )
@@ -49,6 +50,8 @@ async def list_journal_contributions(
             .where(JournalEntry.entry_date >= start_date)
             .where(JournalEntry.entry_date <= end_date)
             .where(active_journal_entry_filter(JournalEntry))
+            # An entry of the book follows from the rows of the statements, and the statements are inputs already.
+            .where(JournalEntry.source_type != JournalEntrySourceType.BOOK)
             .order_by(JournalEntry.entry_date, JournalEntry.id, JournalLine.id)
         )
     ).all()

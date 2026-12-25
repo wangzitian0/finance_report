@@ -9,16 +9,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from src.book import CATEGORIES
 from src.ledger import ACCOUNT_TYPE_BY_NATURE, AccountNature, AccountType
-from src.reconciliation import CATEGORY_TABLE
 
 _PROFIT_AND_LOSS = frozenset({AccountType.INCOME, AccountType.EXPENSE})
 _NATURE_BY_CATEGORY: Mapping[str, AccountNature] = MappingProxyType(
     {
-        definition.category.value: definition.counterpart_nature
-        for definition in CATEGORY_TABLE
-        if definition.counterpart_nature is not None
-        and ACCOUNT_TYPE_BY_NATURE[definition.counterpart_nature] in _PROFIT_AND_LOSS
+        category.value: definition.nature
+        for category, definition in CATEGORIES.items()
+        if definition.nature is not None and definition.type in _PROFIT_AND_LOSS
     }
 )
 

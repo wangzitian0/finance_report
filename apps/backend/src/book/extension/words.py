@@ -89,12 +89,16 @@ async def read_book_rows(db: AsyncSession, user_id: UUID) -> list[BookRow]:
     return [of(row) for row in rows]
 
 
-async def read_payers(db: AsyncSession, user_id: UUID, base: str, *, to_confirm: bool = False) -> list[PayerTotal]:
+async def read_payers(
+    db: AsyncSession, user_id: UUID, base: str, *, to_confirm: bool = False, until: date | None = None
+) -> list[PayerTotal]:
     """The payers of what is in the books, most money first. A movement that two files list counts once."""
     seen: set[UUID] = set()
     groups: dict[tuple[str, str, Category], list[BookRow]] = defaultdict(list)
     for of in await read_book_rows(db, user_id):
         if of.event_id is None or of.event_id in seen or (to_confirm and not of.to_confirm):
+            continue
+        if until is not None and of.row.on > until:
             continue
         seen.add(of.event_id)
         groups[(of.payer, of.row.currency, of.category)].append(of)

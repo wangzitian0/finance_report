@@ -185,3 +185,37 @@ async def test_a_person_says_what_the_money_was_and_the_reports_follow(client: A
         "Expense - Card Bills": Decimal("120.00"),
     }
     assert await say("out NOBODY", "DINING") == 404
+
+
+async def test_the_report_package_is_made_from_the_book(client: AsyncClient, db, asked: list[str]) -> None:
+    """The package says which money nobody knows, and is ready once a person has said it."""
+    dates = "start_date=2026-01-01&end_date=2026-02-28&as_of_date=2026-02-28"
+    for name in ("january", "february"):
+        await _upload(client, f"{name}.csv", FILES[name][1], "DBS")
+    [bank] = [of for of in (await _get(client, "/accounts"))["items"] if of["type"] == "ASSET"]
+    confirmed = await client.put(f"/accounts/{bank['id']}", json={"nature": "cash"})
+    assert confirmed.status_code == 200, confirmed.text
+
+    package = await _get(client, f"/reports/package?{dates}")
+    [asks] = package["readiness"]["blockers"]
+    assert (asks["code"], asks["count"]) == ("transactions_to_confirm", 1)
+    assert "XK 4471 (40.00 SGD)" in asks["reason"]
+
+    said = await client.put("/book/judgements", json={"about": "out XK", "category": "UTILITIES"})
+    assert said.status_code == 204, said.text
+    package = await _get(client, f"/reports/package?{dates}")
+    assert (package["readiness"]["state"], package["readiness"]["blockers"]) == ("ready", [])
+    assert Decimal(package["sections"]["income_statement"]["net_income"]) == Decimal("310.00")
+
+
+async def test_the_books_follow_a_new_base_currency(client: AsyncClient, db, asked: list[str]) -> None:
+    db.add(
+        FxRate(base_currency="SGD", quote_currency="USD", rate_date=date(2026, 1, 1), rate=Decimal("0.80"), source="t")
+    )
+    await db.commit()
+    await _upload(client, "january.csv", FILES["january"][1], "DBS")
+    assert await _flows(client) == _money("500.00", "150.00", "350.00")
+
+    changed = await client.put("/users/me/settings/base-currency", json={"base_currency": "USD"})
+    assert changed.status_code == 200, changed.text
+    assert await _flows(client) == _money("400.00", "120.00", "280.00")

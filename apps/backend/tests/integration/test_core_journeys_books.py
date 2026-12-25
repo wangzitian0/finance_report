@@ -5,12 +5,14 @@ The change that fixes it removes the mark.
 Every journey also gets the books check of ``conftest.py``.
 """
 
+import json
 from collections.abc import Collection
 from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
 
+from src.book.extension import payers
 from src.config import settings
 from src.reconciliation.extension import transaction_classification
 from src.reconciliation.extension.transaction_classification import CategoryProposal
@@ -55,7 +57,14 @@ def model_names_rows(monkeypatch: pytest.MonkeyPatch):
                 for row in rows
             ]
 
+        async def of_payers(_site, _role, prompt: str, **_options) -> str:
+            asked = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
+            return json.dumps(
+                [{"index": row["index"], "category": categories.get(row["text"]) or "TO_CONFIRM"} for row in asked]
+            )
+
         monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
+        monkeypatch.setattr(payers, "complete_text", of_payers)
 
     return answer
 
