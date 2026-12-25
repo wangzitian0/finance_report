@@ -17,7 +17,7 @@ from src.extraction import (
 from src.identity import get_effective_base_currency
 from src.ledger import LegEvidence, RepeatedRows, settle_open_transfers
 from src.reconciliation.base.category_table import TransactionCategory
-from src.reconciliation.extension.repository import entries_that_stand_for_rows
+from src.reconciliation.extension.repository import entries_that_stand_for_rows, rows_matched_with_entries
 from src.reconciliation.extension.transaction_classification import POLICY_VERSIONS
 from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses, live_transfer_pair_clauses
 from src.reconciliation.orm.reconciliation import (
@@ -98,6 +98,9 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
     async def covered(transaction_ids: set[UUID]) -> dict[UUID, UUID]:
         return await entries_that_stand_for_rows(db, transaction_ids)
 
+    async def matched(entry_ids: set[UUID]) -> set[tuple[UUID, UUID]]:
+        return await rows_matched_with_entries(db, entry_ids)
+
     periods = await approved_periods_by_account(db, user_id)
     touched = await settle_open_transfers(
         db,
@@ -112,5 +115,6 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
             for group in await rows_on_several_statements(db, user_id)
         ],
         covered_rows=covered,
+        matched_rows=matched,
     )
     return touched & periods.keys()

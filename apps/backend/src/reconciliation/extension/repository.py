@@ -60,18 +60,29 @@ def _live_journal_match() -> tuple[ColumnElement[bool], ...]:
     )
 
 
-async def entries_that_stand_for_rows(db: AsyncSession, txn_ids: Collection[UUID]) -> dict[UUID, UUID]:
-    """For each row that needs no entry of its own: the entry it was matched with, or itself when a void settled it."""
-    matched = await db.execute(
+def _accepted_matches(of: ColumnElement[bool]) -> Select[tuple[UUID, UUID]]:
+    """Select each row that has an accepted match, with each entry of that match."""
+    return (
         select(ReconciliationMatch.atomic_txn_id, ReconciliationMatchJournalEntry.journal_entry_id)
         .join(ReconciliationMatchJournalEntry, ReconciliationMatchJournalEntry.match_id == ReconciliationMatch.id)
         .where(
-            ReconciliationMatch.atomic_txn_id.in_(txn_ids),
+            of,
             ReconciliationMatch.status.in_((ReconciliationStatus.AUTO_ACCEPTED, ReconciliationStatus.ACCEPTED)),
             ReconciliationMatch.superseded_by_id.is_(None),
         )
         .order_by(ReconciliationMatchJournalEntry.journal_entry_id)
     )
+
+
+async def rows_matched_with_entries(db: AsyncSession, entry_ids: Collection[UUID]) -> set[tuple[UUID, UUID]]:
+    """Each of the entries, with a row that an accepted match holds it for."""
+    matched = await db.execute(_accepted_matches(ReconciliationMatchJournalEntry.journal_entry_id.in_(entry_ids)))
+    return {(entry_id, txn_id) for txn_id, entry_id in matched}
+
+
+async def entries_that_stand_for_rows(db: AsyncSession, txn_ids: Collection[UUID]) -> dict[UUID, UUID]:
+    """For each row that needs no entry of its own: the entry it was matched with, or itself when a void settled it."""
+    matched = await db.execute(_accepted_matches(ReconciliationMatch.atomic_txn_id.in_(txn_ids)))
     voided = await db.scalars(
         select(ReconciliationMatch.atomic_txn_id).where(
             ReconciliationMatch.atomic_txn_id.in_(txn_ids),
@@ -133,6 +144,8 @@ class SqlReconciliationRepository(ReconciliationRepository):
         self,
         user_id: UUID,
         limit: int | None = None,
+        *,
+        include_pending_stage1: bool = True,
     ) -> list[AtomicTransactionView]:
         # Rejected suggestions are deliberately not retried automatically: the
         # manual unmatched queue owns recovery without overturning human review.
@@ -140,11 +153,11 @@ class SqlReconciliationRepository(ReconciliationRepository):
             ReconciliationMatch.status != ReconciliationStatus.SUPERSEDED,
             ReconciliationMatch.superseded_by_id.is_(None),
         )
-        # The matcher reads rows of statements in Stage-1 review also.
-        # Stage-1 approval of a transfer row needs its recorded leg (#2884).
+        # The matcher reads rows of statements in Stage-1 review also: an approval waits for its suggestions.
         return await list_effective_atomic_transactions(
             self._db,
             user_id,
+            include_pending_stage1=include_pending_stage1,
             exclude_subqueries=(subquery, posted_statement_source_ids(user_id)),
             order_by="txn_date",
             limit=limit,

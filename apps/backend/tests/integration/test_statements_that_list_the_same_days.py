@@ -557,16 +557,129 @@ async def test_matching_does_not_take_a_later_payment_for_an_earlier_one(
     assert (await _balances(client))["DBS Savings"] == Decimal(closing)
 
 
-async def test_statements_whose_balances_disagree_are_not_joined(client: AsyncClient, model_names_rows) -> None:
+PAID_AND_DRANK = [("2026-05-25", "FAST SHOP", "50.00", ""), ("2026-05-25", "KOPI", "5.00", "")]
+SAME_DAYS_AGAIN = {
+    "the-same-rows": ([("2026-05-25", "FAST SHOP 12", "50.00", ""), ("2026-05-25", "KOPI 7", "5.00", "")], True),
+    "a-day-later": ([("2026-05-26", "FAST SHOP 12", "50.00", ""), ("2026-05-25", "KOPI 7", "5.00", "")], False),
+    "one-row-missing": ([("2026-05-25", "FAST SHOP 12", "50.00", "")], False),
+}
+
+
+@pytest.mark.parametrize("matching_runs", [True, False], ids=["matching-first", "approval-alone"])
+@pytest.mark.parametrize("fills", [True, False], ids=["auto-fill", "plain"])
+@pytest.mark.parametrize("category", ["TRANSFER", "GROCERIES"])
+@pytest.mark.parametrize(("listed", "agrees"), SAME_DAYS_AGAIN.values(), ids=SAME_DAYS_AGAIN)
+async def test_only_an_approval_that_compared_the_statements_books_a_row(
+    client: AsyncClient, model_names_rows, listed: list, agrees: bool, category: str, fills: bool, matching_runs: bool
+) -> None:
+    """The second file covers the same days. Its payment reads like a transfer, which matching could post as one."""
+    model_names_rows({"FAST SHOP": category, "KOPI": "DINING"})
+    account = await _account(client, "DBS Savings", "ASSET")
+    may = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "945.00", PAID_AND_DRANK)
+    await _post(client, "may.csv", may, "DBS", account)
+    closing = Decimal("1000.00") - sum(Decimal(out) for _, _, out, _ in listed)
+    again = _bank_csv("2026-05-01", "2026-05-31", "1000.00", f"{closing:.2f}", listed)
+    # Auto-Fill takes the rows that the model is not sure of.
+    model_names_rows({"FAST SHOP 12": "GROCERIES", "KOPI 7": "DINING"}, confidence=40 if fills else 95)
+    second = await _upload(client, "again.csv", again, "DBS", account_id=account)
+    if matching_runs:
+        await _run_matching(client)
+    booked_once = _money("0.00", "55.00", "-55.00")
+    assert await _flows(client) == booked_once
+    assert (await _balances(client))["DBS Savings"] == Decimal("945.00")
+
+    if (await _get(client, f"/statements/{second}/review"))["status"] != "approved":
+        answer = await _approve(client, second, auto_fill_default_categories=fills)
+        assert (answer.status_code == 200) is agrees, answer.text
+        assert agrees or "overlaps an approved statement" in answer.text
+
+    assert await _flows(client) == booked_once
+    assert (await _balances(client))["DBS Savings"] == Decimal("945.00")
+
+
+@pytest.mark.parametrize("as_a_batch", [True, False], ids=["batch", "one"])
+@pytest.mark.parametrize("bill_first", [True, False], ids=["bill-first", "second-file-first"])
+async def test_an_entry_that_is_a_card_payment_too_stays(
+    client: AsyncClient, model_places_nothing, bill_first: bool, as_a_batch: bool
+) -> None:
+    """Two files of the bank list the payment, and the bill of the card rests on the entry of the first one."""
+    dbs, card = await _account(client, "DBS Savings", "ASSET"), await _account(client, "Citi Card", "LIABILITY")
+    paid = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "500.00", [("2026-05-10", "CARD PAYMENT", "500.00", "")])
+    first = await _upload(client, "may.csv", paid, "DBS", account_id=dbs)
+    [row] = (await _get(client, f"/statements/{first}/review"))["transactions"]
+    named = await client.post(
+        f"/reconciliation/unmatched/{row['id']}/reviewed-dispositions",
+        json={"intent": "card_repayment", "counter_account_id": card, "rationale": "It paid the card"},
+    )
+    assert named.status_code == 200, named.text
+    await _approve_if_waiting(client, first)
+    received = _bank_csv("2026-05-01", "2026-05-31", "700.00", "200.00", [("2026-05-10", "RECEIVED", "", "500.00")])
+    bill = await _upload(client, "card.csv", received, "Citi", account_id=card)
+    await _run_matching(client)
+    [suggestion] = (await _get(client, "/reconciliation/pending"))["items"]
+    owed = Decimal("-500.00")
+
+    async def assert_paid_once() -> None:
+        balances = await _balances(client)
+        assert (balances["DBS Savings"], balances["Citi Card"]) == (Decimal("500.00"), owed)
+        assert await _in_transit(client) == Decimal("0")
+        assert await _flows(client) == _money("0.00", "0.00", "0.00")
+
+    async def accept_and_approve_the_bill() -> None:
+        nonlocal owed
+        decision = {"action": "accept"}
+        accepted = (
+            await client.post("/reconciliation/matches", json={**decision, "match_ids": [suggestion["id"]]})
+            if as_a_batch
+            else await client.patch(f"/reconciliation/matches/{suggestion['id']}", json=decision)
+        )
+        assert accepted.status_code == 200, accepted.text
+        # The bill is not in the books before its approval. The payment is.
+        await assert_paid_once()
+        await _approve_if_waiting(client, bill)
+        owed = Decimal("200.00")
+
+    if bill_first:
+        await accept_and_approve_the_bill()
+    second = await _post(client, "again.csv", paid.replace(b"CARD PAYMENT", b"FAST CARD 12"), "DBS", dbs)
+    [again] = (await _get(client, f"/statements/{second}/review"))["transactions"]
+    if not bill_first:
+        bought = {"transaction_id": again["id"], "corrected_category": "SHOPPING"}
+        corrected = await client.post("/statements/corrections", json=bought)
+        assert corrected.status_code == 201, corrected.text
+        assert await _flows(client) == _money("0.00", "500.00", "-500.00")
+        await accept_and_approve_the_bill()
+
+    await assert_paid_once()
+    # Another category would take the payment off the bill, whichever file the person says it on. That it is a
+    # transfer is true, and on the second file it changes nothing.
+    for row_id, category, answer in (
+        (row["id"], "SHOPPING", 409),
+        (row["id"], "TRANSFER", 409),
+        (again["id"], "SHOPPING", 409),
+        (again["id"], "TRANSFER", 201),
+    ):
+        corrected = await client.post(
+            "/statements/corrections", json={"transaction_id": row_id, "corrected_category": category}
+        )
+        assert corrected.status_code == answer, corrected.text
+        await assert_paid_once()
+
+
+@pytest.mark.parametrize("fills", [True, False], ids=["auto-fill", "plain"])
+async def test_statements_whose_balances_disagree_are_not_joined(
+    client: AsyncClient, model_names_rows, fills: bool
+) -> None:
     """Equal days and amounts, another balance: a second account of the bank, or a file that is not whole."""
     model_names_rows({"RENT": "HOUSING", "RENT B": "HOUSING"})
     account = await _account(client, "DBS Savings", "ASSET")
     may = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "900.00", [("2026-05-08", "RENT", "100.00", "")])
     await _post(client, "may.csv", may, "DBS", account)
     other = _bank_csv("2026-05-01", "2026-05-31", "7000.00", "6900.00", [("2026-05-08", "RENT B", "100.00", "")])
+    model_names_rows({"RENT B": "HOUSING"}, confidence=40 if fills else 95)
     second = await _upload(client, "other.csv", other, "DBS", account_id=account)
 
-    refused = await _approve(client, second)
+    refused = await _approve(client, second, auto_fill_default_categories=fills)
 
     assert refused.status_code == 400 and "overlaps an approved statement" in refused.text
     assert await _flows(client) == _money("0.00", "100.00", "-100.00")

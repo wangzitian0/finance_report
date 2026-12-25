@@ -22,7 +22,9 @@ from tests.api._statement_router_fixtures import (
 from tests.statement_ingestion import anchored_reviewed_posting_inputs
 
 
-async def _seed_statement(db: AsyncSession, user_id, *, account_id, file_hash: str) -> UploadedDocument:
+async def _seed_statement(
+    db: AsyncSession, user_id, *, account_id, file_hash: str, status: BankStatementStatus = BankStatementStatus.PARSED
+) -> UploadedDocument:
     doc = UploadedDocument(
         user_id=user_id,
         file_path=f"/tmp/{file_hash}.pdf",
@@ -45,7 +47,7 @@ async def _seed_statement(db: AsyncSession, user_id, *, account_id, file_hash: s
             period_end=date(2025, 1, 31),
             opening_balance=Decimal("0.00"),
             closing_balance=Decimal("0.00"),
-            status=BankStatementStatus.PARSED,
+            status=status,
         )
     )
     await db.flush()

@@ -250,26 +250,6 @@ async def test_a_row_can_be_decided_the_same_way_again(
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
 
 
-async def test_a_run_posted_leg_can_be_voided_and_then_approved(client: AsyncClient, db, test_user, monkeypatch):
-    monkeypatch.setattr(settings, "enable_ai_classification", False)
-    user_id = test_user.id
-    bank = await create_statement_account(db, user_id, "Run Leg Bank")
-    bank_id = bank.id
-    statement_id, txn_id = await _statement(
-        db, user_id, bank_id, "hash_run_leg", 1, "100.00", "70.00", "Transfer to savings", "30.00"
-    )
-    run = await client.post("/reconciliation/runs", json={})
-    assert run.json()["matches_created"] == 1, run.text
-    [(leg_id, _)] = await _live_entries(db, JournalEntry.source_id == txn_id)
-    await _void(client, leg_id)
-
-    await _correct(client, txn_id, "TRANSFER")
-    await _approve(client, statement_id)
-
-    assert len(await _live_entries(db, JournalEntry.source_id == txn_id)) == 1
-    assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
-
-
 @pytest.mark.parametrize("set_again_by_hand", [False, True], ids=["stays-removed", "set-again-by-user"])
 async def test_a_voided_opening_balance_is_only_set_again_by_the_user(
     client: AsyncClient, db, test_user, monkeypatch, set_again_by_hand

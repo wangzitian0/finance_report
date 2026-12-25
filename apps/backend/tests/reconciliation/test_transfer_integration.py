@@ -9,7 +9,7 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
@@ -54,6 +54,9 @@ async def test_transfer_leg_direction_and_idempotency(
     acc = await AccountFactory.create_async(db, user_id=uid, name=f"Acc-{direction}")
     doc = await _seed_statement(db, uid, account_id=acc.id, file_hash=f"xfer_{direction}")
     txn = await _seed_txn(db, uid, doc, description=desc, amount=dec_amt, direction=direction)
+    # The row is not in the books while its statement waits for the approval.
+    assert await execute_matching(db, user_id=uid, currency="SGD") == []
+    await db.execute(update(StatementSummary).values(status=BankStatementStatus.APPROVED))
     matches = await execute_matching(db, user_id=uid, currency="SGD")
     assert len(matches) == 1 and matches[0].match_score == 100 and len(matches[0].journal_entry_ids) == 1
     eid = UUID(matches[0].journal_entry_ids[0])
@@ -112,8 +115,9 @@ async def test_transfer_unlinked_auto_pair_and_mixed_transactions(db: AsyncSessi
     cash = await AccountFactory.create_async(db, user_id=uid, name="Cash")
     checking = await AccountFactory.create_async(db, user_id=uid, name="Checking")
     expense = await AccountFactory.create_async(db, user_id=uid, name="Expenses", type=AccountType.EXPENSE)
-    cash_doc = await _seed_statement(db, uid, account_id=cash.id, file_hash="cash_stmt")
-    chk_doc = await _seed_statement(db, uid, account_id=checking.id, file_hash="checking_stmt")
+    approved = BankStatementStatus.APPROVED
+    cash_doc = await _seed_statement(db, uid, account_id=cash.id, file_hash="cash_stmt", status=approved)
+    chk_doc = await _seed_statement(db, uid, account_id=checking.id, file_hash="checking_stmt", status=approved)
     out_txn = await _seed_txn(
         db,
         uid,
@@ -142,17 +146,6 @@ async def test_transfer_unlinked_auto_pair_and_mixed_transactions(db: AsyncSessi
         and {m.status for m in paired} == {ReconciliationStatus.AUTO_ACCEPTED}
         and await get_processing_balance(db, uid, currency="SGD") == Decimal("0.00")
     )
-    assert list(
-        (
-            await db.execute(
-                select(StatementSummary.status).where(
-                    StatementSummary.uploaded_document_id.in_([cash_doc.id, chk_doc.id])
-                )
-            )
-        )
-        .scalars()
-        .all()
-    ) == [BankStatementStatus.PARSED, BankStatementStatus.PARSED]
 
     await _seed_txn(db, uid, cash_doc, description="TRANSFER OUT - UNPAIRED", amount=Decimal("250.00"), direction="OUT")
     assert len(await execute_matching(db, user_id=uid, currency="SGD")) == 1 and await get_processing_balance(

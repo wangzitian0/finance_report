@@ -149,12 +149,15 @@ async def _entries_that_repeat(
     unnamed_categories: Collection[str],
     evidence_of_legs: Callable[[set[UUID]], Awaitable[LegEvidence]],
     covered_rows: Callable[[set[UUID]], Awaitable[Mapping[UUID, UUID]]],
+    matched_rows: Callable[[set[UUID]], Awaitable[Collection[tuple[UUID, UUID]]]],
 ) -> dict[UUID, _RowEntry]:
     """The entries of the rows beyond the number of the events. The row whose entry says most about it stays.
 
     ``kept_apart`` are the rows of which a person said that they are events of their own. ``covered_rows`` answers for
     rows without an entry of their own: the entry that a person matched with the row, or the row itself when a person
-    voided its entry. That event is settled, and no other statement books it.
+    voided its entry. That event is settled, and no other statement books it. ``matched_rows`` answers with each of
+    the entries and a row that it was matched with. An entry that is also another row, such as the receipt on the bill
+    of a card, stays before any other: without it, the books lose that row too.
     """
     row_ids = {row_id for group in groups for row_id in group.row_ids}
     by_row: dict[UUID, list[_RowEntry]] = {}
@@ -163,13 +166,19 @@ async def _entries_that_repeat(
     if not by_row:
         return {}
     covered = await covered_rows(row_ids - by_row.keys())
-    legs = await evidence_of_legs({entry.entry_id for entries in by_row.values() for entry in entries})
+    posted_from = {entry.entry_id: entry.row_id for entries in by_row.values() for entry in entries}
+    legs = await evidence_of_legs(set(posted_from))
+    is_also_another_row = {
+        entry_id for entry_id, row_id in await matched_rows(set(posted_from)) if row_id != posted_from[entry_id]
+    }
 
     paired = {row_id for row_id, entries in by_row.items() for entry in entries if entry.entry_id in legs.paired}
 
     def doubt(row_id: UUID, *, beside_a_pair: bool) -> tuple[int, float]:
         entries = by_row[row_id]
         entry_ids = {entry.entry_id for entry in entries}
+        if entry_ids & is_also_another_row:
+            return -1, 0
         lines = [line for entry in entries for line in entry.lines]
         tags = [line.tags or {} for line in lines]
         is_named = bool(entry_ids & legs.named) or any(NAMED_BY_TAG in of_line for of_line in tags)
@@ -480,6 +489,7 @@ async def settle_open_transfers(
     evidence_of_legs: Callable[[set[UUID]], Awaitable[LegEvidence]],
     repeated_rows: Collection[RepeatedRows],
     covered_rows: Callable[[set[UUID]], Awaitable[Mapping[UUID, UUID]]],
+    matched_rows: Callable[[set[UUID]], Awaitable[Collection[tuple[UUID, UUID]]]],
 ) -> set[UUID]:
     """Post and void settlements until they are what the whole book gives.
 
@@ -503,6 +513,7 @@ async def settle_open_transfers(
             unnamed_categories=unnamed_categories,
             evidence_of_legs=evidence_of_legs,
             covered_rows=covered_rows,
+            matched_rows=matched_rows,
         )
         if repeated_rows
         else {}

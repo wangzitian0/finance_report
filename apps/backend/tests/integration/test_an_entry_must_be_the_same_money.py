@@ -656,26 +656,6 @@ async def test_a_statement_that_starts_on_the_day_the_approved_one_ends_is_fille
     assert len(await _entry_statuses(client)) == 3
 
 
-async def test_the_matching_run_does_not_post_an_overlapping_row_again_as_a_transfer(client: AsyncClient) -> None:
-    """The payee reads like a transfer. The first statement posted this row, so matching posts no second leg."""
-    books = await _books(client)
-    first = await _statement_of(client, books["dbs"], "1000.00", "950.00", [("2026-05-25", "FAST NTUC", "50.00", "")])
-    approved = await _approve(client, first, auto_fill_default_categories=True)
-    assert approved.status_code == 200, approved.text
-    export = _bank_csv("2026-05-20", "2026-06-30", "1000.00", "950.00", [("2026-05-25", "FAST NTUC #12", "50.00", "")])
-    again = await _upload(client, "june.csv", export, "DBS", account_id=books["dbs"])
-    balances, statuses = await _balances(client), await _entry_statuses(client)
-
-    await _run_matching(client)
-
-    assert await _balances(client) == balances
-    assert len(await _entry_statuses(client)) == len(statuses)
-    # The approval books the row for its own statement, and the books count the two once.
-    approved = await _approve(client, again, auto_fill_default_categories=True)
-    assert approved.status_code == 200, approved.text
-    assert await _balances(client) == balances
-
-
 async def test_a_card_receipt_stands_on_its_own_when_the_payment_it_was_matched_to_goes(
     client: AsyncClient, model_places_nothing
 ) -> None:
