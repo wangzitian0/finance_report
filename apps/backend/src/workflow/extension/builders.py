@@ -12,8 +12,6 @@ from src.workflow.base.types import (
 )
 
 PACKAGE_WORKFLOW_SOURCE_ID = uuid5(NAMESPACE_URL, "finance-report:personal-financial-report-package")
-RECONCILIATION_WORKFLOW_SOURCE_ID = uuid5(NAMESPACE_URL, "finance-report:reconciliation-pending-review")
-
 _STATEMENT_SPECS: dict[str, tuple[WorkflowEventFamily, str, WorkflowEventSeverity, str, str, WorkflowReportImpact]] = {
     "uploaded": (
         WorkflowEventFamily.SOURCE_UPLOADED,
@@ -106,11 +104,7 @@ def build_review_rejected_event_payload(statement: StatementEventSource, filenam
 
 def build_readiness_blocker_event_payload(blocker: dict[str, str | int]) -> WorkflowEventCreate:
     code = str(blocker["code"])
-    family = (
-        WorkflowEventFamily.RECONCILIATION_BLOCKED
-        if code == "reconciliation_blocked"
-        else WorkflowEventFamily.REPORT_BLOCKED
-    )
+    family = WorkflowEventFamily.REPORT_BLOCKED
     count = int(blocker.get("count", 1))
     return WorkflowEventCreate(
         occurred_at=datetime.now(UTC),
@@ -123,24 +117,6 @@ def build_readiness_blocker_event_payload(blocker: dict[str, str | int]) -> Work
         action_href=str(blocker["action_href"]),
         report_impact=WorkflowReportImpact.BLOCKED,
         dedupe_key=f"readiness-blocker:{code}:{family.value}",
-    )
-
-
-def build_reconciliation_review_event_payload(pending_count: int) -> WorkflowEventCreate:
-    return WorkflowEventCreate(
-        occurred_at=datetime.now(UTC),
-        family=WorkflowEventFamily.RECONCILIATION_BLOCKED,
-        severity=WorkflowEventSeverity.BLOCKED,
-        title="Reconciliation review required",
-        summary=(
-            f"{pending_count} pending reconciliation match"
-            f"{'es' if pending_count != 1 else ''} must be accepted or rejected."
-        ),
-        source_type="reconciliation",
-        source_id=RECONCILIATION_WORKFLOW_SOURCE_ID,
-        action_href="/reconciliation?tab=review-queue",
-        report_impact=WorkflowReportImpact.BLOCKED,
-        dedupe_key="reconciliation:pending-review",
     )
 
 

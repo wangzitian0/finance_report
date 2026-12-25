@@ -20,7 +20,6 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from src.extraction import get_statement_event_sources, get_uploaded_document_filenames
-from src.reconciliation import count_pending_review_items
 from src.reporting import (
     PersonalReportPackageReadinessBlocker,
     PersonalReportPackageReadinessResponse,
@@ -49,7 +48,6 @@ from src.workflow.base.types import (
 from src.workflow.extension.builders import (  # noqa: F401
     PACKAGE_WORKFLOW_SOURCE_ID,
     build_readiness_blocker_event_payload,
-    build_reconciliation_review_event_payload,
     build_report_state_event_payload,
     build_review_completed_event_payload,
     build_review_rejected_event_payload,
@@ -184,7 +182,6 @@ _DOMAIN_STAMP_SQL = text(
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM journal_entries WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(sum(jl.amount)::text, '0') || ':' || coalesce(max(jl.updated_at)::text, '') FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id WHERE je.user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM opening_position_records WHERE user_id = :user_id), '')
-        || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(rm.updated_at)::text, '') || ':' || coalesce(string_agg(rm.status::text, ',' ORDER BY rm.id), '') FROM reconciliation_matches rm JOIN atomic_transactions atx ON atx.id = rm.atomic_txn_id WHERE atx.user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM bank_custody_bindings WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM manual_valuation_snapshots WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM market_data_override WHERE user_id = :user_id), '')
@@ -192,7 +189,6 @@ _DOMAIN_STAMP_SQL = text(
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM atomic_positions WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM investment_transactions WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM dividend_income WHERE user_id = :user_id), '')
-        || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM classification_rules WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM report_snapshots WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(occurred_at)::text, '') FROM trace_records WHERE scope_kind::text IN ('tenant', 'TENANT') AND scope_id = :user_id_str), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(created_at)::text, '') FROM fx_rates), '')
@@ -579,9 +575,6 @@ async def _derive_workflow_inputs(
             derived_payloads.append(build_review_rejected_event_payload(statement, filename))
         elif statement.stage1_status in {_STAGE1_APPROVED, _STAGE1_EDITED}:
             derived_payloads.append(build_review_completed_event_payload(statement, filename))
-
-    if pending_reconciliation_count := await count_pending_review_items(db, user_id=user_id):
-        derived_payloads.append(build_reconciliation_review_event_payload(pending_reconciliation_count))
 
     resolved_readiness = (
         await _current_package_readiness_dict(db, user_id=user_id, base_currency=base_currency)

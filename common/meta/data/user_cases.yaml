@@ -85,7 +85,7 @@ user_cases:
 - id: UC-21
   title: "Stage-2 Interactive Economic Intent Allocation"
   level: core
-  domain: reconciliation
+  domain: book
 - id: UC-22
   title: "On-the-Fly Counter Account Creation During Review"
   level: edge
@@ -93,7 +93,7 @@ user_cases:
 - id: UC-23
   title: "Batch Rule Commit & Clearing"
   level: edge
-  domain: reconciliation
+  domain: book
 - id: UC-24
   title: "Payroll Gross-to-Net & Tax/CPF Deductions Split"
   level: edge
@@ -125,7 +125,7 @@ user_cases:
 - id: UC-31
   title: "Reconciliation Immaterial Adjustment & Penny Rounding Write-Off"
   level: edge
-  domain: reconciliation
+  domain: ledger
 - id: UC-32
   title: "Brokerage Monthly Statement Position Sync"
   level: core
@@ -197,7 +197,7 @@ user_cases:
 - id: UC-49
   title: "Recurring Subscriptions & Anomaly Alerts"
   level: edge
-  domain: reconciliation
+  domain: book
 - id: UC-50
   title: "Natural Language Financial AI Assistant with Tool Calling"
   level: core

@@ -89,6 +89,18 @@ async def read_book_rows(db: AsyncSession, user_id: UUID) -> list[BookRow]:
     return [of(row) for row in rows]
 
 
+@dataclass(frozen=True, slots=True)
+class BookStats:
+    movements: int
+    to_confirm: int
+
+
+async def read_stats(db: AsyncSession, user_id: UUID) -> BookStats:
+    """The movements in the books, and how many of them nobody knows the purpose of."""
+    waits = {of.event_id: of.to_confirm for of in await read_book_rows(db, user_id) if of.event_id is not None}
+    return BookStats(len(waits), sum(waits.values()))
+
+
 async def read_payers(
     db: AsyncSession, user_id: UUID, base: str, *, to_confirm: bool = False, until: date | None = None
 ) -> list[PayerTotal]:

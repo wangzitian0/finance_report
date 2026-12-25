@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -25,12 +25,10 @@ from src.extraction import (
     brokerage_import_failure_reason,
     classify_statement_issue_codes,
 )
-from src.reconciliation import TransactionCategory
 from src.schemas.base import ListResponse, default_list
 
 if TYPE_CHECKING:
     from src.extraction import AtomicTransactionView, StatementSummaryView, UploadedDocumentView
-    from src.reconciliation import ClassificationSuggestion
 
 
 class StatementDecisionRequest(BaseModel):
@@ -74,10 +72,6 @@ class AtomicTransactionResponse(BaseModel):
     reference: str | None = None
     currency: str | None = None
     balance_after: Decimal | None = None
-    category: TransactionCategory | None = None
-    proposed_category: TransactionCategory | None = None
-    confidence_score: int | None = None
-    confidence_tier: Literal["HIGH", "MEDIUM", "LOW"] | None = None
     to_confirm: bool = Field(
         default=False, description="The row is in the books with a category that nobody is sure of."
     )
@@ -90,28 +84,9 @@ class AtomicTransactionResponse(BaseModel):
         cls,
         txn: AtomicTransactionView,
         statement_id: UUID | None = None,
-        suggestion: ClassificationSuggestion | None = None,
         source_row: int | None = None,
         to_confirm: bool = False,
     ) -> AtomicTransactionResponse:
-        category: TransactionCategory | None = None
-        confidence_score: int | None = None
-        confidence_tier: Literal["HIGH", "MEDIUM", "LOW"] | None = None
-        if suggestion is not None:
-            try:
-                category = TransactionCategory(suggestion.category)
-            except ValueError:
-                category = None
-            confidence_score = 100 if suggestion.corrected else suggestion.confidence
-            confidence_tier = (
-                "LOW"
-                if to_confirm
-                else "HIGH"
-                if suggestion.corrected or suggestion.applied or confidence_score >= 85
-                else "MEDIUM"
-                if confidence_score >= 60
-                else "LOW"
-            )
         return cls(
             id=txn.id,
             statement_id=statement_id,
@@ -123,10 +98,6 @@ class AtomicTransactionResponse(BaseModel):
             reference=txn.reference,
             currency=txn.currency,
             balance_after=txn.balance_after,
-            category=category,
-            proposed_category=category,
-            confidence_score=confidence_score,
-            confidence_tier=confidence_tier,
             to_confirm=to_confirm,
             created_at=txn.created_at,
             updated_at=txn.updated_at,
@@ -249,7 +220,6 @@ def compose_statement_response(
     summary: StatementSummaryView,
     uploaded_document: UploadedDocumentView | None,
     atomic_txns: Sequence[AtomicTransactionView],
-    suggestions: Mapping[UUID, ClassificationSuggestion] | None = None,
     to_confirm: Collection[UUID] = (),
 ) -> BankStatementResponse:
     base_item = compose_statement_list_item_response(summary, uploaded_document)
@@ -265,7 +235,6 @@ def compose_statement_response(
             AtomicTransactionResponse.from_atomic(
                 txn,
                 summary.id,
-                suggestion=suggestions.get(txn.id) if suggestions else None,
                 source_row=getattr(txn, "source_row", idx + 1),
                 to_confirm=txn.id in to_confirm,
             )
@@ -277,75 +246,6 @@ def compose_statement_response(
 
 BankStatementListResponse = ListResponse[BankStatementListItemResponse]
 StatementRunListResponse = ListResponse[StatementRunRecord]
-
-
-class AiFeedbackRequest(BaseModel):
-    suggestion_id: UUID
-    action: Literal["accept", "reject", "edit_accept"]
-    corrected_value: dict[str, Any] | None = None
-
-
-class AiFeedbackResponse(BaseModel):
-    id: UUID
-    suggestion_id: UUID
-    user_id: UUID
-    action: str
-    corrected_value: dict[str, Any] | None = None
-    created_at: datetime
-    effect: str = Field(
-        default="recorded",
-        description=(
-            "What the decision changed: accepted, rejected or corrected for a pending draft; "
-            "recorded when the id is already superseded or applied, so only the feedback is stored."
-        ),
-    )
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class AiSuggestionResponse(BaseModel):
-    suggestion_id: UUID
-    transaction: str
-    suggested_category_or_match: str
-    ai_score: int = Field(..., ge=60, le=84, description="AI classification confidence score")
-    ai_reasoning: str
-    direction: Literal["IN", "OUT"] | None = None
-
-
-class AiSuggestionListResponse(BaseModel):
-    items: list[AiSuggestionResponse]
-    total: int
-
-
-class CorrectionRequest(BaseModel):
-    """Request to record a user correction."""
-
-    transaction_id: UUID
-    corrected_category: str = Field(
-        ..., min_length=1, max_length=100, description="User-corrected transaction category"
-    )
-    corrected_account_id: UUID | None = None
-
-
-class CorrectionResponse(BaseModel):
-    """Response after recording a correction."""
-
-    id: UUID
-    transaction_id: UUID
-    original_category: str | None
-    corrected_category: str
-
-
-class CorrectionLoopReplayResponse(BaseModel):
-    holdout_size: int
-    grounded: int
-    proportion_before: Decimal
-    proportion_after: Decimal
-    reduced: bool
-    high_confidence_count: int = 0
-    medium_confidence_count: int = 0
-    low_confidence_count: int = 0
-    low_confidence_proportion: Decimal = Decimal("0")
 
 
 class BalanceValidationResult(BaseModel):
@@ -447,7 +347,6 @@ class StatementReviewResponse(BankStatementResponse):
 class Stage1ApprovalRequest(BaseModel):
     account_id: UUID | None = None
     create_account_if_missing: bool = False
-    auto_fill_default_categories: bool = False
     expected_source_result_digest: str | None = Field(
         default=None,
         min_length=64,
@@ -466,7 +365,6 @@ class Stage1ApprovalResponse(BaseModel):
     account_id: UUID | None
     status: BankStatementStatus
     validation_error: str | None
-    journal_entries_created: int = 0
 
 
 class OtherStatementMatchResponse(BaseModel):

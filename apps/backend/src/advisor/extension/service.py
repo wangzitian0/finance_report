@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import src.config
+from src.book import read_stats
 from src.advisor.base.constants import CHAT_METADATA_SAFE_HREFS, MAX_CONTEXT_MESSAGES
 from src.advisor.base.guardrails import (
     StreamRedactor,
@@ -37,6 +38,7 @@ from src.advisor.extension.cache import _CACHE
 from src.advisor.extension.tools import AdvisorToolDeps, build_advisor_tools
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 from src.audit import to_money
+from src.audit.ratio import Ratio
 from src.ledger import (
     AccountType,
     latest_income_expense_entry_date_before,
@@ -59,7 +61,6 @@ from src.portfolio import (
     load_portfolio_positions,
 )
 from src.pricing import MarketDataScopeStatus, get_market_data_status
-from src.reconciliation import get_reconciliation_stats
 from src.reporting import (
     PersonalReportPackageSnapshotStatus,
     ReportError,
@@ -359,18 +360,15 @@ class AIAdvisorService:
             "monthly_income": _fmt(monthly_income),
             "monthly_expenses": _fmt(monthly_expenses),
             "top_expenses": top_expenses or "N/A",
-            **(await self._get_reconciliation_summary(db, user_id)),
+            **(await self._get_book_summary(db, user_id)),
             "balance_sheet_confidence_tier": bs_tier,
             "income_statement_confidence_tier": inc_tier,
         }
 
-    async def _get_reconciliation_summary(self, db: AsyncSession, user_id: UUID) -> dict[str, str]:
-        stats = await get_reconciliation_stats(db, user_id)
-        return {
-            "unmatched_count": str(stats.unmatched_transactions),
-            "match_rate": f"{stats.match_rate}%",
-            "pending_review": str(stats.pending_review),
-        }
+    async def _get_book_summary(self, db: AsyncSession, user_id: UUID) -> dict[str, str]:
+        stats = await read_stats(db, user_id)
+        categorized = Ratio.fraction_or_zero(stats.movements - stats.to_confirm, stats.movements)
+        return {"to_confirm_count": str(stats.to_confirm), "categorized_share": f"{categorized.to_percent()}%"}
 
     async def get_advisor_context(
         self,
@@ -395,7 +393,7 @@ class AIAdvisorService:
         context = await self._load_advisor_facts(
             db,
             user_id,
-            await self._get_reconciliation_summary(db, user_id),
+            await self._get_book_summary(db, user_id),
             base_currency=resolved_base,
             compute_readiness_if_missing=False,
             lightweight_portfolio=True,
@@ -445,7 +443,7 @@ class AIAdvisorService:
             "portfolio": portfolio,
             "cash_flow": {
                 k: financial_summary.get(k, "N/A")
-                for k in ("monthly_income", "monthly_expenses", "top_expenses", "unmatched_count", "pending_review")
+                for k in ("monthly_income", "monthly_expenses", "top_expenses", "to_confirm_count")
             },
         }
 
@@ -623,12 +621,11 @@ class AIAdvisorService:
 
     def _build_advisor_suggestions(self, context: dict[str, Any]) -> list[AdvisorSuggestion]:
         suggestions: list[AdvisorSuggestion] = []
-        readiness, workflow, market_data, portfolio, cash_flow = (
+        readiness, workflow, market_data, portfolio = (
             context["report_readiness"],
             context["workflow"],
             context["market_data"],
             context["portfolio"],
-            context["cash_flow"],
         )
 
         def add(basis: str, tier: str, refs: list[str], limitation: str, href: str) -> None:
@@ -674,14 +671,6 @@ class AIAdvisorService:
                 ["portfolio"],
                 "This is a factual portfolio summary, not trading, tax, legal, or regulated investment advice.",
                 "/portfolio",
-            )
-        if cash_flow.get("pending_review") not in {None, "0", "N/A"}:
-            add(
-                f"Cash-flow context has {cash_flow['pending_review']} pending reconciliation review item(s).",
-                "review_required",
-                ["cash_flow", "reconciliation"],
-                "Unreviewed reconciliation items should not be used as trusted cash-flow conclusions.",
-                "/reconciliation?tab=review-queue",
             )
         unavailable_sources = [
             name
@@ -740,7 +729,6 @@ class AIAdvisorService:
             return ChatResponseMetadata(citations=[], actions=[])
 
         lower_message = message.lower()
-        pending_review = self._parse_positive_int(context.get("pending_review"))
         if any(t in lower_message for t in _BALANCE_TOKENS):
             add_citation(
                 "Balance Sheet",
@@ -748,18 +736,13 @@ class AIAdvisorService:
                 context.get("balance_sheet_confidence_tier"),
                 "/reports?tab=balance-sheet",
             )
-        if any(t in lower_message for t in _CASH_FLOW_TOKENS) or pending_review:
+        if any(t in lower_message for t in _CASH_FLOW_TOKENS):
             add_citation(
                 "Income Statement",
                 "income_statement.current_month",
                 context.get("income_statement_confidence_tier"),
                 "/reports?tab=income-statement",
             )
-        if pending_review:
-            add_action(
-                "reconciliation_review", f"Review {pending_review}", "/reconciliation?tab=review-queue", pending_review
-            )
-
         suggestions = self._parse_advisor_context(context.get("advisor_context")).get("suggestions")
         if isinstance(suggestions, list):
             for suggestion in suggestions:

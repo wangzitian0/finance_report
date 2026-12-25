@@ -47,7 +47,7 @@ async def submit_classify_run(
     *,
     session_maker: async_sessionmaker[AsyncSession],
     posting_dependencies: StatementPostingDependencies,
-) -> asyncio.Task[int] | None:
+) -> asyncio.Task[None] | None:
     """Dispatch classification to Prefect when configured; fail closed on Prefect error; run in-process only when unset."""
     if settings.prefect_api_url:
         from prefect.deployments import run_deployment

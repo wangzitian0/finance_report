@@ -10,14 +10,11 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.composition import (
-    compose_correction_callbacks,
     compose_statement_posting_dependencies,
-    keep_correction,
     submit_classify_run,
     submit_parse_pipeline,
 )
 from src.extraction import (
-    AtomicTransactionView,
     BankStatementStatus,
     EvidenceTraversalStep,
     RelationalLineageNode,
@@ -47,7 +44,6 @@ from src.extraction import (
     list_statements_page,
     load_evidence_lineage,
     other_account_matches_not_confirmed,
-    posting_count_or_conflict as _posting_count_or_conflict,
     register_statement_source,
     reject_statement_workflow,
     resolve_statement_conflicts,
@@ -65,14 +61,6 @@ from src.extraction import (
 from src.ledger import account_service, rows_to_confirm
 from src.observability import ErrorIds, ensure_request_id, get_logger, safe_error_message
 from src.platform import ContentTooLargeError, ResourceNotFoundError
-from src.reconciliation import (
-    CorrectionLoopService,
-    auto_fill_default_statement_dispositions,
-    classification_suggestions,
-    list_pending_classification_suggestions_page,
-    record_classification_feedback,
-    record_correction,
-)
 from src.runtime import StorageService
 from src.schemas import BankStatementListResponse, BankStatementResponse
 from src.schemas.evidence import (
@@ -83,7 +71,6 @@ from src.schemas.evidence import (
     build_node_properties,
 )
 from src.schemas.extraction import (
-    CorrectionRequest,
     compose_statement_list_item_response,
     compose_statement_response,
 )
@@ -96,8 +83,6 @@ _RERUN_STATUSES = frozenset({BankStatementStatus.PARSED, BankStatementStatus.REJ
 # A reject can start from these statuses. A retired or uploaded statement has no parse to run again.
 _REJECT_STATUSES = _RERUN_STATUSES | {BankStatementStatus.APPROVED}
 logger = get_logger(__name__)
-
-_CORRECTION_LOOP = CorrectionLoopService()
 
 
 def _node_dto(node: RelationalLineageNode) -> EvidenceLineageNode:
@@ -123,15 +108,6 @@ def _edge_dto(step: EvidenceTraversalStep, *, direction: str) -> EvidenceLineage
     )
 
 
-def _txn_direction(txn: AtomicTransactionView) -> Literal["IN", "OUT"] | None:
-    val = txn.direction.value if hasattr(txn.direction, "value") else txn.direction
-    if val == "IN":
-        return "IN"
-    if val == "OUT":
-        return "OUT"
-    return None
-
-
 async def _compose_statement_response(
     db: AsyncSession, statement: StatementSummaryView, user_id: UUID
 ) -> BankStatementResponse:
@@ -142,7 +118,6 @@ async def _compose_statement_response(
         statement,
         uploaded_document,
         transactions,
-        suggestions=await classification_suggestions(db, row_ids),
         to_confirm=await _to_confirm(db, user_id, row_ids),
     )
 
@@ -209,13 +184,7 @@ async def _read_bounded_upload(file: UploadFile, *, max_bytes: int = MAX_UPLOAD_
     return b"".join(chunks)
 
 
-from src.routers.statements import classifications, ingestion, lineage, review, runs  # noqa: E402
-from src.routers.statements.classifications import (  # noqa: E402
-    create_classification_feedback,
-    create_correction,
-    get_correction_loop_replay,
-    list_classification_suggestions,
-)
+from src.routers.statements import ingestion, lineage, review, runs  # noqa: E402
 from src.routers.statements.ingestion import (  # noqa: E402
     delete_statement,
     get_statement,
@@ -249,17 +218,14 @@ from src.routers.statements.runs import (  # noqa: E402
 
 # Register static paths before parameterized /{statement_id} routes.
 router = APIRouter(tags=["statements"])
-router.include_router(classifications.router, prefix="/statements")
 router.include_router(lineage.router, prefix="/statements")
 router.include_router(ingestion.router, prefix="/statements")
 router.include_router(runs.router, prefix="/statements")
 router.include_router(review.router, prefix="/statements")
 
 __all__ = [
-    "CorrectionRequest",
     "MAX_UPLOAD_BYTES",
     "_ALLOWED_EXTENSIONS",
-    "_CORRECTION_LOOP",
     "_REJECT_STATUSES",
     "_RERUN_STATUSES",
     "_UPLOAD_CHUNK_BYTES",
@@ -275,31 +241,22 @@ __all__ = [
     "_list_statements_page_response",
     "_node_dto",
     "_parse_iso_date_or_none",
-    "_posting_count_or_conflict",
     "_queue_classify_run",
     "_queue_statement_reparse",
     "_read_bounded_upload",
     "_resolve_uploaded_document",
     "_track_task",
-    "_txn_direction",
     "account_service",
     "acquire_user_statement_approval_lock",
     "active_run_kinds",
     "approve_statement_stage1",
     "approve_statement_workflow",
     "assign_statement_account",
-    "auto_fill_default_statement_dispositions",
     "build_statement_storage_key",
-    "classification_suggestions",
-    "classifications",
-    "compose_correction_callbacks",
     "compose_statement_posting_dependencies",
-    "keep_correction",
     "confirm_reviewed_statement_envelope",
     "conflict_resolution_is_current",
     "confirm_statement_review_envelope",
-    "create_classification_feedback",
-    "create_correction",
     "create_run",
     "create_statement_account_from_confirmation",
     "create_statement_run",
@@ -313,7 +270,6 @@ __all__ = [
     "get_account_statement_coverage",
     "statements_of_one_history",
     "get_active_statement_by_id",
-    "get_correction_loop_replay",
     "get_current_statement_extraction_result",
     "get_evidence_lineage",
     "get_review_conflicts",
@@ -324,8 +280,6 @@ __all__ = [
     "ingestion",
     "is_source_result_promoted_authoritative",
     "lineage",
-    "list_classification_suggestions",
-    "list_pending_classification_suggestions_page",
     "list_pending_review",
     "list_runs",
     "list_runs_page",
@@ -337,8 +291,6 @@ __all__ = [
     "load_evidence_lineage",
     "logger",
     "other_account_matches_not_confirmed",
-    "record_classification_feedback",
-    "record_correction",
     "register_statement_source",
     "reject_statement_stage1",
     "reject_statement_workflow",

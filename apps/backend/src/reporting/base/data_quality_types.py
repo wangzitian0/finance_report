@@ -50,7 +50,7 @@ class QualityActionItem(BaseModel):
     action_type: Literal[
         "UPLOAD_STATEMENT",
         "REVIEW_STATEMENT",
-        "RECONCILE_TRANSACTIONS",
+        "CATEGORIZE_TRANSACTIONS",
         "RESOLVE_EQUATION",
         "RESOLVE_FX_RATE",
     ]
@@ -66,7 +66,7 @@ class PersonalDataQualityHealthResponse(BaseModel):
     currency: str
     equation_invariant: InvariantStatus
     temporal_continuity_invariant: InvariantStatus
-    reconciliation_purity_invariant: InvariantStatus
+    category_invariant: InvariantStatus
     lineage_anchors_invariant: InvariantStatus
     timeline: list[MonthContinuityBucket]
     action_items: list[QualityActionItem]

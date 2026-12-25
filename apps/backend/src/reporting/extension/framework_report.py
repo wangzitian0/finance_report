@@ -467,5 +467,4 @@ async def assemble_framework_income_statement(
         "comprehensive_income": _quantize_money(net_income + raw_is.get("unrealized_fx_gain_loss", Decimal("0.00"))),
         "fx_warnings": raw_is.get("fx_warnings", []),
         "trends": raw_is.get("trends", []),
-        "classification_breakdown": raw_is.get("classification_breakdown", []),
     }

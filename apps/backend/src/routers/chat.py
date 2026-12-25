@@ -57,14 +57,14 @@ _SUGGESTIONS = {
         "What are my expenses this month?",
         "What is my current net worth?",
         "Which categories grew the most this month?",
-        "How is my reconciliation health?",
+        "What money still has no category?",
         "Any unusual spending trends?",
     ],
     "zh": [
         "\u8fd9\u4e2a\u6708\u6211\u7684\u652f\u51fa\u662f\u591a\u5c11\uff1f",
         "\u6211\u7684\u51c0\u8d44\u4ea7\u662f\u591a\u5c11\uff1f",
         "\u54ea\u4e9b\u652f\u51fa\u7c7b\u522b\u589e\u957f\u6700\u591a\uff1f",
-        "\u6211\u7684\u5bf9\u8d26\u60c5\u51b5\u5982\u4f55\uff1f",
+        "\u8fd8\u6709\u54ea\u4e9b\u94b1\u6ca1\u6709\u5206\u7c7b\uff1f",
         "\u6709\u6ca1\u6709\u5f02\u5e38\u7684\u6d88\u8d39\u8d8b\u52bf\uff1f",
     ],
 }

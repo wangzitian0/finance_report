@@ -8,9 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
-from dataclasses import replace
 from uuid import UUID
 
 from infra2_sdk.config import EnvironmentTier
@@ -21,31 +18,21 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.config import settings
 from src.database import async_session_maker, get_test_session_maker
 from src.extraction.base.source_vocabulary import BankStatementStatus
-from src.extraction.base.types import StatementPostingOutcome, StatementPostingStatus
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
-    auto_create_posted_entries_for_statement,
-    ledger_covered_txn_ids,
-    mark_statement_economic_review_required,
     reconcile_statement_custody_chains,
-    settle_transfers_after_change,
     release_statement_ledger_effects,
     resolve_statement_base_currency,
-    try_auto_post_statement_opening_balance,
 )
 from src.extraction.extension.statement_validation import (
     approve_statement_with_transactions,
     reject_statement,
 )
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import AccountLike
 from src.observability import get_logger, safe_error_message
 from src.runtime import resolve_tier_or_production
 
 logger = get_logger(__name__)
-
-# The review reason of a statement that holds a row whose entry a person voided and has not decided again.
-VOIDED_ROW_REVIEW_REASON = "voided_transaction_needs_decision"
 
 TENANT_ANALYZE_TABLES: tuple[str, ...] = (
     "journal_entries",
@@ -122,90 +109,27 @@ def request_tenant_statistics_refresh(db: AsyncSession) -> None:
         _refresh_task = asyncio.create_task(_refresh_tenant_statistics())
 
 
-class _ApprovalRefused(Exception):
-    """Internal signal that takes back what an approval filled and posted before it was refused."""
-
-
 async def approve_statement_workflow(
     db: AsyncSession,
     statement_id: UUID,
     user_id: UUID,
     *,
     dependencies: StatementPostingDependencies,
-    preloaded_bank_account: AccountLike | None = None,
-    base_currency: str | None = None,
     expected_source_result_digest: str | None = None,
-    fill_default_categories: Callable[[], Awaitable[int]] | None = None,
-) -> StatementPostingOutcome:
-    """Approve a PARSED statement and post its journal entries as one committed unit.
+) -> None:
+    """Approve a PARSED statement and put it into the books, as one committed unit.
 
-    Owns the PARSED→APPROVED transition, the auto-posting of journal entries, and
-    the single ``commit`` that makes them durable together. The refresh of the planner statistics
-    is requested after that commit and runs in the background (#2970).
-    Domain errors (``ValueError``) propagate uncommitted so the caller can map
-    them to HTTP 400 (and roll back the surrounding session). A completed
-    economic plan returns ``POSTED``; an incomplete plan is committed back to
-    pending review and returns ``REVIEW_REQUIRED``. It posts nothing: a row of a
-    statement that waits would count beside the same row of an approved one.
-
-    ``fill_default_categories`` posts the rows that nobody has placed, and answers with their number. A row that a
-    void released and that nobody has decided again is no such row: the approval is then refused.
+    Owns the PARSED→APPROVED transition, the rebuild of the books, and the single ``commit`` that makes them durable
+    together. The refresh of the planner statistics is requested after that commit and runs in the background (#2970).
+    Domain errors (``ValueError``) propagate uncommitted so the caller can map them to HTTP 400 (and roll back the
+    surrounding session).
     """
-    resolved_base_currency = await resolve_statement_base_currency(
-        db, user_id, base_currency=base_currency, dependencies=dependencies
+    await approve_statement_with_transactions(
+        db, statement_id, user_id, expected_source_result_digest=expected_source_result_digest
     )
-    try:
-        # Only what was filled has to be taken back: the posting undoes its own work when it is refused.
-        async with db.begin_nested() if fill_default_categories is not None else nullcontext():
-            filled = await fill_default_categories() if fill_default_categories is not None else 0
-            statement, transactions = await approve_statement_with_transactions(
-                db,
-                statement_id,
-                user_id,
-                expected_source_result_digest=expected_source_result_digest,
-                released_by_a_person=dependencies.void_released_txn_ids,
-            )
-            waiting: set[UUID] = set()
-            if fill_default_categories is not None:
-                txn_ids = [txn.id for txn in transactions]
-                released = await dependencies.void_released_txn_ids(db, txn_ids)
-                waiting = set(released) - await ledger_covered_txn_ids(db, user_id, txn_ids, dependencies)
-            if waiting:
-                outcome = StatementPostingOutcome(
-                    status=StatementPostingStatus.REVIEW_REQUIRED,
-                    created_count=0,
-                    review_reasons=(VOIDED_ROW_REVIEW_REASON,),
-                )
-            else:
-                outcome = await auto_create_posted_entries_for_statement(
-                    db,
-                    statement,
-                    user_id,
-                    dependencies=dependencies,
-                    transactions=transactions,
-                    preloaded_bank_account=preloaded_bank_account,
-                    base_currency=resolved_base_currency,
-                )
-            if filled and outcome.status is StatementPostingStatus.REVIEW_REQUIRED:
-                raise _ApprovalRefused
-    except _ApprovalRefused:
-        await db.refresh(statement)
-        filled = 0
-    if outcome.status is StatementPostingStatus.REVIEW_REQUIRED:
-        await mark_statement_economic_review_required(db, statement, outcome.review_reasons)
-    outcome = replace(outcome, created_count=outcome.created_count + filled)
-    if outcome.status is not StatementPostingStatus.REVIEW_REQUIRED:
-        await try_auto_post_statement_opening_balance(
-            db,
-            statement,
-            user_id,
-            dependencies=dependencies,
-            base_currency=resolved_base_currency,
-        )
-    await settle_transfers_after_change(db, user_id, dependencies=dependencies, base_currency=resolved_base_currency)
+    await dependencies.rebuild_book(db, user_id)
     await db.commit()
     request_tenant_statistics_refresh(db)
-    return outcome
 
 
 async def reject_statement_workflow(
@@ -214,7 +138,7 @@ async def reject_statement_workflow(
     user_id: UUID,
     *,
     reason: str | None = None,
-    dependencies: StatementPostingDependencies | None = None,
+    dependencies: StatementPostingDependencies,
     base_currency: str | None = None,
 ) -> StatementSummary:
     """Reject a PARSED statement and flush the transition, returning the refreshed row.
@@ -253,7 +177,7 @@ async def reject_statement_workflow(
         dependencies=dependencies,
         base_currency=resolved_base_currency,
     )
-    await settle_transfers_after_change(db, user_id, dependencies=dependencies, base_currency=resolved_base_currency)
+    await dependencies.rebuild_book(db, user_id)
     await db.flush()
     await db.refresh(statement)
     return statement

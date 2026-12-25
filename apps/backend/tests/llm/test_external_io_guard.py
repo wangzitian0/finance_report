@@ -44,13 +44,13 @@ async def test_a_model_call_through_the_entry_point_inside_an_open_app_transacti
     async with get_session_maker()() as open_session:
         await open_session.execute(text("SELECT 1"))
         with pytest.raises(UnexpectedExternalIO, match=_GUARD_MESSAGE):
-            await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING)
+            await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING)
         with pytest.raises(UnexpectedExternalIO, match=_GUARD_MESSAGE):
-            await anext(iterate_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING))
+            await anext(iterate_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING))
         await open_session.rollback()
     assert sent == [] and len(acknowledge_violations()) == 2
     # The same calls pass once no transaction is open.
-    assert await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING) == "reply"
+    assert await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING) == "reply"
 
 
 async def test_the_semantic_score_does_not_swallow_the_guard_of_the_open_transaction(db_engine, fake_llm) -> None:
@@ -70,7 +70,7 @@ async def test_a_broad_catch_of_product_code_does_not_hide_a_violation(db_engine
     async with get_session_maker()() as open_session:
         await open_session.execute(text("SELECT 1"))
         try:
-            await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING)
+            await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING)
         except BaseException:  # noqa: BLE001  (this is the swallow that the recording must survive)
             pass
         await open_session.rollback()
@@ -100,7 +100,7 @@ async def test_a_model_call_in_a_task_that_does_not_descend_from_the_owner_is_no
     fake_llm("reply")
 
     async def call() -> str:
-        return await complete_text(CallSite.RECONCILIATION_SEMANTIC_SCORE, "small", "ping", decoding=_DECODING)
+        return await complete_text(CallSite.BOOK_PAYERS, "small", "ping", decoding=_DECODING)
 
     unrelated = asyncio.ensure_future(call())  # created before the transaction opens: its context has no owner
     await asyncio.sleep(0)

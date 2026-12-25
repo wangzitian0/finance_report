@@ -19,7 +19,6 @@ CHAT_METADATA_SAFE_HREFS = (
     "/reports?tab=income-statement",
     "/reports?tab=package",
     "/reports",
-    "/reconciliation?tab=review-queue",
     "/audit",
     "/portfolio?panel=prices",
     "/portfolio",

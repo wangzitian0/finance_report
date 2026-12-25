@@ -13,7 +13,6 @@ from uuid import UUID, uuid4
 
 from infra2_sdk.llm import DecodingSpec
 from infra2_sdk.telemetry import bind_log_context
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -108,8 +107,7 @@ from src.extraction.extension.custody_binding import (
 from src.extraction.extension.deduplication import DeduplicationService, _decimal_key, dual_write_layer2
 from src.extraction.extension.prompts.statement import PROMPT_FILE_TYPES, get_parsing_prompt, parsing_hints_block
 from src.extraction.extension.result_contract import build_statement_extraction_result, statement_evidence_type
-from src.extraction.extension.shared_days import is_of_another_account, unnumbered_account_that_goes_on
-from src.extraction.orm.bank_custody_binding import BankCustodyBinding
+from src.extraction.extension.shared_days import unnumbered_account_that_goes_on
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
 from src.llm import LLMError, ModelCallFailed, ModelFailureKind
@@ -920,38 +918,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     if not allow_create:
                         return account_id, sanitized_account_last4, None
                     raise
-            elif account_id is None and not settings.book_from_rows:
-                bindings = (
-                    (
-                        await db.execute(
-                            select(BankCustodyBinding)
-                            .where(
-                                BankCustodyBinding.user_id == user_id,
-                                BankCustodyBinding.institution == institution,
-                                BankCustodyBinding.currency == statement_currency,
-                            )
-                            .limit(2)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                if len(bindings) == 1 and not (
-                    listing
-                    and await is_of_another_account(
-                        db,
-                        user_id=user_id,
-                        institution=institution,
-                        currency=statement_currency,
-                        account_id=bindings[0].account_id,
-                        listing=listing,
-                    )
-                ):
-                    await validate_custody_account(
-                        db, user_id=user_id, account_id=bindings[0].account_id, currency=statement_currency
-                    )
-                    account_id = bindings[0].account_id
-                    sanitized_account_last4 = bindings[0].account_last4
         return account_id, sanitized_account_last4, bank_allocation
 
     def _compute_per_currency_balances(

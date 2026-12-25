@@ -20,7 +20,7 @@ from src.llm.extension.agent import (
 pytestmark = pytest.mark.no_db
 
 DECODING = DecodingSpec(decoding_version="test.v1", thinking=False, timeout=5.0)
-SITE = CallSite.RECONCILIATION_SEMANTIC_SCORE
+SITE = CallSite.BOOK_PAYERS
 
 
 def test_to_user_content_maps_the_media_dicts_to_parts() -> None:

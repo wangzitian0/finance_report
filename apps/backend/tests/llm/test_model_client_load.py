@@ -23,7 +23,7 @@ from src.llm.extension.agent import CallSite, _agent, load_model_client
 
 assert asyncio.run(load_model_client()) is True
 loaded = set(sys.modules)
-_agent(CallSite.CLASSIFICATION_PROPOSE, "small", DecodingSpec(), None, 3)
+_agent(CallSite.BOOK_PAYERS, "small", DecodingSpec(), None, 3)
 print(len(set(sys.modules) - loaded))
 """
 

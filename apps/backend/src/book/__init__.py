@@ -5,11 +5,12 @@ from src.book.base.resolution import payer
 from src.book.extension.accounts import settle_accounts
 from src.book.extension.payers import ask_payers, subject
 from src.book.extension.rebuild import lock_book, rebuild
-from src.book.extension.words import BookRow, PayerTotal, read_book_rows, read_payers, say
+from src.book.extension.words import BookRow, BookStats, PayerTotal, read_book_rows, read_payers, read_stats, say
 
 __all__ = [
     "CATEGORIES",
     "BookRow",
+    "BookStats",
     "Category",
     "PayerTotal",
     "ask_payers",
@@ -17,6 +18,7 @@ __all__ = [
     "payer",
     "read_book_rows",
     "read_payers",
+    "read_stats",
     "rebuild",
     "say",
     "settle_accounts",
