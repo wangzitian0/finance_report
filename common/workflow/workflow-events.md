@@ -67,4 +67,4 @@ Lightweight user-facing workflow events are a product attention projection, not 
 - Can I open a trusted report package?
 - What recent automation matters enough to summarize?
 
-Included items: Stage-1 review (`NULL` `stage1_status` on `PARSED` counts as pending), parsing failures (excluding review rejections), reconciliation blockers, Processing account blockers exposed through package readiness, and ready/blocked report states. Sync may archive mutable derived action/blocker events when the underlying condition is resolved (never unarchiving user-archived rows). Run-scoped Stage 2 review (`/audit?run_id={run_id}`) passes `run_id` through `GET /api/reconciliation/review-queue?run_id={run_id}` and `POST /api/reconciliation/matches`.
+Included items: Stage-1 review (`NULL` `stage1_status` on `PARSED` counts as pending), parsing failures (excluding review rejections), Processing account blockers exposed through package readiness, and ready/blocked report states. Sync may archive mutable derived action/blocker events when the underlying condition is resolved (never unarchiving user-archived rows).

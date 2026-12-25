@@ -38,7 +38,6 @@ TENANT_ANALYZE_TABLES: tuple[str, ...] = (
     "journal_entries",
     "journal_lines",
     "atomic_transactions",
-    "reconciliation_matches",
     "trace_records",
     "statement_summaries",
 )

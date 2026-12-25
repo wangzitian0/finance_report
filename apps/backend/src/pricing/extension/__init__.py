@@ -16,8 +16,8 @@ the manual-valuation balance-sheet line builder
 ``get_market_data_status``/
 ``resolve_missing_fx_rate``; the many crawler-internal names in that
 subpackage's own ``__all__`` stay package-internal and are deliberately NOT
-flattened here, the same way ``reconciliation.extension.phases`` never
-bubbles up to ``reconciliation``'s top level), and the daily crawl
+flattened here, as other packages keep
+their internals), and the daily crawl
 orchestrator (``extension/scheduler.py``, absorbed from
 ``services/market_data_scheduler.py`` — scope discovery stays inverted
 behind the composition root's :data:`MarketDataScopeProvider`).

@@ -12,7 +12,7 @@ Tracked by [milestone "Usable: a year of real data on prod"](https://github.com/
 |---|---|
 | Double-entry bookkeeping | [`common/ledger/readme.md`](../../common/ledger/readme.md) |
 | Statement parsing & extraction | [`common/extraction/readme.md`](../../common/extraction/readme.md) |
-| Reconciliation engine | [`common/reconciliation/readme.md`](../../common/reconciliation/readme.md) |
+| Entries from statement rows | [`common/book/readme.md`](../../common/book/readme.md) |
 | Reports & framework policy | [`common/reporting/readme.md`](../../common/reporting/readme.md) |
 | Portfolio & asset lifecycle | [`common/portfolio/readme.md`](../../common/portfolio/readme.md) · [`common/pricing/readme.md`](../../common/pricing/readme.md) |
 | AI advisor & LLM runtime | [`common/advisor/readme.md`](../../common/advisor/readme.md) · [`common/llm/readme.md`](../../common/llm/readme.md) |

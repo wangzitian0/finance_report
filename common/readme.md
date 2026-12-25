@@ -10,4 +10,4 @@ Each `common/<pkg>/readme.md` says what the package does. The code is in `apps/b
 | infra | [`audit`](./audit/readme.md) (money types and rates), [`llm`](./llm/readme.md), [`observability`](./observability/readme.md), [`platform`](./platform/readme.md), [`runtime`](./runtime/readme.md), [`testing`](./testing/readme.md) |
 | domain, on the main line | [`extraction`](./extraction/readme.md) → [`book`](./book/readme.md) → [`ledger`](./ledger/readme.md) → [`reporting`](./reporting/readme.md), with [`pricing`](./pricing/readme.md) and [`portfolio`](./portfolio/readme.md) |
 | domain, beside it | [`identity`](./identity/readme.md), [`advisor`](./advisor/readme.md) |
-| on the way out | [`reconciliation`](./reconciliation/readme.md), [`workflow`](./workflow/readme.md), [`counter`](./counter/readme.md) |
+| on the way out | [`workflow`](./workflow/readme.md), [`counter`](./counter/readme.md) |

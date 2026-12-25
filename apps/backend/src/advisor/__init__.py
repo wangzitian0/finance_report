@@ -12,7 +12,7 @@ absorbing ``prompts/ai_advisor.py`` and ``models/chat.py`` (→ ``orm/chat.py``)
 The reporting-owned annualized-income schedule moved with the report package.
 Cross-domain reads go through each
 package's published root (``platform``/``portfolio``/``pricing``/
-``reconciliation``/``llm``/``audit``/``reporting``); the one read whose owner
+``book``/``llm``/``audit``/``reporting``); the one read whose owner
 still lives in the app remainder (the observed-FX-pair composer, pending
 #1610) is injected through the ``extension/app_reads.py`` port, wired by the
 composition root (``src/main.py``).

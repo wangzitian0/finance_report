@@ -8,7 +8,7 @@ Peer to [`meta`](../meta/readme.md): `audit.base` defines the Shared-Kernel valu
 
 ## Source-type trust hierarchy (provenance)
 
-`JournalEntrySourceType` ranks user provenance `manual > user_confirmed > auto_matched > auto_parsed` (`common/reconciliation/readme.md#thresholds`). Conflicting facts never downgrade higher-trust provenance or overwrite `manual` entries automatically.
+`JournalEntrySourceType` ranks user provenance `manual > user_confirmed > auto_matched > auto_parsed`. Conflicting facts never downgrade higher-trust provenance or overwrite `manual` entries automatically.
 
 <a id="base-packages"></a>
 ## Base packages (value-type narrow waists)

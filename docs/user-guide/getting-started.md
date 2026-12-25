@@ -35,6 +35,6 @@ When you pay a $100 utility bill with your checking account:
 |----------|--------|
 | `N` | New journal entry | | `S` | Save current form | | `Esc` | Cancel / Close dialog | | `?` | Show help |
 ## Next Steps
-- [Set up your accounts](accounts.md) - [Learn about journal entries](journal-entries.md) - [Master bank reconciliation](reconciliation.md) - [Explore the API](../reference/api-overview.md)
+- [Set up your accounts](accounts.md) - [Learn about journal entries](journal-entries.md) - [From statements to reports](statements.md) - [Explore the API](../reference/api-overview.md)
 ## Need Help?
 - Check the [API Documentation](https://report.zitian.party/api/docs) - Report issues on [GitHub](https://github.com/wangzitian0/finance_report/issues)

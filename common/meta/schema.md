@@ -5,7 +5,7 @@
 <a id="data-layering"></a>
 ## 1. Data Layering Model
 
-Tables belong to one warehouse layer (`DIM` conformed references like `accounts`; `ODS` raw uploads/snapshots; `DWD` cleaned immutable facts; `DWM` cross-fact processes like `reconciliation_matches`/`fx_conversions`; `DWS` summaries like `managed_positions`/`investment_lots`; `ADS` `report_snapshots`) plus app/audit tables (`users`, `trace_records`). Facts use append-only `(version, superseded_by_id)` chains with partial unique indexes `WHERE superseded_by_id IS NULL`.
+Tables belong to one warehouse layer (`DIM` conformed references like `accounts`; `ODS` raw uploads/snapshots; `DWD` cleaned immutable facts; `DWM` cross-fact processes like `resolutions`/`fx_conversions`; `DWS` summaries like `managed_positions`/`investment_lots`; `ADS` `report_snapshots`) plus app/audit tables (`users`, `trace_records`). Facts use append-only `(version, superseded_by_id)` chains with partial unique indexes `WHERE superseded_by_id IS NULL`.
 
 <a id="er-model"></a>
 ## 2. Migration & Schema Proof

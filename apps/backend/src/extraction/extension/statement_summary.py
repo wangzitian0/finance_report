@@ -1,7 +1,6 @@
 """DWD custody-account resolution ( PR-B).
 
-``resolve_custody_account_id`` is the DWD-native lookup the reconciliation
-transfer-detection path uses: given a Layer-2 ``AtomicTransaction``, resolve its
+``resolve_custody_account_id`` is the DWD-native lookup: given a Layer-2 ``AtomicTransaction``, resolve its
 custody account from the ``StatementSummary`` conform via the source document.
 
 The ``StatementSummary`` conform is now written directly by the ingestion pipeline

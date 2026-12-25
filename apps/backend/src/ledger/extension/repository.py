@@ -207,7 +207,7 @@ def _build_anchored_journal_entry(
         for account in draft_accounts.values():
             if account.code == PROCESSING_ACCOUNT_CODE:
                 raise ValidationError(
-                    f"Processing account (code {PROCESSING_ACCOUNT_CODE}) is reserved for internal transfer reconciliation and cannot be used in {normalized_source.value} journal entries"
+                    f"Processing account (code {PROCESSING_ACCOUNT_CODE}) is reserved for internal transfers and cannot be used in {normalized_source.value} journal entries"
                 )
 
     entry_pk = uuid4()

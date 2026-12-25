@@ -1,5 +1,5 @@
 # Finance Report Documentation
-Welcome to the **Finance Report** documentation — your comprehensive guide to building and using a personal financial management system with double-entry bookkeeping and bank reconciliation.
+Welcome to the **Finance Report** documentation — your comprehensive guide to building and using a personal financial management system with double-entry bookkeeping from your bank statements.
 ## 🎯 Project Vision
 Read the North Star goals and decision criteria before deep technical work: - [Project Vision](target.md) - [Project status and live Quality Board](https://github.com/wangzitian0/finance_report/blob/main/README.md)
 ## 📖 Documentation Guide
@@ -8,22 +8,24 @@ This documentation is organized into four main sections to help you find what yo
 -   :material-hammer-wrench:{ .lg .middle } __Development Guide__ Setup development environment and contribute to the project [:octicons-arrow-right-24: Project Overview](project/README.md) </div>
 ## 🚀 Quick Start
 New to Finance Report? Follow these steps: <div class="grid cards" markdown> -   :material-rocket-launch:{ .lg .middle } __Getting Started__ Set up your account and start tracking finances in minutes [:octicons-arrow-right-24: Quick start](user-guide/getting-started.md) -   :material-bank:{ .lg .middle } __Account Management__ Create and organize accounts using the Chart of Accounts
-    [:octicons-arrow-right-24: Learn more](user-guide/accounts.md) -   :material-book-open-variant:{ .lg .middle } __Journal Entries__ Record transactions with double-entry bookkeeping [:octicons-arrow-right-24: View guide](user-guide/journal-entries.md) -   :material-sync:{ .lg .middle } __Bank Reconciliation__ Match bank statements with your records automatically
-    [:octicons-arrow-right-24: Reconcile](user-guide/reconciliation.md) </div>
+    [:octicons-arrow-right-24: Learn more](user-guide/accounts.md) -   :material-book-open-variant:{ .lg .middle } __Journal Entries__ Record transactions with double-entry bookkeeping [:octicons-arrow-right-24: View guide](user-guide/journal-entries.md) -   :material-sync:{ .lg .middle } __From Statements to Reports__
+    Upload statements and read the reports
+    [:octicons-arrow-right-24: View guide](user-guide/statements.md)
+</div>
 ## 🌟 Key Features
 Feature status and proof live in the root [README](https://github.com/wangzitian0/finance_report/blob/main/README.md) and bounded-context package specs. This page only provides navigation: | Feature | Entry point |
 |---------|-------------|
-| **Double-Entry Bookkeeping** | [Ledger Spec](../common/ledger/readme.md) | | **Statement Import** | [Extraction Spec](../common/extraction/readme.md) | | **Reconciliation** | [Reconciliation Spec](../common/reconciliation/readme.md) | | **Reports & Visualization** | [Reporting Spec](../common/reporting/readme.md) |
+| **Double-Entry Bookkeeping** | [Ledger Spec](../common/ledger/readme.md) | | **Statement Import** | [Extraction Spec](../common/extraction/readme.md) | | **Book** | [Book Spec](../common/book/readme.md) | | **Reports & Visualization** | [Reporting Spec](../common/reporting/readme.md) |
 | **AI Advisor** | [Advisor Spec](../common/advisor/readme.md) | | **Portfolio Management** | [Portfolio Spec](../common/portfolio/readme.md) |
 ## 📚 Documentation Structure
 This documentation site is organized as follows:
 ### User Guide
-Step-by-step guides for end users: - [Getting Started](user-guide/getting-started.md) — Setup and first steps - [Account Management](user-guide/accounts.md) — Creating and managing accounts - [Journal Entries](user-guide/journal-entries.md) — Recording transactions - [Bank Reconciliation](user-guide/reconciliation.md) — Matching bank statements - [Reports & Dashboards](user-guide/reports.md) — Financial reporting
+Step-by-step guides for end users: - [Getting Started](user-guide/getting-started.md) — Setup and first steps - [Account Management](user-guide/accounts.md) — Creating and managing accounts - [Journal Entries](user-guide/journal-entries.md) — Recording transactions - [From Statements to Reports](user-guide/statements.md) — Upload and read - [Reports & Dashboards](user-guide/reports.md) — Financial reporting
 - [AI Advisor](user-guide/ai-advisor.md) — Using the AI financial advisor
 ### Generated References
 Generated implementation inventories: - [Generated Contract References](reference/api-overview.md) — API and DB contract ownership - [Generated DB Schema Reference](reference/db-schema.md) — SQLAlchemy-derived table, enum, index, constraint, and FK inventory - [Runtime Swagger UI](https://report.zitian.party/api/docs) — Full field-level contract
 ### Technical Documentation (SSOT)
-Rationale docs with links to code owners, generated references, and proof tests: - [Bounded-Context Package Specs](../common/readme.md) — Overview of domain packages and layering - [Ledger (double-entry) model](../common/ledger/readme.md) — Double-entry bookkeeping rules - [Reconciliation Engine](../common/reconciliation/readme.md) — Matching algorithms
+Rationale docs with links to code owners, generated references, and proof tests: - [Bounded-Context Package Specs](../common/readme.md) — Overview of domain packages and layering - [Ledger (double-entry) model](../common/ledger/readme.md) — Double-entry bookkeeping rules - [Book](../common/book/readme.md) — From statement rows to entries
 - [Statement Extraction](../common/extraction/readme.md) — AI parsing pipeline - [Reporting](../common/reporting/readme.md) — Report generation logic - [AI Advisor](../common/llm/readme.md) — AI advisor implementation - [Database Schema](../common/meta/schema.md) — Data-layer rules and migration guardrails - [Development Guide](../common/meta/development.md) — Development environment setup
 ### Development & Project Management
 Project tracking and development guides:
