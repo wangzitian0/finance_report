@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from itertools import groupby
+from uuid import UUID
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,8 +32,8 @@ class HoldingsList:
     """What one file lists."""
 
     broker: str
-    # The number that the file prints. None: the broker has one account that no file numbers.
-    account: str | None
+    # The own account that the book says the file is of.
+    account: UUID
     on: date
     uploaded_at: datetime
     document_id: str
@@ -72,7 +73,7 @@ def held_by_date(lists: Iterable[HoldingsList]) -> list[HeldOn]:
 
     held: list[HeldOn] = []
     for broker, of_broker in by_broker.items():
-        latest: dict[str | None, HoldingsList] = {}
+        latest: dict[UUID, HoldingsList] = {}
         before: dict[str, ListedHolding] = {}
         ordered = sorted(of_broker, key=lambda listed: (listed.on, listed.uploaded_at, listed.document_id))
         for on, same_day in groupby(ordered, key=lambda listed: listed.on):

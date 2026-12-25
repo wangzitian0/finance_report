@@ -484,13 +484,17 @@ def parse_brokerage_positions(
     snapshot_date = _statement_date(payload)
     default_currency = _payload_currency(payload)
     snapshots: list[BrokeragePositionSnapshot] = []
+    currencies: dict[str, str] = {}
     for item in _iter_structured_positions(payload):
         # Prefer ticker/symbol over free-text asset_identifier for market-data lookup (#1389).
         identifier = item.get("symbol") or item.get("ticker") or item.get("asset_identifier") or item.get("isin")
         try:
             if not identifier:
                 raise ValueError("The file gives no symbol.")
-            snapshots.append(_structured_position(item, identifier, broker, snapshot_date, default_currency))
+            snapshot = _structured_position(item, identifier, broker, snapshot_date, default_currency)
+            if currencies.setdefault(snapshot.asset_identifier, snapshot.currency) != snapshot.currency:
+                raise ValueError(f"The file lists it in {currencies[snapshot.asset_identifier]} too; one is kept.")
+            snapshots.append(snapshot)
         except ValueError as exc:
             if left_out is not None:
                 left_out.append(f"Holding {str(identifier or '?')[:40]!r} was left out: {exc}")

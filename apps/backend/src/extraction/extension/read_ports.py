@@ -214,7 +214,8 @@ class BrokerFile:
     ids: frozenset[str]
     status: BankStatementStatus
     institution: str | None
-    account_last4: str | None
+    # The own account of the file, as the book settles it. An approved file has one.
+    account_id: UUID | None
     on: date | None
     uploaded_at: datetime
     positions: tuple[dict[str, Any], ...]
@@ -238,7 +239,7 @@ async def list_broker_files(db: AsyncSession, user_id: UUID) -> list[BrokerFile]
             ids=frozenset(str(value) for value in (of.id, of.uploaded_document_id) if value),
             status=of.status,
             institution=of.institution,
-            account_last4=of.account_last4,
+            account_id=of.account_id,
             on=of.period_end,
             uploaded_at=of.created_at,
             positions=tuple(payload.get("positions") or ()),

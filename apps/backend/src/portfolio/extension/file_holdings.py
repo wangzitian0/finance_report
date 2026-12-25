@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from uuid import UUID
 
@@ -25,7 +26,7 @@ _DECIDED = (BankStatementStatus.APPROVED, BankStatementStatus.REJECTED, BankStat
 def _listed(file: BrokerFile) -> HoldingsList:
     return HoldingsList(
         broker=broker_of(file.institution),
-        account=file.account_last4,
+        account=file.account_id,
         on=file.on,
         uploaded_at=file.uploaded_at,
         document_id=max(file.ids),
@@ -46,12 +47,22 @@ def _listed(file: BrokerFile) -> HoldingsList:
     )
 
 
-async def rebuild_holdings(db: AsyncSession, user_id: UUID) -> None:
-    """Snapshots and positions of the user, from all approved broker files. The caller commits."""
-    files = await list_broker_files(db, user_id)
-    if not files:
+async def rebuild_holdings(
+    db: AsyncSession, user_id: UUID, settle: Callable[[AsyncSession, UUID], Awaitable[None]]
+) -> None:
+    """Snapshots and positions of the user, from all approved broker files. The caller commits.
+
+    ``settle`` says which own account each file is of. Banks and brokers take the same answer.
+    """
+    if not await list_broker_files(db, user_id):
         return
-    lists = [_listed(f) for f in files if f.status is BankStatementStatus.APPROVED and f.on and f.positions]
+    await settle(db, user_id)
+    files = await list_broker_files(db, user_id)
+    lists = [
+        _listed(f)
+        for f in files
+        if f.status is BankStatementStatus.APPROVED and f.account_id and f.on and f.positions
+    ]
     wanted = {
         text_digest("|".join([str(user_id), of.on.isoformat(), of.holding.asset, of.broker])): {
             "snapshot_date": of.on,
