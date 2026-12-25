@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from copy import deepcopy
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
@@ -17,10 +18,13 @@ from src import reconciliation
 from src.book.extension import payers
 from src.config import settings
 from src.extraction import wait_for_parse_tasks
+from src.extraction.base.validation import split_multi_account_extraction
+from src.extraction.extension.service import ExtractionService
 from src.extraction.orm.statement_run import StatementRun
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.pricing.orm.market_data import FxRate
 from tests.api._statement_router_fixtures import approve_reviewed
+from tests.integration.test_a_deleted_file_comes_back import _pdf_of_two_accounts
 from tests.integration.test_core_journeys_books import _flows
 from tests.integration.test_files_without_an_account_number import FILES as FILES_OF_TWO_ACCOUNTS
 from tests.integration.test_files_without_an_account_number import MIXED, _assert_two_accounts, _file
@@ -36,6 +40,7 @@ SAYS = {
     "SHOES": "SHOPPING",
     "FX TO USD": "TRANSFER",
     "FX FROM SGD": "TRANSFER",
+    "RENT": "HOUSING",
 }
 # Name, account, and the file. The last day of January is on both bank files, and the bill is paid from the bank.
 FILES = {
@@ -353,39 +358,54 @@ async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
 async def test_a_proven_file_is_in_the_books_while_the_model_is_still_asked(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, asked: list[str]
 ) -> None:
-    """The first pass gives the reports. The answer of the model makes them more right, and a person's word stays."""
+    """The first pass gives the reports, for every account of the file. The model is asked once for all of them.
+    Its answer makes the reports more right, and a person's word stays."""
     called, may_answer = asyncio.Event(), asyncio.Event()
-    model = payers.complete_text
+    model, calls = payers.complete_text, []
 
     async def slow(*args, **options) -> str:
+        calls.append(args)
         called.set()
         await may_answer.wait()
         return await model(*args, **options)
 
-    monkeypatch.setattr(payers, "complete_text", slow)
+    file, accounts = _pdf_of_two_accounts()
 
-    async def reports() -> tuple[str, dict[str, Decimal], str]:
-        """The statement, the lines of its income statement, and its classify run."""
-        report = await _get(client, "/reports/income-statement?start_date=2026-01-01&end_date=2026-01-31")
-        runs = (await _get(client, f"/statements/{statement}/runs"))["items"]
+    async def read(*_args, **_kwargs):
+        return split_multi_account_extraction({"institution": "DBS", "accounts": deepcopy(accounts)}), None
+
+    monkeypatch.setattr(payers, "complete_text", slow)
+    monkeypatch.setattr(ExtractionService, "_extract_vision_source", read)
+
+    async def reports() -> tuple[list[str], dict[str, Decimal], list[str]]:
+        """The statements of the file, the lines of the income statement, and the classify runs."""
+        report = await _get(client, "/reports/income-statement?start_date=2026-03-01&end_date=2026-03-31")
+        statements = (await _get(client, "/statements"))["items"]
+        runs = [
+            next(
+                run["state"]
+                for run in (await _get(client, f"/statements/{of['id']}/runs"))["items"]
+                if run["kind"] == "classify"
+            )
+            for of in statements
+        ]
         return (
-            (await _get(client, f"/statements/{statement}/review"))["status"],
+            [of["status"] for of in statements],
             {line["name"]: Decimal(line["amount"]) for line in report["income"] + report["expenses"]},
-            next(run for run in runs if run["kind"] == "classify")["state"],
+            sorted(runs),
         )
 
     uploaded = await client.post(
-        "/statements", files={"file": ("january.csv", FILES["january"][1], "text/csv")}, data={"institution": "DBS"}
+        "/statements", files={"file": ("both.pdf", file, "application/pdf")}, data={"institution": "DBS"}
     )
     assert uploaded.status_code == 202, uploaded.text
-    statement = uploaded.json()["id"]
     try:
         await asyncio.wait_for(called.wait(), 30)
 
         assert await reports() == (
-            "approved",
-            {"Income - To Confirm": Decimal("500.00"), "Expense - To Confirm": Decimal("150.00")},
-            "running",
+            ["approved", "approved"],
+            {"Income - To Confirm": Decimal("500.00"), "Expense - To Confirm": Decimal("100.00")},
+            ["running", "succeeded"],
         )
         # A person knows better than the model will answer.
         said = await client.put("/book/judgements", json={"about": "in PAY ACME", "category": "OTHER_INCOME"})
@@ -395,14 +415,11 @@ async def test_a_proven_file_is_in_the_books_while_the_model_is_still_asked(
         await wait_for_parse_tasks()
 
     assert await reports() == (
-        "approved",
-        {
-            "Income - Other": Decimal("500.00"),
-            "Expense - Groceries": Decimal("30.00"),
-            "Expense - Card Bills": Decimal("120.00"),
-        },
-        "succeeded",
+        ["approved", "approved"],
+        {"Income - Other": Decimal("500.00"), "Expense - Housing": Decimal("100.00")},
+        ["succeeded", "succeeded"],
     )
+    assert (len(calls), sorted(asked)) == (1, ["PAY ACME", "RENT"])
 
 
 async def test_a_category_given_while_the_statement_waits_is_in_the_reports(client: AsyncClient) -> None:
