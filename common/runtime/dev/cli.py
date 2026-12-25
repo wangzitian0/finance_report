@@ -83,18 +83,6 @@ def cmd_test(args, extra_args: list[str]):
     if args.frontend:
         run(["npm", "run", "test"] + extra_args, cwd=FRONTEND_DIR)
         return
-    if getattr(args, "backend_e2e", False):
-        run(
-            uv_run(
-                "python",
-                "-m",
-                "pytest",
-                "tests/tooling/test_benchmark_scenario_suite.py",
-            )
-            + extra_args,
-            cwd=REPO_ROOT,
-        )
-        return
     if args.e2e:
         run(
             uv_run(
@@ -235,11 +223,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--e2e",
         action="store_true",
         help="Root deployment E2E tests from tests/e2e/",
-    )
-    p_test.add_argument(
-        "--backend-e2e",
-        action="store_true",
-        help="Backend scenario benchmark tests from tests/tooling/test_benchmark_scenario_suite.py",
     )
     p_test.add_argument("--frontend", action="store_true", help="Frontend tests")
 

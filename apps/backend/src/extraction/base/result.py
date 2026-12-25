@@ -12,12 +12,6 @@ from uuid import UUID, uuid5
 
 from src.audit import canonical_json_digest
 from src.extraction.base.run_vocabulary import ExtractionCaliber
-from src.extraction.base.source_capability import (
-    SOURCE_CAPABILITIES as SOURCE_CAPABILITIES,
-    SourceCapability as SourceCapability,
-    SourceCapabilityStatus as SourceCapabilityStatus,
-    required_text,
-)
 
 SCHEMA_VERSION = "2"
 _LEGACY_SCHEMA_VERSION = "1"
@@ -47,6 +41,13 @@ class ExtractionMethod(StrEnum):
     DETERMINISTIC = "deterministic"
     LIVE_LLM = "live_llm"
     GOLDEN_FIXTURE = "golden_fixture"
+
+
+def required_text(value: str, name: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError(f"{name} is required")
+    return value
 
 
 def _currency(value: str) -> str:

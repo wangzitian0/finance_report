@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -26,7 +27,6 @@ import httpx
 import yaml
 
 from common.testing.provider_gate import is_rate_limit_text, read_provider_rate_limit
-from tests.benchmarks.benchmark_summary import sanitize_for_json, write_utf8_atomic
 from tests.fixtures.provider_review import wait_for_statement_runs_sync
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1824,6 +1824,44 @@ def extract_pdf_oracle_summary(report_data: Mapping[str, Any]) -> dict[str, Any]
     if summary.get("fail_fast_reason"):
         out["fail_fast_reason"] = str(summary["fail_fast_reason"])
     return out
+
+
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _clean_surrogates(text: str) -> str:
+    return _SURROGATE.sub("\ufffd", text)
+
+
+def sanitize_for_json(value: Any) -> Any:
+    """Return ``value`` as JSON can hold it: finite numbers and encodable text."""
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, dict):
+        return {
+            _clean_surrogates(str(k)): sanitize_for_json(v) for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [sanitize_for_json(item) for item in value]
+    return _clean_surrogates(str(value))
+
+
+def write_utf8_atomic(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    clean_bytes = _clean_surrogates(content).encode("utf-8", errors="replace")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(clean_bytes)
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _save_oracle_outputs(

@@ -8,7 +8,7 @@ The advisor never writes ledger numbers or executes trades/approvals. The rules 
 
 ## Application-Layer Advisor Contract
 
-The backend collects deterministic application facts (`reporting`, `reconciliation`, `portfolio`, `pricing`, `platform` workflow events, extraction's `SourceCapability` registry) before LLM phrasing (the large role, `LLM_LARGE_MODEL`, through `src/llm/extension/agent.py`).
+The backend collects deterministic application facts (`reporting`, `reconciliation`, `portfolio`, `pricing`, `platform` workflow events) before LLM phrasing (the large role, `LLM_LARGE_MODEL`, through `src/llm/extension/agent.py`).
 - `AIAdvisorService.get_advisor_context()` & `get_advisor_suggestions()` build `AdvisorSuggestion` items (`basis`, `source_refs`, `confidence_tier`, `limitation`, safe internal `next_action_href`).
 - `POST /api/chat` streams SSE frames (`text/event-stream` via `infra2_sdk.service.sse_response`) with `ChatStreamEnvelope` headers (`X-Session-Id`, `X-Model-Name`, `X-Advisor-Metadata` with `citations[]` and read-only `actions[]`).
 - A question that gets no full answer (the request fails, the connection drops, or the stream ends with an `error` frame) returns to the chat composer unless the user has typed something else, so a question carried from a statement row (`UC-17`) is not lost.

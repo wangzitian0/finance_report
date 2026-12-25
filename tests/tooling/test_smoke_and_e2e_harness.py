@@ -525,6 +525,128 @@ def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
         asyncio.run(_fail_rejected())
 
 
+def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_plain_fallback() -> (
+    None
+):
+    """Shared `/api/chat` SSE parsing."""
+    from common.testing.sse_chat import ParsedChatStream, parse_chat_sse_stream
+
+    body = (
+        'event: meta\ndata: {"session_id": "s-1", "model_name": "meta-model"}\n\n'
+        'event: delta\ndata: {"text": "Net worth "}\n\n'
+        'event: delta\ndata: {"text": "is SGD 8500.00."}\n\n'
+        "event: done\ndata: {}\n\n"
+    )
+    headers = {
+        "X-Advisor-Metadata": json.dumps(
+            {
+                "citations": [
+                    {"metric": "balance_sheet.total_equity", "value": "8500.00"}
+                ],
+                "actions": [],
+            }
+        ),
+        "X-Model-Name": "header-model",
+    }
+    parsed = parse_chat_sse_stream(body, headers)
+    assert isinstance(parsed, ParsedChatStream)
+    assert parsed.text == "Net worth is SGD 8500.00."
+    assert parsed.session_id == "s-1"
+    assert parsed.model_name == "header-model"
+    assert parsed.advisor_metadata == {
+        "citations": [{"metric": "balance_sheet.total_equity", "value": "8500.00"}],
+        "actions": [],
+    }
+
+    with pytest.raises(RuntimeError, match="AI service temporarily unavailable"):
+        parse_chat_sse_stream(
+            'event: meta\ndata: {"session_id": "s-2"}\n\n'
+            'event: error\ndata: {"error": "AI service temporarily unavailable."}\n\n'
+        )
+    plain = parse_chat_sse_stream("Plain text response", {"x-model-name": "m1"})
+    assert plain.text == "Plain text response"
+    assert plain.model_name == "m1"
+
+
+async def test_wait_for_auto_approved_statement_handles_atomic_transition_race() -> (
+    None
+):
+    """A statement transitioning parsed -> approved while classify ends triggers a re-check instead of false failure."""
+    import asyncio
+    from dataclasses import dataclass
+
+    import pytest
+
+    from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
+
+    @dataclass
+    class _FakeResp:
+        status_code: int
+        _payload: dict
+
+        def json(self) -> dict:
+            return self._payload
+
+        @property
+        def text(self) -> str:
+            return str(self._payload)
+
+    class _RaceClient:
+        def __init__(self, statuses: list[str]) -> None:
+            self._statuses = list(statuses)
+
+        async def get(self, url: str) -> _FakeResp:
+            if url.endswith("/runs"):
+                return _FakeResp(
+                    200,
+                    {
+                        "items": [
+                            {"id": "run-1", "kind": "classify", "state": "succeeded"}
+                        ]
+                    },
+                )
+            next_status = self._statuses.pop(0)
+            return _FakeResp(
+                200,
+                {
+                    "id": "stmt-1",
+                    "status": next_status,
+                    "confidence_score": 98,
+                    "balance_validated": True,
+                    "validation_error": None,
+                },
+            )
+
+    async def _fetch_entries(_stmt: dict) -> tuple[bool, list[dict]]:
+        return True, [{"id": "je-1"}]
+
+    # Race case: first GET sees parsed before commit, recheck sees approved, next poll succeeds.
+    race_client = _RaceClient(["parsed", "approved", "approved"])
+    stmt, entries = await wait_for_auto_approved_statement(
+        race_client,  # type: ignore[arg-type]
+        api_url=lambda p: f"/api{p}",
+        statement_id="stmt-1",
+        timeout_ms=5000,
+        poll_seconds=0.0,
+        fetch_entries=_fetch_entries,
+    )
+    assert stmt["status"] == "approved"
+    assert len(entries) == 1
+
+    # Genuine non-auto-approve case: recheck still sees parsed -> fails deterministically.
+    stuck_client = _RaceClient(["parsed", "parsed"])
+    with pytest.raises(pytest.fail.Exception, match="status=parsed"):
+        await wait_for_auto_approved_statement(
+            stuck_client,  # type: ignore[arg-type]
+            api_url=lambda p: f"/api{p}",
+            statement_id="stmt-2",
+            timeout_ms=5000,
+            poll_seconds=0.0,
+            fetch_entries=_fetch_entries,
+        )
+    await asyncio.sleep(0)
+
+
 def test_version_check_pin_matches_tag_or_short_sha(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -547,6 +669,11 @@ def test_version_check_pin_matches_tag_or_short_sha(
                 "v0.2.92",
                 VERSION_CHECK_COMMIT,
             )
+
+    with pytest.raises(AssertionError, match=r"unknown to local git.*COMMIT_REF"):
+        assert_pinned_deployment(
+            {"version": "024cc16", "git_sha": "024cc16"}, "v0.2.50", None
+        )
 
     monkeypatch.delenv("APP_VERSION_REF", raising=False)
     monkeypatch.setenv("EXPECTED_SHA", "abc1234")
@@ -1180,43 +1307,10 @@ def test_ai_off_settings_cover_every_ai_flag_of_the_backend() -> None:
     from dataclasses import fields
 
     from src.extraction.base.ai_settings import AiSettingsDefaults
-    from tests.benchmarks.run_financial_scenario_benchmark import AI_OFF_SETTINGS
+    from tests.e2e._journey_helpers import AI_OFF_SETTINGS
 
     assert set(AI_OFF_SETTINGS) == {f.name for f in fields(AiSettingsDefaults)}
     assert set(AI_OFF_SETTINGS.values()) == {False}
-
-
-def test_scenario_runner_pin_sends_every_ai_flag_off_and_checks_the_response() -> None:
-    from tests.benchmarks.run_financial_scenario_benchmark import (
-        AI_OFF_SETTINGS,
-        ScenarioBenchmarkRunner,
-    )
-
-    sent: list[tuple[str, dict[str, Any]]] = []
-
-    def _client(response: dict[str, Any]) -> Any:
-        class _Client:
-            def patch(self, url: str, **kw: Any) -> Any:
-                sent.append((url, kw["json"]))
-                return MagicMock(status_code=200, json=lambda: response)
-
-        return _Client()
-
-    runner = ScenarioBenchmarkRunner("http://api.test", enable_ai=False)
-    effective = {
-        "enable_ai_reconciliation": False,
-        "enable_ai_classification": False,
-        "auto_accept_ai_suggestions": False,
-        "auto_accept_ai_suggestions_active": False,
-    }
-    runner.pin_explicit_review_path(_client(effective))
-    assert sent == [("/api/users/me/settings", AI_OFF_SETTINGS)]
-
-    # The server keeps AI reconciliation on: the pin must fail, not pass quietly.
-    with pytest.raises(RuntimeError, match="Explicit review path not in effect"):
-        runner.pin_explicit_review_path(
-            _client({**effective, "enable_ai_reconciliation": True})
-        )
 
 
 def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -> None:
@@ -1242,10 +1336,6 @@ def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -
                 candidate_emails.append(
                     (rel, f"{m.group(1)}-deadbeef@test.example.com")
                 )
-            for m in re.finditer(r'create_ephemeral_client\(\s*"([^"]+)"\s*\)', text):
-                candidate_emails.append(
-                    (rel, f"{m.group(1)}_deadbeef@test.example.com")
-                )
             for m in re.finditer(
                 r'f["\']([^"\']*?@[A-Za-z0-9.-]+\.[A-Za-z]{2,})["\']', text
             ):
@@ -1255,7 +1345,7 @@ def test_e2e_and_benchmark_generated_emails_are_reclaimable_by_account_purge() -
                 sample = re.sub(r"\{[^}]+\}", "deadbeef", raw)
                 candidate_emails.append((rel, sample))
 
-    assert len(candidate_emails) >= 10, candidate_emails
+    assert len(candidate_emails) >= 9, candidate_emails
     unreclaimable = [
         (rel, email)
         for rel, email in candidate_emails
@@ -1478,7 +1568,6 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
 ) -> None:
     """HTTP 429 in ai_provider_connectivity records sentinel and fast-fails heavy Z.AI checks."""
     from common.testing import provider_gate, test_selection
-    from tests.benchmarks import run_financial_scenario_benchmark as scen_mod
     from tests.e2e import test_ai_provider_connectivity as probe_mod
     from tests.e2e.conftest import TestConfig
 
@@ -1563,33 +1652,6 @@ async def test_scheduled_audit_429_gate_records_and_fast_fails_heavy_llm_checks(
     assert oracle_sum["status"] == "FAIL"
     assert oracle_sum["error_code_counts"] == {"provider_rate_limited": 1}
     assert "429" in oracle_sum["fail_fast_reason"]
-
-    # run_financial_scenario_benchmark fast-fails without dispatching scenarios.
-    scen_report = tmp_path / "scen.json"
-    scen_summary = tmp_path / "scen_summary.json"
-    monkeypatch.setattr(
-        scen_mod,
-        "_dispatch_cases",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should fast-fail")),
-    )
-    assert (
-        scen_mod.main(
-            [
-                "--app-url",
-                "http://127.0.0.1:8000",
-                "--case",
-                "1,2",
-                "--json-report",
-                str(scen_report),
-                "--output-summary",
-                str(scen_summary),
-            ]
-        )
-        == 1
-    )
-    scen_sum = json.loads(scen_summary.read_text(encoding="utf-8"))
-    assert scen_sum["status"] == "FAIL"
-    assert scen_sum["error_code_counts"] == {"PROVIDER_RATE_LIMITED": 1}
 
     # A subsequent healthy ai_provider_connectivity run clears the sentinel.
     mock_client.post = AsyncMock(

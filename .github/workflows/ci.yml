@@ -547,17 +547,6 @@ jobs:
             --run \
             --junit-path test-results/browser-e2e-smoke.junit.xml
 
-      # Every case of the scenario benchmark, the browser UI case included, against
-      # the same stack and its stubbed model. The database is the one that
-      # docker-compose.yml publishes on the runner.
-      - name: Run the scenario benchmark against the images
-        timeout-minutes: 5
-        run: |
-          apps/backend/.venv/bin/python -m tests.benchmarks.ci_scenario_gate \
-            --app-url http://127.0.0.1:3000 \
-            --database-url postgresql+asyncpg://postgres:postgres@127.0.0.1:55432/finance_report \
-            --json-report test-results/scenario-benchmark.json
-
       - name: Record what was verified
         id: record
         run: |
@@ -629,7 +618,6 @@ jobs:
           name: browser-e2e-smoke-artifacts
           path: |
             test-results/browser-e2e-smoke.junit.xml
-            test-results/scenario-benchmark.json
             test-results/e2e-failures/
           if-no-files-found: ignore
           overwrite: true
@@ -662,7 +650,7 @@ jobs:
           | backend | contributes on non-PR runs (`--no-cov` on PR) | yes |
           | backend-integration | contributes on non-PR runs (`--no-cov` on PR) | yes (marker 'integration') |
           | tooling | not included in backend coverage summary (`--no-cov`) | yes (contracts & tools) |
-          | browser-e2e-smoke | not included in coverage | yes (journeys and scenario benchmark against the built images) |
+          | browser-e2e-smoke | not included in coverage | yes (journeys against the built images) |
           | frontend-vitest | reports frontend Vitest coverage metrics | yes |
           EOF
 

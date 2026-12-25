@@ -44,12 +44,9 @@ from src.extraction.base.disposition import (
     intent_matches_counter_account,
 )
 from src.extraction.base.result import (
-    SOURCE_CAPABILITIES,
     ExtractedPositionFact,
     ExtractedTransactionFact,
     ExtractionMethod,
-    SourceCapability,
-    SourceCapabilityStatus,
     SourceProvenance,
     StatementBalanceFact,
     StatementEvidenceType,
@@ -411,9 +408,6 @@ __all__ = [
     "RunState",
     "RunTrigger",
     "ExtractionCaliber",
-    "SourceCapability",
-    "SOURCE_CAPABILITIES",
-    "SourceCapabilityStatus",
     "SourceProvenance",
     "SYSTEM_PROMPT",
     "Stage1Status",

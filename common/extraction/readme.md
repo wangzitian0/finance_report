@@ -29,10 +29,6 @@
 
 - Bank and brokerage statements are `supported`; CSV exports, ESOP/RSU, property, liability, and manual records are `manual_trusted`; settlement notes are `gap`.
 
-## SourceCapability Registry
-
-- Source support status maps from [`source_capability.py`](../../apps/backend/src/extraction/base/source_capability.py).
-
 ## Data Models
 
 - **Vocabulary** (`src/extraction/base/source_vocabulary.py`): `DocumentType`, `DocumentStatus`, `TransactionDirection`, `BankStatementStatus`, `Stage1Status` (`RuleType` and `ClassificationStatus` moved to `reconciliation`).
