@@ -385,6 +385,12 @@ class _Household:
         if outcome.approved and statement.get("account_id"):
             self.books.held.setdefault(statement["account_id"], set()).add(source.account)
             self.account_ids.setdefault(source.account, statement["account_id"])
+        if outcome.approved and source.positions:
+            # What a broker's file lists is worth something on an account of its own, beside the broker's cash.
+            listed = {position.symbol for position in source.positions}
+            for holding in self.get("/portfolio/holdings")["items"]:
+                if holding["asset_identifier"] in listed:
+                    self.books.held.setdefault(holding["account_id"], set()).add(source.account)
         return outcome
 
     # --- What the user does once every statement is in ----------------------------------------

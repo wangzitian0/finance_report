@@ -606,7 +606,7 @@ export default function StatementDetailPage() {
           {statement.validation_error && <div className="text-sm text-[var(--foreground-muted)] break-words">{statement.validation_error}</div>}
         </div>
       )}
-      {statement.status === "parsed" && statement.validation_error && (
+      {(statement.status === "parsed" || statement.status === "approved") && statement.validation_error && (
         <div
           role="alert"
           data-testid="statement-validation-warning"

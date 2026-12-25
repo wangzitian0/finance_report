@@ -317,12 +317,11 @@ describe("StatementReviewPage", () => {
     await see("Quarantined draft fee");
   });
 
-  it("renders amber warning callout for validation_error on parsed statements", async () => {
-    const warningMsg =
-      "PDF text layer could not be read (RuntimeError); source review required before approval";
+  it.each(["parsed", "approved"])("shows what the reading left out on a file that is %s", async (status) => {
+    const warningMsg = "Holding 'QZFUND' was left out: The file gives no quantity or no market value.";
     const parsedWithWarning = {
       ...stmt,
-      status: "parsed",
+      status,
       validation_error: warningMsg,
     };
     renP({
