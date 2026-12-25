@@ -53,7 +53,7 @@ MODEL_URL = "https://api.z.ai/api/coding/paas/v4"
 WAIT_SECONDS = 900
 NEAR = timedelta(days=3)
 #: The lines of a report that say nothing about the money on them.
-NO_CATEGORY = re.compile(r"\b(General|Other|Unclassified|To confirm)\b", re.IGNORECASE)
+NO_CATEGORY = re.compile(r"\b(General|Other|Unclassified|To confirm|Unexplained)\b", re.IGNORECASE)
 
 
 def load(name: str) -> dict[str, Any]:
