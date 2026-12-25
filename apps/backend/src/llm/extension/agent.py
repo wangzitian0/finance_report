@@ -21,8 +21,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import random
-from collections.abc import AsyncGenerator, Mapping, Sequence
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, Iterator, Mapping, Sequence
+from contextlib import aclosing, contextmanager
+from contextvars import ContextVar
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -49,7 +50,7 @@ from pydantic_ai.exceptions import (
     UserError,
 )
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
-from pydantic_ai.usage import UsageLimits
+from pydantic_ai.usage import RunUsage, UsageLimits
 
 import src.config
 from src.llm.base.errors import ModelCallFailed, ModelFailureKind
@@ -70,9 +71,24 @@ class CallSite(StrEnum):
 
     ADVISOR_CHAT = "advisor.chat"
     EXTRACTION_STATEMENT = "extraction.statement"
+    EXTRACTION_PICTURES = "extraction.pictures"
     CSV_COLUMN_MAPPING = "extraction.csv_mapping"
     ACCOUNT_NATURE = "ledger.account_nature"
     BOOK_PAYERS = "book.payers"
+
+
+_METER: ContextVar[RunUsage | None] = ContextVar("llm_meter", default=None)
+
+
+@contextmanager
+def token_meter() -> Iterator[RunUsage]:
+    """Count the tokens that the answers of ``complete_text`` report inside the block, also of its tasks."""
+    usage = RunUsage()
+    reset = _METER.set(usage)
+    try:
+        yield usage
+    finally:
+        _METER.reset(reset)
 
 
 def _file_part(part: Mapping[str, Any]) -> BinaryContent:
@@ -334,7 +350,10 @@ async def complete_text(
         try:
             async with agent:
                 async with agent.run_stream(user_content, **run_kwargs) as stream:
-                    return str(await stream.get_output())
+                    reply = str(await stream.get_output())
+                    if (meter := _METER.get()) is not None:
+                        meter.incr(stream.usage)
+                    return reply
         except Exception as exc:
             wait = next(waits, None) if isinstance(exc, ModelRateLimitError) else None
             if wait is None:
@@ -404,4 +423,5 @@ __all__ = [
     "model_call_failed",
     "to_message_history",
     "to_user_content",
+    "token_meter",
 ]

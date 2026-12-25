@@ -27,6 +27,7 @@
 - `StatementExtractionResult` persists solely in `statement_extraction_results`; `StatementSummary.extraction_metadata` stores lightweight scalar flags (`is_brokerage`, `result_id`, and `artifact_provenance`) without duplicating the full payload (`compose_statement_list_item_response` reads `is_brokerage`).
 - Reading a file writes no entry itself: the [book](../book/readme.md) works the entries out from the rows of all statements in the books. `DispositionPolicy` is only the snapshot that a report package records.
 - A `classify` `StatementRun` books the file, asks the model about the payers that nobody judged, and works the books out again (180 s deadline). No DB transaction is held across a model call (`#3028`).
+- <a id="pictures"></a>**Then the pictures are looked at.** A statement may name no payee for a cheque or a slip while a picture of it in the file does. A `look` run takes the file with the largest money that nobody knows the purpose of, finds the pages of its PDF that show pictures, and reads each of them large. Code, not the model, matches a picture to a row by its amount and number, or by an amount and a day that fit one row only; a picture that fits no row or two is dropped. What it says is kept beside the row (`row_pictures`), never in it: the payee of money out, the payer of money in, and the memo. Those payers are asked about with the same question as all others, and a person's word wins. One upload spends at most `look_budget_tokens` on this (user setting, 0 turns it off; a file that is started is finished, so the last one may go over). A file is looked at once for each time it is read; a run that fails changes nothing.
 
 ## Upload-First Product Contract
 
@@ -91,7 +92,7 @@ A file that was read is in the books. Its rows, balances and doubts are shown on
 
 ## Statement run
 
-- `statement_runs` tracks every `extract` and `classify` attempt (`requested -> running -> succeeded | failed | cancelled`) with partial unique index `uq_statement_runs_one_active` guaranteeing at most one active run per statement (`409` with `active_run_id`).
+- `statement_runs` tracks every `extract`, `classify` and `look` attempt (`requested -> running -> succeeded | failed | cancelled`) with partial unique index `uq_statement_runs_one_active` guaranteeing at most one active run per statement (`409` with `active_run_id`).
 - State transitions go exclusively through conditional updates in `extension/statement_runs.py`, emitting `TraceRecord` events under `statement:{statement_id}:run:{run_id}`.
 - `start_user_extract_run` locks the statement `FOR NO KEY UPDATE` (`key_share=True`) before inserting a run; `reap_stale_runs` fails stale `requested` (`claim_timeout`) or `running` (`heartbeat_lost`) runs after 5 minutes. Frontend `PARSING_TIMEOUT_MS` (7 minutes) exceeds this reaper window, and `scripts/prefect_worker_entrypoint.sh` bounds concurrent process flow runs via `--limit` (default `2`).
 - Completed extraction runs record non-null `resolved_model_id` and a model-agnostic `artifact_dependency_digest` (`extraction_artifact_dependency_digest` over source hash, preprocess version, pinned prompt fingerprint, schema version, normalizer version, and hints) under `extraction_metadata["artifact_provenance"]`; consolidated multi-account siblings also record their own `EXTRACT` run with `artifact_provenance`.

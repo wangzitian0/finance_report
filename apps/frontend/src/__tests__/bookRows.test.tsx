@@ -17,7 +17,7 @@ const CATEGORIES = [
   { code: "TRANSFER", label: "Transfer", side: "EITHER", meaning: "Between own accounts" },
 ];
 const row = (id: string, text: string, more: Partial<BookRow> = {}): BookRow => ({
-  id, text, on: "2026-01-31", money_in: false, amount: "30.00", currency: "SGD", balance_after: null, event_id: `e-${id}`,
+  id, text, picture: "", on: "2026-01-31", money_in: false, amount: "30.00", currency: "SGD", balance_after: null, event_id: `e-${id}`,
   transfer_with: null, payer: `out ${text}`, category: "GROCERIES", reason: "", by_person: false, single: false, to_confirm: false, ...more,
 });
 const said = () => vi.mocked(apiOperation).mock.calls.filter(([id]) => id === "put_judgement_book_judgements_put").map(([, request]) => (request as { body: unknown }).body);
@@ -40,7 +40,8 @@ beforeEach(() => {
 
 describe("the rows of a file", () => {
   it("shows what nobody knows first, and one answer covers the payer", async () => {
-    show(<BookRowTable rows={[row("a", "GROCER"), row("b", "XK", { category: "TO_CONFIRM", to_confirm: true })]} />);
+    show(<BookRowTable rows={[row("a", "GROCER", { picture: "paid to Corner Shop" }), row("b", "XK", { category: "TO_CONFIRM", to_confirm: true })]} />);
+    expect(screen.getByText("In the picture: paid to Corner Shop")).toBeInTheDocument();
 
     expect(within(screen.getByRole("region", { name: "Transactions" })).getAllByRole("listitem").map((item) => /GROCER|XK/.exec(item.textContent ?? "")?.[0])).toEqual(["XK", "GROCER"]);
     await choose("XK", "DINING");

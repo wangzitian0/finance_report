@@ -12,7 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import SqlTraceRecordRepository, TraceDecisionPolicyRegistry, TraceEmitter
-from src.book import ask_payers, lock_book, rebuild, settle_accounts
+from src.book import ask_payers, files_to_look_at, lock_book, rebuild, settle_accounts
 from src.database import async_session_maker, create_session_maker_from_db
 from src.extraction import (
     ParseJob,
@@ -123,7 +123,13 @@ def compose_statement_posting_dependencies() -> StatementPostingDependencies:
         rebuild_book=rebuild_books,
         ask_payers=ask_payers,
         settle_accounts=settle_accounts,
+        files_to_look_at=files_to_look_at,
+        load_content=_load_content,
     )
+
+
+async def _load_content(key: str) -> bytes:
+    return await run_in_threadpool(StorageService().get_object, key)
 
 
 def compose_statement_ingestion_use_case(
@@ -131,7 +137,7 @@ def compose_statement_ingestion_use_case(
 ) -> StatementIngestionUseCase:
     return build_statement_ingestion_use_case(
         session_maker=session_maker,
-        content_loader=lambda key: run_in_threadpool(StorageService().get_object, key),
+        content_loader=_load_content,
         posting_dependencies=compose_statement_posting_dependencies(),
         trace_emitter_factory=compose_financial_trace_emitter,
     )

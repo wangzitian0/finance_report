@@ -102,6 +102,7 @@ from src.extraction.data.relational_lineage import (
     RelationalLineageNode,
 )
 from src.extraction.extension._coerce import scan_balanced_json_candidates
+from src.extraction.base.ai_settings import evaluate_look_budget
 from src.extraction.extension.ai_settings import (
     classification_enabled,
     effective_classification,
@@ -357,6 +358,7 @@ __all__ = [
     "read_account_institutions",
     "create_uploading_statement",
     "effective_classification",
+    "evaluate_look_budget",
     "hints_block",
     "resolve_statement_base_currency",
     "reviewed_intents_by_anchor",

@@ -14,6 +14,7 @@ from src.audit import (
     JournalEntrySourceType,
     TraceEmitter,
 )
+from src.extraction.base.run_vocabulary import RunKind
 from src.extraction.base.result import StatementExtractionResult
 from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.types import StatementIngestionConfigurationError
@@ -69,6 +70,10 @@ class StatementPostingDependencies:
     ask_payers: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[tuple[bool, Mapping[str, int]]]]
     # Says which own account a file without an account number is of, from all files together.
     settle_accounts: AccountSettler
+    # The files with money that nobody knows the purpose of, the largest first.
+    files_to_look_at: Callable[[AsyncSession, UUID], Awaitable[Sequence[UUID]]]
+    # The bytes of an uploaded file, by its storage key.
+    load_content: Callable[[str], Awaitable[bytes]]
 
     def __post_init__(self) -> None:
         for field in fields(self):
@@ -394,8 +399,9 @@ async def book_read_statement(
         base = await resolve_statement_base_currency(db, user_id, dependencies=dependencies)
         _take_what_is_known(statement, result, base)
         await db.flush()
-    # Another run changes the file: a rerun parses it again, or a classify run writes answers.
-    if (run := await get_active_run(db, statement_id)) is not None and run.id != ignore_run_id:
+    # Another run changes the file: a rerun parses it again, or a classify run writes answers. A look run does neither.
+    run = await get_active_run(db, statement_id)
+    if run is not None and run.id != ignore_run_id and run.kind != RunKind.LOOK:
         raise ActiveRunExists(run.id)
 
     try:
@@ -443,7 +449,7 @@ async def set_statement_account(
     )
     if statement is None:
         raise ValidationFailedError("Only a file that was read has an account.")
-    if (run := await get_active_run(db, statement_id)) is not None:
+    if (run := await get_active_run(db, statement_id)) is not None and run.kind != RunKind.LOOK:
         raise ActiveRunExists(run.id)
     await validate_custody_account(db, user_id=user_id, account_id=account_id, currency=statement.currency)
     await assign_statement_account(db, statement, account_id, by_person=True)

@@ -1,4 +1,4 @@
-"""Vocabulary of a statement run: one attempt to extract or classify one statement (#2994).
+"""Vocabulary of a statement run: one attempt to extract, classify or look at one statement (#2994).
 
 The definitions depend only on the standard library. The ORM maps them to PostgreSQL enums.
 """
@@ -15,6 +15,8 @@ class RunKind(StrEnum):
 
     EXTRACT = "extract"
     CLASSIFY = "classify"
+    # Looks at the pictures in the file, after the books have it, within the token budget of the user.
+    LOOK = "look"
 
 
 class RunState(StrEnum):

@@ -72,7 +72,7 @@ async def set_user_reporting_standard(db: AsyncSession, standard: str, *, user_i
     await db.flush()
 
 
-async def get_user_ai_settings(db: AsyncSession, *, user_id: UUID) -> dict[str, bool]:
+async def get_user_ai_settings(db: AsyncSession, *, user_id: UUID) -> dict[str, int]:
     """Return raw AI setting overrides for ``user_id`` or raise ResourceNotFoundError."""
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None:
@@ -82,10 +82,10 @@ async def get_user_ai_settings(db: AsyncSession, *, user_id: UUID) -> dict[str, 
 
 async def update_user_ai_settings(
     db: AsyncSession,
-    updates: Mapping[str, bool],
+    updates: Mapping[str, int],
     *,
     user_id: UUID,
-) -> dict[str, bool]:
+) -> dict[str, int]:
     """Merge and flush AI setting overrides for ``user_id``; caller owns commit."""
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None:

@@ -47,7 +47,7 @@ class User(Base, UUIDMixin, TimestampMixin):
     )
     name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
-    ai_settings: Mapped[dict[str, bool]] = mapped_column(JSONB, nullable=False, default=dict)
+    ai_settings: Mapped[dict[str, int]] = mapped_column(JSONB, nullable=False, default=dict)
     # The user's own base reporting currency. NULL means the operator default (#2539).
     base_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     # The reporting standard that the user chose (reporting owns the vocabulary). NULL means none (#3508).
@@ -88,7 +88,7 @@ class SqlUserRepository:
         self._db.add(user)
 
 
-async def get_user_ai_overrides(db: AsyncSession, user_id: UUID) -> dict[str, bool]:
+async def get_user_ai_overrides(db: AsyncSession, user_id: UUID) -> dict[str, int]:
     """Return the user's persisted ``ai_settings`` overrides while keeping the User row held."""
     user = await db.get(User, user_id)
     if user is not None:

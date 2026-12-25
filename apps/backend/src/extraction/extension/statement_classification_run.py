@@ -3,7 +3,7 @@
 The final transaction of an extract run creates the `classify` run (`statement_parsing.py`); the same task claims it
 here. While it is active, setting the account answers 409. The file is put into the books first. Then the model is asked what
 the payers are, and the books are worked out again. The run stays active until the asking ends. The model call has no
-session. A timeout, an error or the reaper fails the run.
+session. A timeout, an error or the reaper fails the run. Then the pictures are looked at (``statement_look_run``).
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.extraction.extension.ai_settings import classification_enabled
+from src.extraction.extension.statement_look_run import look_at_pictures
 from src.extraction.extension.statement_posting import StatementPostingDependencies, book_read_statement
 from src.extraction.extension.statement_runs import StaleRun, claim_run, fail_run, finish_run
 from src.extraction.extension.tenant_statistics import request_tenant_statistics_refresh
@@ -102,6 +103,7 @@ async def execute_classify_run(
         failed = ClassifyFailure.TIMED_OUT if timed_out else ClassifyFailure.FAILED
         logger.warning("statement.classification.payers_failed", run_id=str(run_id), error_type=type(exc).__name__)
     await _finish(session_maker, run_id, summary, failed)
+    await look_at_pictures(session_maker, user_id, posting_dependencies)
 
 
 async def _finish(

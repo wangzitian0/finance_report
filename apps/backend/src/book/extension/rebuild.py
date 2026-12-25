@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.book.base.categories import CATEGORIES, Category
 from src.book.base.postings import Book, Entry, Line, Side, booked_by_hand
-from src.book.base.resolution import LATEST, Event, events_of, judge, pair_transfers
+from src.book.base.resolution import LATEST, Event, Word, events_of, judge, pair_transfers
 from src.book.extension.accounts import settle_accounts
 from src.book.orm.tables import Judgement, Resolution
 from src.extraction import read_statement_rows
@@ -138,17 +138,15 @@ async def _derived(
     return derived
 
 
-async def _judgements(db: AsyncSession, user_id: UUID) -> tuple[dict[tuple[str, bool], Category], dict[UUID, Category]]:
+async def _judgements(db: AsyncSession, user_id: UUID) -> tuple[dict[tuple[str, bool], Word], dict[UUID, Category]]:
     """What each payer is, and what a person said of single events."""
     payers, events = {}, {}
-    for subject, category in await db.execute(
-        select(Judgement.subject, Judgement.category).where(Judgement.user_id == user_id)
-    ):
-        kind, _, name = subject.partition(" ")
+    for of in await db.scalars(select(Judgement).where(Judgement.user_id == user_id)):
+        kind, _, name = of.subject.partition(" ")
         if kind == "event":
-            events[UUID(name)] = Category(category)
+            events[UUID(name)] = Category(of.category)
         else:
-            payers[(name, kind == "in")] = Category(category)
+            payers[(name, kind == "in")] = Word(Category(of.category), of.by_person)
     return payers, events
 
 

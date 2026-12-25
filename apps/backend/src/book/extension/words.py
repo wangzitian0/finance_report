@@ -13,10 +13,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.book.base.categories import Category
-from src.book.base.resolution import payer
+from src.book.base.resolution import Word, payer_of, word_on
 from src.book.extension.payers import subject
 from src.book.orm.tables import Judgement, Resolution
 from src.extraction import StatementRow, list_source_rows
+from src.identity import get_effective_base_currency
 from src.pricing import get_exchange_rate_series
 
 
@@ -68,19 +69,23 @@ async def read_book_rows(db: AsyncSession, user_id: UUID) -> list[BookRow]:
     for row in rows:
         if row.id in events:
             first.setdefault(events[row.id][0], row)
-    said = {of.subject: of for of in await db.scalars(select(Judgement).where(Judgement.user_id == user_id))}
+    said = {
+        of.subject: Word(Category(of.category), of.by_person, of.reason)
+        for of in await db.scalars(select(Judgement).where(Judgement.user_id == user_id))
+    }
+    payers = {(name, kind == "in"): word for kind, _, name, word in ((*of.partition(" "), w) for of, w in said.items())}
 
     def of(row: StatementRow) -> BookRow:
         event_id, other = events.get(row.id, (None, None))
-        name = subject((payer(row.text), row.money_in))
+        name = subject((payer_of(row), row.money_in))
         own = said.get(f"event {event_id}")
-        word = own or said.get(name)
+        word = own or word_on(row, payers)
         return BookRow(
             row,
             event_id,
             first.get(other) if other else None,
             name,
-            Category(word.category) if word else Category.TO_CONFIRM,
+            word.category if word else Category.TO_CONFIRM,
             word.reason if word else "",
             word.by_person if word else False,
             own is not None,
@@ -117,7 +122,7 @@ async def read_payers(
     totals = [
         PayerTotal(
             name,
-            rows[-1].row.text,
+            rows[-1].row.party or rows[-1].row.memo or rows[-1].row.text,
             rows[-1].row.money_in,
             currency,
             sum((of.row.amount for of in rows), Decimal(0)),
@@ -129,12 +134,27 @@ async def read_payers(
         )
         for (name, currency, category), rows in groups.items()
     ]
-    worth = {base: Decimal(1)}
-    for currency in {total.currency for total in totals} - {base}:
-        day = max(total.last for total in totals if total.currency == currency)
-        # Only the order of the list depends on it, so a currency without a rate counts as it stands.
-        worth[currency] = (await get_exchange_rate_series(db, currency, base, [day])).get(day, Decimal(1))
+    worth = await _worth(db, base, [(total.currency, total.last) for total in totals])
     return sorted(totals, key=lambda total: (-total.amount * worth[total.currency], total.payer))
+
+
+async def _worth(db: AsyncSession, base: str, days: list[tuple[str, date]]) -> dict[str, Decimal]:
+    """A rate of each currency, to say which money is more. Only an order depends on it."""
+    worth = {base: Decimal(1)}
+    for currency in {currency for currency, _ in days} - {base}:
+        day = max(on for of, on in days if of == currency)
+        # A currency without a rate counts as it stands.
+        worth[currency] = (await get_exchange_rate_series(db, currency, base, [day])).get(day, Decimal(1))
+    return worth
+
+
+async def files_to_look_at(db: AsyncSession, user_id: UUID) -> list[UUID]:
+    """The files with money in the books that nobody knows the purpose of, the largest movement first."""
+    waiting = [of.row for of in await read_book_rows(db, user_id) if of.event_id is not None and of.to_confirm]
+    base = await get_effective_base_currency(db, user_id=user_id)
+    worth = await _worth(db, base, [(row.currency, row.on) for row in waiting])
+    waiting.sort(key=lambda row: (-row.amount * worth[row.currency], str(row.id)))
+    return list(dict.fromkeys(row.statement_id for row in waiting))
 
 
 async def say(db: AsyncSession, user_id: UUID, of: str, category: Category | None) -> bool:

@@ -47,6 +47,38 @@ def payer(text: str) -> str:
     return " ".join(word for word in words if not re.search(r"\d{3,}", word)) or "?"
 
 
+@dataclass(frozen=True, slots=True)
+class Word:
+    """What somebody said a payer or an event is."""
+
+    category: Category
+    by_person: bool = False
+    reason: str = ""
+
+
+def payer_of(row: StatementRow) -> str:
+    """Who is on the other side: whom a picture of the file names for the row, else as far as the text says it."""
+    return payer(row.party or row.memo or row.text)
+
+
+def word_on(row: StatementRow, payers: Mapping[tuple[str, bool], Word]) -> Word | None:
+    """What the payer of a row is, when its text and a picture of it may name two.
+
+    A person's word wins, on the pictured payer first. Else the picture, which says more than the printed line. A picture
+    that the model could not judge takes no category away.
+    """
+    printed = payers.get((payer(row.text), row.money_in))
+    pictured = payers.get((payer_of(row), row.money_in)) if row.picture else None
+    ranked = (
+        pictured if pictured and pictured.by_person else None,
+        printed if printed and printed.by_person else None,
+        pictured if pictured and pictured.category is not Category.TO_CONFIRM else None,
+        printed,
+        pictured,
+    )
+    return next((word for word in ranked if word), None)
+
+
 def events_of(rows: Iterable[StatementRow]) -> list[Event]:
     """Rows of two statements that say the same of one account and day are one event. Two in one statement are two."""
     alike: dict[tuple, dict[UUID, list[StatementRow]]] = defaultdict(lambda: defaultdict(list))
@@ -77,13 +109,13 @@ def events_of(rows: Iterable[StatementRow]) -> list[Event]:
     return events
 
 
-def judge(events: Iterable[Event], payers: Mapping[tuple[str, bool], Category], said: Mapping[UUID, Category]) -> None:
+def judge(events: Iterable[Event], payers: Mapping[tuple[str, bool], Word], said: Mapping[UUID, Category]) -> None:
     """What a person said of one event, else what the payer is."""
     for event in events:
         event.stated = event.id in said
-        event.category = said.get(event.id) or payers.get(
-            (payer(event.first.text), event.first.money_in), Category.TO_CONFIRM
-        )
+        row = next((row for row in event.rows if row.picture), event.first)
+        word = word_on(row, payers)
+        event.category = said.get(event.id) or (word.category if word else Category.TO_CONFIRM)
 
 
 def _likeness(event: Event) -> int:

@@ -6,6 +6,7 @@ from src.composition import rebuild_books
 from src.deps import Ctx, ReadCtx
 from src.extraction import (
     effective_classification,
+    evaluate_look_budget,
 )
 from src.identity import (
     BaseCurrencyResponse,
@@ -22,8 +23,11 @@ from src.schemas.reporting import ReportingStandardResponse, ReportingStandardUp
 router = APIRouter(prefix="/users/me/settings", tags=["user-settings"])
 
 
-def _effective_settings(ai_settings: dict[str, bool] | None) -> UserAiSettingsResponse:
-    return UserAiSettingsResponse(enable_ai_classification=effective_classification(ai_settings or {}))
+def _effective_settings(ai_settings: dict[str, int] | None) -> UserAiSettingsResponse:
+    return UserAiSettingsResponse(
+        enable_ai_classification=effective_classification(ai_settings or {}),
+        look_budget_tokens=evaluate_look_budget(ai_settings),
+    )
 
 
 @router.get("", response_model=UserAiSettingsResponse)

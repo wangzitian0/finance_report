@@ -24,7 +24,7 @@ class PayerResponse(BaseModel):
     """All movements of one payer in one direction and currency."""
 
     payer: str = Field(description="The subject of a judgement about this payer.")
-    text: str = Field(description="The latest row, as the file prints it.")
+    text: str = Field(description="Whom a picture in the file names, else the latest row as the file prints it.")
     money_in: bool
     currency: str
     amount: Decimal
@@ -52,6 +52,7 @@ class BookRowResponse(BaseModel):
     id: UUID
     on: date
     text: str
+    picture: str = Field(description="What a picture in the file says of the row. Empty without one.")
     money_in: bool
     amount: Decimal
     currency: str
