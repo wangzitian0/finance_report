@@ -56,12 +56,12 @@ Thinking longer over the same rows is not evidence: by hand it gained nothing. M
 
 | Files | First pass | Pictures looked at too | Tokens for the pictures |
 |---|---:|---:|---:|
-| Club, September and October | 1 % | 97 to 100 % | 25,000 to 26,000 |
-| Club, December | 73 % | 97 % | 34,000 to 36,000 |
-| Club, both at once (December counted) | 73 % | 97 % | 50,000 to 65,000 |
+| Club, September and October | 1 % | 97, 100, 100 % | 25,000 to 31,000 |
+| Club, December | 73 % | 90, 97, 97 % | 24,000 to 38,000 |
+| Club, both at once (December counted) | 73 % | 66, 97, 97 % | 65,000 to 67,000 |
 | Company, one month | has no totals by category | has no pictures | 0 |
 
-At most 3 % was in another category. The company's largest payment names no payee anywhere in its file, so it stays on the person's list. The loop is built for the pictures in a file. It does not yet read a page again when rows do not reach a printed balance.
+All totals were right in every run. What stays uncertain is one answer of the model: asked again, it puts the same cheque in another category now and then, and the run with 66 % is one large cheque that landed in "other". The company's largest payment names no payee anywhere in its file, so it stays on the person's list. The loop is built for the pictures in a file. It does not yet read a page again when rows do not reach a printed balance.
 
 ## What is measured
 
