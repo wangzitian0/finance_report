@@ -49,21 +49,15 @@ from src.workflow.extension.builders import (  # noqa: F401
     PACKAGE_WORKFLOW_SOURCE_ID,
     build_readiness_blocker_event_payload,
     build_report_state_event_payload,
-    build_review_completed_event_payload,
-    build_review_rejected_event_payload,
-    build_review_required_event_payload,
     build_statement_parsing_failed_event_payload,
     build_uploaded_statement_event_payload,
+    build_waiting_statement_event_payload,
     build_workflow_dedupe_key,
 )
 from src.workflow.orm.models import WorkflowEvent, WorkflowSession, WorkflowSyncState
 
 _STATUS_REJECTED = "rejected"
 _STATUS_PARSED = "parsed"
-_STAGE1_PENDING_REVIEW = "pending_review"
-_STAGE1_APPROVED = "approved"
-_STAGE1_REJECTED = "rejected"
-_STAGE1_EDITED = "edited"
 
 ACTIVE_WORKFLOW_SESSION_DEDUPE_KEY = "active-upload-to-report"
 WORKFLOW_SYNC_STATE_MAX_AGE = timedelta(minutes=15)
@@ -87,9 +81,9 @@ _NEXT_ACTION_COPY: dict[WorkflowNextActionType, tuple[str, str]] = {
         "View processing",
         "Automation is processing source files; open the session timeline for progress.",
     ),
-    WorkflowNextActionType.REVIEW_REQUIRED: (
-        "Review required",
-        "Confirm the source or review item so trusted report preparation can continue.",
+    WorkflowNextActionType.OPEN_FILE: (
+        "Open the file",
+        "A file is not in the books yet. Its page says why.",
     ),
     WorkflowNextActionType.RESOLVE_BLOCKER: (
         "Resolve blocker",
@@ -176,7 +170,7 @@ def _deterministic_session_id(user_id: UUID) -> UUID:
 _DOMAIN_STAMP_SQL = text(
     """
     SELECT
-        coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') || ':' || coalesce(string_agg(status::text || ':' || coalesce(stage1_status::text, ''), ',' ORDER BY id), '') FROM statement_summaries WHERE user_id = :user_id), '')
+        coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') || ':' || coalesce(string_agg(status::text, ',' ORDER BY id), '') FROM statement_summaries WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') || ':' || coalesce(string_agg(original_filename, ',' ORDER BY id), '') FROM uploaded_documents WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') || ':' || coalesce(string_agg(name, ',' ORDER BY id), '') FROM accounts WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM journal_entries WHERE user_id = :user_id), '')
@@ -216,7 +210,7 @@ async def get_or_create_active_workflow_session(db: AsyncSession, *, user_id: UU
     session_defaults = {
         "status": WorkflowSessionStatus.ACTIVE,
         "title": "Upload-to-report session",
-        "summary": "Current upload, processing, review, and report-readiness work.",
+        "summary": "Current upload, processing and report-readiness work.",
     }
     inserted_id = (
         await db.execute(
@@ -565,23 +559,21 @@ async def _derive_workflow_inputs(
             ods_filenames.get(statement.uploaded_document_id) if statement.uploaded_document_id is not None else None
         ) or statement.file_hash
         uploaded_payloads.append(build_uploaded_statement_event_payload(statement, filename))
-        if statement.status == _STATUS_REJECTED and statement.stage1_status is None:
+        if statement.status == _STATUS_REJECTED:
             derived_payloads.append(build_statement_parsing_failed_event_payload(statement, filename))
-        if (
-            statement.status == _STATUS_PARSED and statement.stage1_status is None
-        ) or statement.stage1_status == _STAGE1_PENDING_REVIEW:
-            derived_payloads.append(build_review_required_event_payload(statement, filename))
-        elif statement.stage1_status == _STAGE1_REJECTED:
-            derived_payloads.append(build_review_rejected_event_payload(statement, filename))
-        elif statement.stage1_status in {_STAGE1_APPROVED, _STAGE1_EDITED}:
-            derived_payloads.append(build_review_completed_event_payload(statement, filename))
+        elif statement.status == _STATUS_PARSED:
+            derived_payloads.append(build_waiting_statement_event_payload(statement, filename))
 
     resolved_readiness = (
         await _current_package_readiness_dict(db, user_id=user_id, base_currency=base_currency)
         if package_readiness is None
         else package_readiness
     )
-    derived_payloads.extend(build_readiness_blocker_event_payload(b) for b in resolved_readiness.get("blockers", []))
+    derived_payloads.extend(
+        build_readiness_blocker_event_payload(b)
+        for b in resolved_readiness.get("blockers", [])
+        if b.get("severity") != "open"
+    )
     report_state_payload = build_report_state_event_payload(resolved_readiness)
     return (
         resolved_readiness,
@@ -879,7 +871,7 @@ def _merge_projection_in_memory(
             id=_deterministic_session_id(user_id),
             status=WorkflowSessionStatus.ACTIVE,
             title="Upload-to-report session",
-            summary="Current upload, processing, review, and report-readiness work.",
+            summary="Current upload, processing and report-readiness work.",
             started_at=now,
             last_event_at=None,
             source_count=0,
@@ -1004,7 +996,7 @@ def _assemble_status_response(
     elif action_required_count:
         primary_state = WorkflowPrimaryState.NEEDS_ACTION
         next_action = _next_action(
-            WorkflowNextActionType.REVIEW_REQUIRED,
+            WorkflowNextActionType.OPEN_FILE,
             count=action_required_count,
             href=action_href_fallback or "/upload",
         )

@@ -575,50 +575,6 @@ async def test_brokerage_position_snapshot_without_institution_persists_as_parse
     assert any("institution" in reason.lower() for reason in result.review_reasons)
 
 
-async def test_validate_balance_chain_reports_a_missing_opening_balance(db, test_user):
-    """#3112: missing opening_balance must not silently substitute Decimal('0') and pass validation."""
-    from datetime import date
-
-    from src.extraction.base.source_vocabulary import BankStatementStatus, TransactionDirection
-    from src.extraction.extension.statement_validation import (
-        validate_balance_chain,
-    )
-    from src.extraction.orm.layer2 import AtomicTransaction
-    from src.extraction.orm.statement_summary import StatementSummary
-
-    stmt = StatementSummary(
-        user_id=test_user.id,
-        file_hash=f"missing_open_{uuid4().hex[:8]}",
-        institution="DBS",
-        currency="SGD",
-        opening_balance=None,
-        closing_balance=Decimal("100.00"),
-        status=BankStatementStatus.PARSED,
-    )
-    db.add(stmt)
-    await db.flush()
-    txn = AtomicTransaction(
-        user_id=test_user.id,
-        txn_date=date(2025, 1, 15),
-        description="Salary",
-        amount=Decimal("100.00"),
-        direction=TransactionDirection.IN,
-        currency="SGD",
-        dedup_hash=f"missing_open_txn_{uuid4().hex[:8]}",
-        source_documents=[],
-    )
-    validation = await validate_balance_chain(
-        db, stmt.id, statement=stmt, transactions=[txn], include_previous_statement=False
-    )
-    assert (
-        validation["opening_balance"],
-        validation["opening_known"],
-        validation["opening_match"],
-        validation["closing_match"],
-        validation["balance_valid"],
-    ) == (None, False, False, False, False)
-
-
 @pytest.mark.no_db
 def test_reading_findings_guides_missing_institution_check():
     """#3167: pass-2 findings guide checking headers, footers, disclaimers, URLs, and logos when institution is missing."""

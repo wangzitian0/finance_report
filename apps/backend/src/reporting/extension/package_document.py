@@ -36,6 +36,7 @@ from src.extraction import (
     current_statement_disposition_policy_snapshot,
     extraction_trace_policy_registry,
     list_atomic_positions_for_user,
+    list_open_files,
     list_statement_contributions,
     statement_disposition_policy_for_user,
 )
@@ -303,23 +304,24 @@ def _statement_section_contribution(
 ) -> PackageSectionContribution[Any]:
     sections: list[PackageSectionId] = ["traceability_appendix"]
     result = c.source_result
-    if result is not None:
-        bound = as_of_date or end_date
-        current = c.effective_period_end is not None and c.effective_period_end <= bound
-        if current and (result.balances or result.transactions):
-            sections.append("balance_sheet")
-        if current and result.positions:
-            sections.extend(("balance_sheet", "investment_performance"))
-        overlaps = (
-            c.effective_period_start is not None
-            and c.effective_period_end is not None
-            and c.effective_period_start <= end_date
-            and c.effective_period_end >= start_date
-        )
-        if overlaps and any(start_date <= f.transaction_date <= min(end_date, bound) for f in result.transactions):
-            sections.extend(("cash_flow", "income_statement", "annualized_income_long_term"))
-    return _section_contribution(
-        "statement_source", tuple(dict.fromkeys(sections)), c, c.input_refs or (f"statement:{c.statement_id}",)
+    bound = as_of_date or end_date
+    current = c.effective_period_end <= bound
+    if current and (result.balances or result.transactions):
+        sections.append("balance_sheet")
+    if current and result.positions:
+        sections.extend(("balance_sheet", "investment_performance"))
+    overlaps = c.effective_period_start <= end_date and c.effective_period_end >= start_date
+    if overlaps and any(start_date <= f.transaction_date <= min(end_date, bound) for f in result.transactions):
+        sections.extend(("cash_flow", "income_statement", "annualized_income_long_term"))
+    # A file in the books is the source of its account.
+    return PackageSectionContribution(
+        contribution_type="statement_source",
+        section_ids=tuple(dict.fromkeys(sections)),
+        payload=c,
+        state="authoritative",
+        decision=c.decision,
+        input_refs=c.input_refs,
+        reason_code=None,
     )
 
 
@@ -355,14 +357,10 @@ def _valuation_section_contribution(c: Any) -> PackageSectionContribution[Any]:
 def _is_bank_statement_contribution(c: Any) -> bool:
     if c.contribution_type != "statement_source":
         return False
-    res = getattr(c.payload, "source_result", None)
-    if res is None:
-        return False
+    res = c.payload.source_result
     if res.source_type is StatementSourceType.BANK or res.evidence_type is StatementEvidenceType.TRANSACTION_LEDGER:
         return True
-    return res.source_type is StatementSourceType.BROKERAGE and bool(
-        getattr(res, "balances", None) or getattr(res, "transactions", None)
-    )
+    return res.source_type is StatementSourceType.BROKERAGE and bool(res.balances or res.transactions)
 
 
 def _cash_inputs_from_contributions(
@@ -374,44 +372,21 @@ def _cash_inputs_from_contributions(
     account_ids: set[UUID] = set()
     input_refs: set[str] = set()
     non_cash_statement_refs: set[str] = set()
-    has_unproven = False
     for c in contributions:
         if c.contribution_type != "statement_source":
             continue
-        if not _is_bank_statement_contribution(c):
-            if c.is_authoritative:
-                non_cash_statement_refs.update(c.input_refs)
-            continue
-        payload_ids = getattr(c.payload, "all_account_ids", None)
-        if payload_ids is None:
-            single_id = getattr(c.payload, "account_id", None)
-            payload_ids = (single_id,) if single_id is not None else ()
-        eligible_payload_ids = tuple(
-            aid for aid in payload_ids if aid is not None and (cash_eligible_ids is None or aid in cash_eligible_ids)
+        eligible = tuple(
+            aid for aid in c.payload.all_account_ids if cash_eligible_ids is None or aid in cash_eligible_ids
         )
-        if c.is_authoritative and payload_ids:
-            if eligible_payload_ids:
-                input_refs.update(c.input_refs)
-                account_ids.update(eligible_payload_ids)
-            else:
-                non_cash_statement_refs.update(c.input_refs)
-        else:
+        if _is_bank_statement_contribution(c) and eligible:
             input_refs.update(c.input_refs)
-            has_unproven = True
-    if has_unproven:
-        return PackageCashInputs(
-            account_ids=frozenset(account_ids),
-            input_refs=tuple(sorted(input_refs)),
-            reason_code="cash_balance_input_unproven",
-        )
+            account_ids.update(eligible)
+        else:
+            non_cash_statement_refs.update(c.input_refs)
     if account_ids:
         return PackageCashInputs(account_ids=frozenset(account_ids), input_refs=tuple(sorted(input_refs)))
     if non_cash_statement_refs and not has_unbacked_asset_cash_lines:
-        return PackageCashInputs(
-            account_ids=frozenset(),
-            input_refs=tuple(sorted(non_cash_statement_refs)),
-            reason_code=None,
-        )
+        return PackageCashInputs(account_ids=frozenset(), input_refs=tuple(sorted(non_cash_statement_refs)))
     return PackageCashInputs.missing()
 
 
@@ -439,9 +414,10 @@ def _blocker(
     label: str = "Package section invariant failed",
     count: int = 1,
     href: str = "/reports?tab=package",
+    severity: str = "blocking",
 ) -> PersonalReportPackageReadinessBlocker:
     return PersonalReportPackageReadinessBlocker(
-        code=code, label=label, severity="blocking", count=count, reason=reason, action_href=href
+        code=code, label=label, severity=severity, count=count, reason=reason, action_href=href
     )
 
 
@@ -486,6 +462,20 @@ async def _rows_to_confirm_blockers(
             count=len(payers),
             href="/audit",
         )
+    ]
+
+
+async def _open_file_items(db: AsyncSession, user_id: UUID, as_of: date) -> list[PersonalReportPackageReadinessBlocker]:
+    """What a file leaves open is said with a link to it. It does not block the report."""
+    return [
+        _blocker(
+            "file_left_open",
+            of.says,
+            label="Left open on a file",
+            href=f"/statements/{of.statement_id}",
+            severity="open",
+        )
+        for of in await list_open_files(db, user_id, as_of)
     ]
 
 
@@ -661,8 +651,8 @@ def _section_invariant_blockers(
         ),
         (
             bool(contributions) and not cash_inputs.is_complete,
-            cash_inputs.reason_code or "cash_balance_input_unproven",
-            "Cash balances require an authoritative bank-statement custody account input.",
+            cash_inputs.reason_code or "cash_balance_input_missing",
+            "Cash balances come from bank statements. Upload the statement of your bank account.",
             "Package section invariant failed",
             "/reports?tab=package",
         ),
@@ -684,14 +674,6 @@ def _section_invariant_blockers(
             inv.data_freshness.stale,
             "investment_market_data_stale",
             "The selected investment schedule uses stale market data.",
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-        (
-            bool(getattr(inv, "holdings", ()))
-            and not any(c.is_authoritative and "investment_performance" in c.section_ids for c in contributions),
-            "investment_contribution_missing",
-            "Investment holdings have no current authoritative source contribution.",
             "Package section invariant failed",
             "/reports?tab=package",
         ),
@@ -984,7 +966,11 @@ class PackageAssembler:
             input_manifest, unproven_refs = await self._input_manifest(db, user_id=user_id, contributions=contributions)
             coverage = PersonalReportPackageInputCoverage(
                 manifest_decision_count=len(input_manifest),
-                authoritative_input_count=sum(len(item.input_refs) for item in input_manifest),
+                # A file in the books counts also without a decision of its parse.
+                authoritative_input_count=len(
+                    {ref for item in input_manifest for ref in item.input_refs}
+                    | {ref for c in contributions if c.is_authoritative and c.decision is None for ref in c.input_refs}
+                ),
                 unproven_input_count=len(unproven_refs),
             )
             cum_raw, _ = await _aggregate_net_income_sql(db, user_id, currency, as_of_date)
@@ -1031,7 +1017,8 @@ class PackageAssembler:
                 )
                 + classification_blockers
                 + asset_type_blockers
-                + await _rows_to_confirm_blockers(db, user_id, as_of_date, resolved_base_currency),
+                + await _rows_to_confirm_blockers(db, user_id, as_of_date, resolved_base_currency)
+                + await _open_file_items(db, user_id, as_of_date),
             )
             return _PackageEvaluation(
                 contributions=contributions,
@@ -1068,8 +1055,6 @@ class PackageAssembler:
             if parent is None or parent.result is not TraceResult.AUTHORITATIVE:
                 raise ValueError("package input decision is missing or non-authoritative")
             parents.append(parent)
-        if not parents:
-            raise ValueError("trusted package requires at least one authoritative input decision")
         target = personal_report_package_target(
             snapshot_id=snapshot_id,
             context=context,
@@ -1120,8 +1105,9 @@ class PackageAssembler:
                     href="/audit",
                 )
             )
-        if blockers:
-            state, label, href = PersonalReportPackageReadinessState.BLOCKED, "Blocked", blockers[0].action_href
+        blocking = [b for b in blockers if b.severity == "blocking"]
+        if blocking:
+            state, label, href = PersonalReportPackageReadinessState.BLOCKED, "Blocked", blocking[0].action_href
         elif coverage.authoritative_input_count + coverage.unproven_input_count:
             state, label, href = PersonalReportPackageReadinessState.READY, "Ready", "/reports?tab=package"
         else:
@@ -1131,7 +1117,7 @@ class PackageAssembler:
             state=state,
             label=label,
             action_href=href,
-            blocking_count=sum(b.count for b in blockers),
+            blocking_count=sum(b.count for b in blocking),
             blockers=blockers,
             input_coverage=coverage,
         )
@@ -1448,10 +1434,10 @@ class PackageAssembler:
         by_decision: dict[UUID, list[PackageSectionContribution[Any]]] = defaultdict(list)
         unproven: set[str] = set()
         for contribution in contributions:
-            if contribution.is_authoritative and contribution.decision is not None:
-                by_decision[contribution.decision.decision_id].append(contribution)
-            else:
+            if not contribution.is_authoritative:
                 unproven.update(contribution.input_refs)
+            elif contribution.decision is not None:
+                by_decision[contribution.decision.decision_id].append(contribution)
         if not by_decision:
             return [], sorted(unproven)
         current_decisions = {

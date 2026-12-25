@@ -16,7 +16,7 @@ from src.book.extension import payers
 from src.config import settings
 from tests.integration.test_user_case_journeys import (
     _account,
-    _approve,
+    _in_the_books,
     _balances,
     _bank_csv,
     _get,
@@ -67,17 +67,9 @@ def model_places_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "enable_ai_classification", False)
 
 
-async def _approve_if_waiting(client: AsyncClient, statement: str) -> None:
-    """A statement that did not post by itself is approved the way the Approve button does."""
-    if (await _get(client, f"/statements/{statement}/review"))["status"] == "approved":
-        return
-    approved = await _approve(client, statement)
-    assert approved.status_code == 200, approved.text
-
-
 async def _post(client: AsyncClient, filename: str, content: bytes, institution: str, account: str) -> None:
     statement = await _upload(client, filename, content, institution, account_id=account)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
 
 
 async def _flows(client: AsyncClient) -> tuple[Decimal, Decimal, Decimal]:
@@ -96,7 +88,7 @@ async def test_a_first_upload_shows_a_report_without_a_click(client: AsyncClient
     )
 
     statement = await _upload(client, "jan.csv", export, "DBS")
-    assert len((await _get(client, f"/statements/{statement}/review"))["transactions"]) == 2
+    assert len((await _get(client, f"/statements/{statement}"))["transactions"]) == 2
 
     sheet = await _get(client, "/reports/balance-sheet")
     _must_show(Decimal(sheet["total_assets"]), Decimal("60.00"))
@@ -207,7 +199,7 @@ async def _upload_delete_and_upload_again(client: AsyncClient) -> None:
     first = await _upload(
         client, "a.csv", _bank_csv("2026-05-01", "2026-05-31", "5000.00", "4000.00", rows), "DBS", account_id=bank
     )
-    await _approve_if_waiting(client, first)
+    await _in_the_books(client, first)
     deleted = await client.delete(f"/statements/{first}")
     assert deleted.status_code == 204, deleted.text
 

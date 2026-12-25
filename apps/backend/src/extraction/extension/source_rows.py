@@ -16,8 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.extraction.base.shared_days import ListedRow, Listing
 from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.extension.brokerage_positions import broker_of
-from src.extraction.extension.custody_binding import custody_account_type_for_statement
-from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
+from src.extraction.extension.custody_binding import (
+    custody_account_type_for_statement,
+    resolve_secondary_currency_custody_account,
+)
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.source_row import SourceRow

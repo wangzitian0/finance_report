@@ -194,13 +194,3 @@ async def create_statement_with_bank(
     bank = await create_statement_account(db, user_id, bank_name or f"Bank {file_hash}")
     statement = await add_statement(db, user_id, file_hash, confidence=confidence, account_id=bank.id, closing=closing)
     return statement, bank
-
-
-async def approve_reviewed(client, statement_id, body: dict | None = None):
-    """Approve as the review page does: name the extraction result that the review shows (#3025)."""
-    review = await client.get(f"/statements/{statement_id}/review")
-    digest = review.json().get("source_result_digest") if review.status_code == 200 else None
-    payload = dict(body or {})
-    if digest:
-        payload.setdefault("expected_source_result_digest", digest)
-    return await client.post(f"/statements/{statement_id}/approvals", json=payload)

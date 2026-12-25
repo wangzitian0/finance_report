@@ -40,8 +40,8 @@ describe("Parsing attempts & Run again", () => {
     eq(screen.queryAllByText(/SECRET-KEYWORD/).filter((e) => e.tagName !== "TEXTAREA"), []);
   });
 
-  it("reject, maxLength, approved", () =>
-    F.runRejectChecks(api, P, <ConfirmDialog isOpen title="T" message="M" onConfirm={vi.fn()} onCancel={vi.fn()} />, showToastMock, ApiError));
+  it("maxLength, and a file in the books is read again", () =>
+    F.runBooksChecks(api, P, <ConfirmDialog isOpen title="T" message="M" onConfirm={vi.fn()} onCancel={vi.fn()} />));
 });
 
 describe("Classify again on statement page", () => {
@@ -78,13 +78,13 @@ describe("Classify again on statement page", () => {
     F.isNull(screen.queryByText(/SECRET-NOTE-TEXT/, { selector: "[role=alert]" }));
   });
 
-  it("reads a proven file again until its approval shows, while the model is still asked", async () => {
+  it("reads a file again until the books show it, while the model is still asked", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     // The approval comes just after the classify run starts, and the run goes on while the model is asked.
     m({ status: () => (callsOf(api, OP.STMT).length > 1 ? "approved" : "parsed"), active_run_kind: "classify", runs: () => R.clsRunning });
     await see(/Classifying transactions/);
     await act(async () => { await vi.advanceTimersByTimeAsync(PARSING_POLL_MS); });
-    await see("approved");
+    await see("In the books");
     await see(/Classifying transactions/);
   });
 

@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import BankStatementStatus, DocumentType, Stage1Status
+from src.extraction import BankStatementStatus, DocumentType
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import create_access_token
@@ -125,11 +125,11 @@ async def test_workflow_contract_and_routes() -> None:
     model = WorkflowStatusResponse(
         primary_state=WorkflowPrimaryState.NEEDS_ACTION,
         next_action={
-            "type": WorkflowNextActionType.REVIEW_REQUIRED,
+            "type": WorkflowNextActionType.OPEN_FILE,
             "count": 2,
-            "href": "/review?source=events",
-            "label": "Review required",
-            "summary": "Confirm source records before reporting.",
+            "href": "/upload?source=events",
+            "label": "Open the file",
+            "summary": "A file is not in the books yet.",
         },
         report_readiness={"state": WorkflowReportReadinessState.BLOCKED, "blocking_count": 1, "href": "/reports"},
         event_counts={"unread": 4, "action_required": 2, "blocked": 1},
@@ -137,11 +137,11 @@ async def test_workflow_contract_and_routes() -> None:
     assert model.model_dump(mode="json") == {
         "primary_state": "needs_action",
         "next_action": {
-            "type": "review_required",
+            "type": "open_file",
             "count": 2,
-            "href": "/review?source=events",
-            "label": "Review required",
-            "summary": "Confirm source records before reporting.",
+            "href": "/upload?source=events",
+            "label": "Open the file",
+            "summary": "A file is not in the books yet.",
         },
         "report_readiness": {"state": "blocked", "blocking_count": 1, "href": "/reports"},
         "event_counts": {"unread": 4, "action_required": 2, "blocked": 1},
@@ -208,12 +208,12 @@ async def test_workflow_status_endpoint_returns_priority_summaries(
         (
             WorkflowEventFamily.REVIEW_REQUIRED,
             WorkflowEventSeverity.ACTION_REQUIRED,
-            "/review?source=events",
-            "Review required",
+            "/upload?source=events",
+            "File not in the books",
             "needs_action",
-            "review_required",
-            "Review required",
-            "Confirm the source or review item so trusted report preparation can continue.",
+            "open_file",
+            "Open the file",
+            "A file is not in the books yet. Its page says why.",
             {"unread": 2, "action_required": 1, "blocked": 0},
         ),
         (
@@ -318,7 +318,6 @@ async def test_workflow_status_consumes_package_readiness_fact_source(
         opening_balance=Decimal("0.00"),
         closing_balance=Decimal("0.00"),
         status=BankStatementStatus.APPROVED,
-        stage1_status=Stage1Status.APPROVED,
         balance_validated=True,
         created_at=datetime(2026, 5, 1, tzinfo=UTC),
         updated_at=datetime(2026, 5, 1, tzinfo=UTC),
@@ -353,7 +352,6 @@ async def test_workflow_status_consumes_package_readiness_fact_source(
         file_hash=uuid4().hex,
         institution="Workflow Blocker Bank",
         status=BankStatementStatus.REJECTED,
-        stage1_status=Stage1Status.PENDING_REVIEW,
         balance_validated=False,
         validation_error="Closing balance mismatch",
     )
@@ -362,11 +360,11 @@ async def test_workflow_status_consumes_package_readiness_fact_source(
     assert (blocked["primary_state"], blocked["next_action"], blocked["report_readiness"], blocked["event_counts"]) == (
         "needs_action",
         _next_action(
-            "review_required",
+            "open_file",
             count=1,
             href=f"/statements/{blocked_stmt.id}",
-            label="Review required",
-            summary="Confirm the source or review item so trusted report preparation can continue.",
+            label="Open the file",
+            summary="A file is not in the books yet. Its page says why.",
         ),
         {"state": "none", "blocking_count": 0, "href": "/reports?tab=package"},
         {"unread": 2, "action_required": 1, "blocked": 0},

@@ -8,7 +8,7 @@ import pytest
 from common.testing import money_amount
 
 from tests.e2e._journey_helpers import (
-    approved_holdings,
+    booked_holdings,
     PARSING_TIMEOUT_MS,
     e2e_tls_verify,
     get_json,
@@ -162,7 +162,7 @@ async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_p
             ]
             holdings = []
             for st in parsed:
-                holdings = await approved_holdings(client, st["id"], base_url=app_url)
+                holdings = await booked_holdings(client, st["id"], base_url=app_url)
             imported_positions = Decimal(len(holdings))
             assert all(
                 money_amount(h["market_value"]) > Decimal("0.00") and Decimal(str(h["quantity"])) > Decimal("0")

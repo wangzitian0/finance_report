@@ -23,7 +23,8 @@ from tests.integration.test_core_journeys_books import (
     model_places_nothing as model_places_nothing,
 )
 from tests.integration.test_user_case_journeys import (
-    _approve,
+    _get,
+    _in_the_books,
     _balances,
     _bank_csv,
     _income,
@@ -57,11 +58,6 @@ async def _put(client: AsyncClient, file: tuple[str, int]) -> str:
     return await _upload(client, f"{account}-{month}.csv", _bank_csv(start, end, opening, closing, rows), "DBS")
 
 
-async def _take(client: AsyncClient, statement: str) -> None:
-    approved = await _approve(client, statement, create_account_if_missing=True)
-    assert approved.status_code == 200, approved.text
-
-
 async def _assert_two_accounts(client: AsyncClient) -> None:
     held = {name: amount for name, amount in (await _balances(client)).items() if name.startswith("DBS")}
     assert sorted(held.values()) == [Decimal("2600.00"), Decimal("8509.00")], held
@@ -71,10 +67,10 @@ async def _assert_two_accounts(client: AsyncClient) -> None:
 
 @pytest.mark.parametrize("order", [BY_MONTH, BY_ACCOUNT, MIXED], ids=["by-month", "by-account", "mixed"])
 async def test_a_pile_of_files_lands_in_two_accounts(client: AsyncClient, order: list[int]) -> None:
-    """Every file is uploaded before the first one is approved."""
+    """Every file is uploaded before the first one is looked at."""
     statements = [await _put(client, FILES[number]) for number in order]
     for statement in statements:
-        await _take(client, statement)
+        await _in_the_books(client, statement)
 
     await _assert_two_accounts(client)
 
@@ -82,7 +78,7 @@ async def test_a_pile_of_files_lands_in_two_accounts(client: AsyncClient, order:
 @pytest.mark.parametrize("order", [BY_MONTH, BY_ACCOUNT], ids=["by-month", "by-account"])
 async def test_files_that_come_one_at_a_time_land_in_two_accounts(client: AsyncClient, order: list[int]) -> None:
     for number in order:
-        await _take(client, await _put(client, FILES[number]))
+        await _in_the_books(client, await _put(client, FILES[number]))
 
     await _assert_two_accounts(client)
 
@@ -90,7 +86,7 @@ async def test_files_that_come_one_at_a_time_land_in_two_accounts(client: AsyncC
 async def test_a_missing_month_stays_in_the_only_account(client: AsyncClient) -> None:
     """Nothing says that March is of another account. The gap entry shows what February would have explained."""
     for number in (0, 2):
-        await _take(client, await _put(client, FILES[number]))
+        await _in_the_books(client, await _put(client, FILES[number]))
 
     held = {name: amount for name, amount in (await _balances(client)).items() if name.startswith("DBS")}
     assert held == {"DBS": Decimal("2600.00")}
@@ -98,14 +94,14 @@ async def test_a_missing_month_stays_in_the_only_account(client: AsyncClient) ->
 
 async def test_a_file_that_may_be_of_two_accounts_waits_for_the_person(client: AsyncClient) -> None:
     for number in (0, 3):
-        await _take(client, await _put(client, FILES[number]))
+        await _in_the_books(client, await _put(client, FILES[number]))
     later = _bank_csv("2026-05-01", "2026-05-31", "70.00", "60.00", [("2026-05-02", "KOPI", "10.00", "")])
     statement = await _upload(client, "may.csv", later, "DBS")
 
-    asked = await _approve(client, statement, create_account_if_missing=True)
+    waits = await _get(client, f"/statements/{statement}")
 
-    assert asked.status_code == 400, asked.text
-    assert "more than one of your DBS accounts" in asked.json()["detail"]
+    assert waits["status"] == "parsed"
+    assert "more than one of your DBS accounts" in waits["validation_error"]
 
 
 def _with_number(content: bytes, line: str) -> bytes:
@@ -128,9 +124,9 @@ async def test_the_line_above_the_table_names_the_account(client: AsyncClient) -
     """May of the savings account goes on with nothing, but its file says whose it is."""
     for account, month in (("current", 0), ("savings", 0), ("current", 1), ("savings", 1)):
         content = _with_number(_file(account, month), NUMBERS[account])
-        await _take(client, await _upload(client, f"{account}-{month}.csv", content, "DBS"))
+        await _in_the_books(client, await _upload(client, f"{account}-{month}.csv", content, "DBS"))
     later = _bank_csv("2026-05-01", "2026-05-31", "70.00", "60.00", [("2026-05-02", "KOPI", "10.00", "")])
-    await _take(client, await _upload(client, "may.csv", _with_number(later, NUMBERS["savings"]), "DBS"))
+    await _in_the_books(client, await _upload(client, "may.csv", _with_number(later, NUMBERS["savings"]), "DBS"))
 
     held = {name: amount for name, amount in (await _balances(client)).items() if name.startswith("DBS")}
     assert held == {"DBS ••6789": Decimal("3500.00"), "DBS ••4321": Decimal("60.00")}
@@ -145,7 +141,7 @@ async def test_a_file_with_a_number_goes_on_with_the_account_of_files_without(
         content = _file("current", month)
         if month == numbered:
             content = _with_number(content, NUMBERS["current"])
-        await _take(client, await _upload(client, f"{month}.csv", content, "DBS"))
+        await _in_the_books(client, await _upload(client, f"{month}.csv", content, "DBS"))
 
     held = {name: amount for name, amount in (await _balances(client)).items() if name.startswith("DBS")}
     assert list(held.values()) == [Decimal("2600.00")], held
@@ -156,6 +152,6 @@ async def test_a_file_without_a_number_is_not_put_into_the_only_numbered_account
         content = _file(account, month)
         if account == "current":
             content = _with_number(content, NUMBERS["current"])
-        await _take(client, await _upload(client, f"{account}-{month}.csv", content, "DBS"))
+        await _in_the_books(client, await _upload(client, f"{account}-{month}.csv", content, "DBS"))
 
     await _assert_two_accounts(client)

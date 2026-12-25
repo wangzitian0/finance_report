@@ -15,13 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.pricing.orm.market_data import FxRate
 from tests.integration.test_core_journeys_books import (
-    _approve_if_waiting,
     _flows,
     _post,
     model_names_rows as model_names_rows,
     model_places_nothing as model_places_nothing,
 )
 from tests.integration.test_user_case_journeys import (
+    _in_the_books,
     _account,
     _balances,
     _bank_csv,
@@ -109,7 +109,7 @@ async def test_a_deleted_statement_takes_its_side_of_the_transfer_with_it_and_br
     received = await _upload(
         client, "ocbc.csv", _bank_csv(*MARCH, "200.00", "700.00", [RECEIVED]), "OCBC", account_id=ocbc
     )
-    await _approve_if_waiting(client, received)
+    await _in_the_books(client, received)
     await has("1200.00")
 
     for again in ("2026-03-30", "2026-03-29"):
@@ -119,7 +119,7 @@ async def test_a_deleted_statement_takes_its_side_of_the_transfer_with_it_and_br
 
         export = _bank_csv("2026-03-01", again, "200.00", "700.00", [RECEIVED])
         received = await _upload(client, f"ocbc-{again}.csv", export, "OCBC", account_id=ocbc)
-        await _approve_if_waiting(client, received)
+        await _in_the_books(client, received)
         await has("1200.00")
         assert await _in_transit(client) == Decimal("0.00")
 
@@ -177,7 +177,7 @@ async def test_an_exchange_whose_one_side_comes_back_is_an_exchange(
 
     for export in (dollars, dollars.replace(b"\n", b"\r\n")):
         statement = await _upload(client, "citi.csv", export, "Citi", account_id=opened.json()["id"])
-        await _approve_if_waiting(client, statement)
+        await _in_the_books(client, statement)
         assert await _flows(client) == _money("0.00", "5.00", "-5.00")
         assert await _in_transit(client) == Decimal("0.00")
         assert (await client.delete(f"/statements/{statement}")).status_code == 204
@@ -249,7 +249,7 @@ async def test_a_person_who_says_it_is_a_transfer_keeps_it_out_of_spending(
     dbs = await _account(client, "DBS Savings", "ASSET")
     wire = ("2026-03-20", "WIRE TO SOMEONE", "70.00", "")
     statement = await _upload(client, "dbs.csv", _bank_csv(*MARCH, "1000.00", "930.00", [wire]), "DBS", account_id=dbs)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
     assert await _flows(client) == _money("500.00", "70.00", "430.00")
 
     await _say(client, statement, "WIRE TO SOMEONE", "TRANSFER")
@@ -272,7 +272,7 @@ async def test_a_person_who_calls_a_row_other_spending_keeps_it_spent(client: As
     cheque = ("2026-03-05", "CHEQUE 000123", "500.00", "")
     export = _bank_csv(*MARCH, "1000.00", "500.00", [cheque])
     statement = await _upload(client, "dbs.csv", export, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
     assert await _flows(client) == _money("0.00", "0.00", "0.00")
 
     await _say(client, statement, "CHEQUE 000123", "OTHER_EXPENSE")
@@ -303,7 +303,7 @@ async def test_a_default_that_nobody_chose_still_meets_its_other_side_after_a_ne
     dbs = await _account(client, "DBS Savings", "ASSET")
     export = _bank_csv(*MARCH, "1000.00", "500.00", [SENT])
     statement = await _upload(client, "dbs.csv", export, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
     assert await _flows(client) == _money("0.00", "0.00", "0.00")
 
     assert (await client.delete(f"/statements/{statement}")).status_code == 204
@@ -323,7 +323,7 @@ async def test_another_base_currency_does_not_keep_what_a_deleted_statement_said
     dbs = await _account(client, "DBS Savings", "ASSET")
     wire = _bank_csv(*MARCH, "1000.00", "930.00", [("2026-03-20", "WIRE TO SOMEONE", "70.00", "")])
     statement = await _upload(client, "dbs.csv", wire, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
     assert await _flows(client) == _money("0.00", "110.00", "-110.00")
 
     async def report_in(currency: str, answer: int = 200) -> None:
@@ -407,7 +407,7 @@ async def test_a_person_can_name_the_card_after_they_called_the_payment_other_sp
     await _post(client, "bill.csv", _bank_csv("2026-04-01", "2026-04-30", "200.00", "0.00", listed), "Citi", card)
     export = _bank_csv("2026-04-01", "2026-04-30", "1000.00", "800.00", [("2026-04-02", "CITI BILL", "200.00", "")])
     bank = await _upload(client, "bank.csv", export, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, bank)
+    await _in_the_books(client, bank)
 
     await _say(client, bank, "CITI BILL", "OTHER_EXPENSE")
     assert await _flows(client) == _money("200.00", "200.00", "0.00")
@@ -451,7 +451,7 @@ async def test_a_payment_on_a_card_that_the_person_named_is_booked_once(
     async def upload_bill(text: str) -> str:
         bill = _bank_csv("2026-04-01", "2026-04-30", "200.00", "0.00", [("2026-04-07", text, "", "200.00")])
         statement = await _upload(client, "card.csv", bill, "Citi", account_id=card)
-        await _approve_if_waiting(client, statement)
+        await _in_the_books(client, statement)
         return statement
 
     async def pay_the_named_card() -> None:

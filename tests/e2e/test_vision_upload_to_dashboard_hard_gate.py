@@ -48,7 +48,6 @@ async def test_statement_upload_to_dashboard_vision_hard_gate(
     await expect(page.get_by_test_id("statement-validation-warning")).to_contain_text(
         "This file prints no opening and closing balance", timeout=25000
     )
-    await expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
 
     je_payload = await (await page.request.get(get_url("/api/journal-entries?status_filter=posted&limit=20"))).json()
     assert je_payload["total"] > 0

@@ -86,11 +86,16 @@ export function allocationClassLabel(value: string): string {
     return humanizeIdentifier(value);
 }
 
-/** Parse-confidence tier label for a 0-100 score. */
-export function confidenceLabel(score: number): string {
-    if (score >= 85) return "Good";
-    if (score >= 60) return "Fair — review advised";
-    return "Low — review required";
+/** The state of a file in plain words. */
+export function statementStatus(status: string, accountId?: string | null): { label: string; variant: "success" | "error" | "warning" | "muted" } {
+    switch (status) {
+        case "approved": return { label: "In the books", variant: "success" };
+        case "rejected": return { label: "Could not be read", variant: "error" };
+        case "parsed": return { label: accountId ? "Not in the books" : "Which account is it?", variant: "warning" };
+        case "parsing":
+        case "uploaded": return { label: "Being read", variant: "muted" };
+        default: return { label: status, variant: "muted" };
+    }
 }
 
 export const PARSING_POLL_MS = 3000;

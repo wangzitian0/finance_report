@@ -1,7 +1,7 @@
 # AI Financial Advisor
 The AI Financial Advisor helps you interpret reports, spot trends, and answer finance-related questions based on your posted data. It is strictly read-only and cannot create, edit, or delete ledger entries.
 ## Where to Access
-- **Chat page**: `/chat` - **Floating widget**: Available on dashboard and report pages - **Report shortcuts**: "AI Interpretation" buttons on balance sheet, income statement, and cash flow pages - **A row of a statement**: "Ask AI Assistant" in the review of the row
+- **Chat page**: `/chat` - **Floating widget**: Available on dashboard and report pages - **Report shortcuts**: "AI Interpretation" buttons on balance sheet, income statement, and cash flow pages - **A row of a statement**: "Ask AI Assistant" in the list of rows
 ## What It Can Do
 - Summarize balance sheet and income statement insights - Explain expense trends and category changes - Say how much money still has no category - Provide high-level budgeting recommendations
 ## What It Declines

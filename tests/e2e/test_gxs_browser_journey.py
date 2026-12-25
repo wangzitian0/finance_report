@@ -80,7 +80,7 @@ async def test_gxs_browser_upload_to_saved_package(
     for text, category in CATEGORIES.items():
         for choice in await books.get_by_label(f"Category of {text}", exact=True).all():
             await expect(choice).to_have_value(category)
-    record_property("browser_economic_review_decisions", len(CATEGORIES))
+    record_property("browser_category_choices", len(CATEGORIES))
 
     entries_resp = await page.request.get(get_url("/api/journal-entries?limit=100"))
     assert entries_resp.status == 200
@@ -114,9 +114,9 @@ async def test_gxs_browser_upload_to_saved_package(
     )
     assert all(item["decision_id"] for item in document["input_manifest"])
     manifest_refs = {ref for item in document["input_manifest"] for ref in item["input_refs"]}
-    source_review_resp = await page.request.get(get_url(f"/api/statements/{statement_id}/review"))
-    assert source_review_resp.status == 200
-    source_review = await source_review_resp.json()
+    source_resp = await page.request.get(get_url(f"/api/statements/{statement_id}"))
+    assert source_resp.status == 200
+    booked_source = await source_resp.json()
     source_manifest = [
         item
         for item in document["input_manifest"]
@@ -125,8 +125,7 @@ async def test_gxs_browser_upload_to_saved_package(
     assert (
         len(source_manifest) == 1
         and source_manifest[0]["target_kind"] == "statement_extraction_result"
-        and source_manifest[0]["target_version"] == source_review["source_result_digest"]
-        and f"account:{source_review['account_id']}" in manifest_refs
+        and f"account:{booked_source['account_id']}" in manifest_refs
         and any(r.startswith("source_document:") for r in source_manifest[0]["input_refs"])
     )
     snaps_list_resp = await page.request.get(get_url("/api/reports/package/snapshots"))

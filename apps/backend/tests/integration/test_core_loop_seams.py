@@ -172,7 +172,7 @@ async def test_seam3_review_endpoint_reports_unverifiable_text_layer_on_read_err
     db.add(statement)
     await db.commit()
 
-    review_resp = await client.get(f"/statements/{statement.id}/review")
+    review_resp = await client.get(f"/statements/{statement.id}")
     assert review_resp.status_code == 200, review_resp.text
     assert "UNVERIFIABLE_TEXT_LAYER" in review_resp.json()["issue_codes"]
 

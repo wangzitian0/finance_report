@@ -138,7 +138,7 @@ describe("BalanceSheetPage", () => {
           primary_category: "UNPOSTED_DRAFT",
           confidence: 0.9,
           suggested_action:
-            "Review 2 pending statement(s) before trusting balance sheet.",
+            "2 file(s) are not in the books. Each says why on its page.",
           details: {},
         });
       }
@@ -154,7 +154,7 @@ describe("BalanceSheetPage", () => {
     expect(await screen.findByText("UNPOSTED_DRAFT")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Review 2 pending statement(s) before trusting balance sheet.",
+        "2 file(s) are not in the books. Each says why on its page.",
       ),
     ).toBeInTheDocument();
   });

@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any, Protocol
 from uuid import UUID
 
+from src.audit.money import CurrencyBalances
 from src.extraction.base.source_vocabulary import AssetType, BankStatementStatus, TransactionDirection
 
 
@@ -113,15 +114,16 @@ class StatementSummaryView(Protocol):
     closing_balance: Decimal | None
     manual_opening_balance: Decimal | None
     status: BankStatementStatus
-    stage1_status: Any
-    stage1_reviewed_at: datetime | None
-    stage1_conflicts_resolved_at: datetime | None
     confidence_score: int | None
     balance_validated: bool | None
     validation_error: str | None
     extraction_metadata: dict[str, Any] | None
     created_at: datetime
     updated_at: datetime
+
+    def effective_opening_balance(self) -> Decimal | None: ...
+
+    def typed_currency_balances(self) -> CurrencyBalances: ...
 
 
 __all__ = [

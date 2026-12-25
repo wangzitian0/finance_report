@@ -396,8 +396,12 @@ def test_screens_offer_exactly_the_natures_a_person_can_set() -> None:
     """#3508: the frontend's nature choices are the backend vocabulary, per account type, without the system ones."""
     from src.ledger.base.nature import ACCOUNT_TYPE_BY_NATURE, SYSTEM_ONLY_NATURES
 
-    source = (ROOT / "apps/frontend/src/lib/accountNature.ts").read_text(encoding="utf-8")
-    offered = dict(re.findall(r'^  (\w+): \{ type: "([A-Z]+)", label: ', source, re.MULTILINE))
+    source = (ROOT / "apps/frontend/src/lib/accountNature.ts").read_text(
+        encoding="utf-8"
+    )
+    offered = dict(
+        re.findall(r'^  (\w+): \{ type: "([A-Z]+)", label: ', source, re.MULTILINE)
+    )
     system_block = source.split("const SYSTEM_NATURES", 1)[1].split("};", 1)[0]
     system = set(re.findall(r'^  (\w+): "', system_block, re.MULTILINE))
 

@@ -194,8 +194,8 @@ async def test_compute_personal_data_quality_temporal_gap_and_pending_and_no_stm
 
     res_may = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 5, 31), currency="SGD")
     assert next(b for b in res_may.timeline if b.month == "2026-05").status == "PENDING_PROCESSING"
-    rev = [a for a in res_may.action_items if a.action_type == "REVIEW_STATEMENT"]
-    assert len(rev) == 1 and "Review 1 Pending Statement" in rev[0].title and rev[0].action_url == "/upload"
+    waiting = [a for a in res_may.action_items if a.action_type == "OPEN_FILE"]
+    assert len(waiting) == 1 and "1 File(s) Not in the Books" in waiting[0].title and waiting[0].action_url == "/upload"
 
 
 async def test_compute_personal_data_quality_ledger_entries_without_statements_is_not_100(
@@ -284,7 +284,7 @@ async def test_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
         Decimal("0"),
     )
     act_types = [a.action_type for a in res_pend.action_items]
-    assert "REVIEW_STATEMENT" in act_types and "RECONCILE_TRANSACTIONS" not in act_types
+    assert "OPEN_FILE" in act_types and "RECONCILE_TRANSACTIONS" not in act_types
 
 
 async def test_reporting_2832_2_zero_change_gap_verified_and_material_gaps_ranked_by_delta(

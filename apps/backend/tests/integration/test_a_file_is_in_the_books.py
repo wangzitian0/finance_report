@@ -18,6 +18,8 @@ from src.llm import ModelCallFailed, ModelFailureKind
 from src.old_books import convert_old_books
 from src.pricing.orm.market_data import FxRate
 from tests._support.fake_llm import install_fake_model
+from tests.integration.test_broker_holdings import MARCH, _holding
+from tests.integration.test_broker_holdings import _file as _broker_file
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
 from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _upload
 
@@ -316,3 +318,98 @@ async def test_a_file_is_removed_while_an_earlier_one_that_does_not_add_up_opens
 
     assert removed.status_code == 204, removed.text
     assert (await _balances(client))["DBS Savings"] == Decimal("400.00")
+
+
+THREE_MONTHS = [
+    _file([PAY, SHOP]),
+    _file(
+        [_row("2026-04-09", "GROCER", "100.00", "OUT")],
+        period_start="2026-04-01",
+        period_end="2026-04-30",
+        opening_balance="1400.00",
+        closing_balance="1300.00",
+    ),
+    _file(
+        [_row("2026-05-05", "PAY ACME", "500.00", "IN")],
+        period_start="2026-05-01",
+        period_end="2026-05-31",
+        opening_balance="1300.00",
+        closing_balance="1800.00",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("removed", "opens", "at_month_ends", "salary", "groceries"),
+    [
+        (0, ("2026-04-01", "1400.00"), ["0.00", "1300.00", "1800.00"], "500.00", "100.00"),
+        (1, ("2026-03-01", "1000.00"), ["1400.00", "1400.00", "1800.00"], "1000.00", "100.00"),
+        (2, ("2026-03-01", "1000.00"), ["1400.00", "1300.00", "1300.00"], "500.00", "200.00"),
+    ],
+    ids=["first", "middle", "last"],
+)
+async def test_removing_one_file_of_three_keeps_what_the_others_print(
+    client, upload, removed, opens, at_month_ends, salary, groceries
+):
+    statements = [await upload(month) for month in THREE_MONTHS]
+
+    assert (await client.delete(f"/statements/{statements[removed]}")).status_code == 204
+
+    entries = (await _get(client, "/journal-entries?limit=100"))["items"]
+    assert [
+        (entry["entry_date"], entry["lines"][0]["amount"]) for entry in entries if entry["memo"] == "Opening balance"
+    ] == [opens]
+    sheets = [
+        await _get(client, f"/reports/balance-sheet?as_of_date={day}&currency=SGD")
+        for day in ("2026-03-31", "2026-04-30", "2026-05-31")
+    ]
+    assert [sheet["total_assets"] for sheet in sheets] == at_month_ends
+    assert await _lines(client) == {"Income - Salary": salary, "Expense - Groceries": groceries}
+
+
+async def test_a_person_says_the_account_and_the_books_follow(client, upload):
+    """A file waits for its account, and is in the books once it is said. It can be said again later."""
+    accounts = [await _account(client, name, "ASSET") for name in ("DBS Savings", "DBS Joint")]
+    statement = await upload(_file([PAY, SHOP], account_last4=None))
+    assert await _page(client, statement) == (
+        "parsed",
+        "The file does not state its account number, and it may be of more than one of your DBS accounts. "
+        "Say which account it is of.",
+    )
+
+    async def held() -> list[Decimal]:
+        balances = await _balances(client)
+        return [balances.get(name, Decimal("0")) for name in ("DBS Savings", "DBS Joint")]
+
+    for account, now_holds in zip(accounts, (["1400.00", "0"], ["0", "1400.00"]), strict=True):
+        said = await client.patch(f"/statements/{statement}", json={"account_id": account})
+        assert said.status_code == 200, said.text
+        assert (said.json()["status"], said.json()["account_id"]) == ("approved", account)
+        assert await held() == [Decimal(amount) for amount in now_holds]
+        assert await _lines(client) == {"Income - Salary": "500.00", "Expense - Groceries": "100.00"}
+
+
+BROKER = {**_broker_file(MARCH, _holding("NVDA", "50", "6000.00")), "institution": "Moomoo"}
+
+
+@pytest.mark.parametrize(
+    ("payload", "left_open"),
+    [
+        (_file([PAY, SHOP]), None),
+        (_file([PAY, MISREAD]), "march.pdf leaves SGD 1000.00 open: its rows do not lead to the printed closing."),
+        (_file([PAY, SHOP], opening_balance=None, closing_balance=None), "march.pdf prints no balance."),
+        pytest.param(BROKER, None, marks=pytest.mark.no_ledger_journey(reason="A broker file books no entry")),
+    ],
+    ids=["adds-up", "does-not-add-up", "prints-no-balance", "broker-only"],
+)
+async def test_the_box_of_the_reports_names_what_a_file_leaves_open(client, upload, payload, left_open):
+    statement = await upload(payload)
+
+    package = await _get(client, "/reports/package?start_date=2026-01-01&end_date=2026-12-31&currency=SGD")
+    items = package["readiness"]["blockers"]
+
+    assert [
+        (item["reason"], item["action_href"], item["severity"]) for item in items if item["severity"] == "open"
+    ] == ([(left_open, f"/statements/{statement}", "open")] if left_open else [])
+    # Nothing is asked that only proved an approval.
+    assert not {"cash_balance_input_unproven", "unproven_package_input"} & {item["code"] for item in items}

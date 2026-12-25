@@ -49,7 +49,7 @@ class QualityActionItem(BaseModel):
     score_boost: int
     action_type: Literal[
         "UPLOAD_STATEMENT",
-        "REVIEW_STATEMENT",
+        "OPEN_FILE",
         "CATEGORIZE_TRANSACTIONS",
         "RESOLVE_EQUATION",
         "RESOLVE_FX_RATE",

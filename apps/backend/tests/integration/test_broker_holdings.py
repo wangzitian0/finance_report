@@ -173,7 +173,7 @@ async def test_a_holding_that_cannot_be_stored_is_named_and_the_others_are_held(
 
     # What can be stored is held. The file says what was left out.
     assert await _held(client) == {"VOO": "10200.00"}
-    review = await _get(client, f"/statements/{statement}/review")
+    review = await _get(client, f"/statements/{statement}")
     assert "'NVDA' was left out" in review["validation_error"]
 
 
@@ -181,7 +181,7 @@ async def test_a_broker_file_whose_rows_do_not_lead_to_its_printed_closing_is_bo
     rows = [_row("2026-03-04", "CASH DIVIDEND", "185.50", "IN")]
     holding = _holding("VOO", "20", "10200.00")
     statement = await upload(_file(MARCH, holding, opening="10000.00", closing="10500.00", rows=rows))
-    review = await _get(client, f"/statements/{statement}/review")
+    review = await _get(client, f"/statements/{statement}")
 
     assert review["status"] == "approved"
     # The holdings and the row are in. No printed balance is.
@@ -202,7 +202,7 @@ async def test_a_file_with_another_refused_balance_approves_itself(client, uploa
     statement = await upload(_file(MARCH, _holding("VOO", "20", "10200.00"), **printed))
 
     assert (await _held(client), await _total(client)) == ({"VOO": "10200.00"}, "10200.00")
-    assert why in (await _get(client, f"/statements/{statement}/review"))["validation_error"]
+    assert why in (await _get(client, f"/statements/{statement}"))["validation_error"]
 
 
 async def test_a_typed_trade_on_the_brokers_account_does_not_disappear_with_the_next_list(client, upload):

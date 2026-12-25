@@ -23,7 +23,7 @@ from src.extraction.base.result import (
     StatementSourceType,
 )
 from src.extraction.extension.extraction_trace import build_extraction_trace_records, extraction_trace_policy_registry
-from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
+from src.extraction.extension.statement_results import persist_statement_extraction_result
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
@@ -36,14 +36,11 @@ from src.workflow import (
     stored_package_readiness,
 )
 from src.workflow.extension.events import ensure_workflow_events_synced
-from tests.factories import JournalEntryFactory, UserFactory, seed_parsed_statement
+from tests.factories import AccountFactory, JournalEntryFactory, UserFactory, seed_parsed_statement
 from tests.query_budget import capture_sql
 
 pytestmark = pytest.mark.asyncio
 _WRITE_PREFIXES = ("INSERT", "UPDATE", "DELETE")
-APPROVE_SMALL_ROWS = 8
-APPROVE_LARGE_ROWS = 80
-MAX_EXTRA_STATEMENTS_PER_MATCH = 3
 
 
 async def _get_readonly_budget(client: AsyncClient, db_engine, path: str, budget: int) -> dict:
@@ -133,8 +130,10 @@ async def _seed_authoritative_statement_result(db: AsyncSession, user_id: UUID, 
     )
     db.add(doc)
     await db.flush()
+    account = await AccountFactory.create_async(db, user_id=user_id)
     statement = StatementSummary(
         user_id=user_id,
+        account_id=account.id,
         uploaded_document_id=doc.id,
         file_hash=source_digest,
         institution=result.institution,
@@ -144,7 +143,7 @@ async def _seed_authoritative_statement_result(db: AsyncSession, user_id: UUID, 
         period_end=result.period_end,
         opening_balance=None,
         closing_balance=None,
-        status=BankStatementStatus.PARSED,
+        status=BankStatementStatus.APPROVED,
     )
     db.add(statement)
     await db.flush()
@@ -183,7 +182,7 @@ async def test_contribution_reads_scale_o1_with_statement_and_valuation_count(db
             val_contribs = await resolve_manual_valuation_contributions(
                 db, user_id=user.id, as_of=date(2026, 12, 31), policy=ResolutionPolicy(max_age_days=365)
             )
-        assert len(stmt_contribs) == count and all(c.is_authoritative for c in stmt_contribs)
+        assert len(stmt_contribs) == count and all(c.decision is not None for c in stmt_contribs)
         assert len(val_contribs) == count and all(v.is_authoritative for v in val_contribs)
         return len(stmt_sql), len(val_sql), len(stmt_contribs), len(val_contribs)
 
@@ -227,15 +226,6 @@ def _statement_rows(count: int, first_day: date) -> list[dict]:
         }
         for i in range(count)
     ]
-
-
-async def _approve_and_count(client: AsyncClient, db_engine, statement_id: str) -> tuple[dict, list[str]]:
-    review = await client.get(f"/statements/{statement_id}/review")
-    assert review.status_code == 200, review.text
-    with capture_sql(db_engine, normalize=True) as statements:
-        response = await client.post(f"/statements/{statement_id}/approvals", json={"create_account_if_missing": True})
-    assert response.status_code == 200 and len(statements) > 30, (response.text, len(statements))
-    return response.json(), statements
 
 
 @pytest.mark.no_db

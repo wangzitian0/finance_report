@@ -74,10 +74,6 @@ async def test_retry_loads_source_back_through_real_storage(real_s3, client: Asy
     user_id = test_user.id
     result = await _upload_csv(client)
     await statement_pipeline.wait_for_parse_tasks()
-    # A statement in the books is read again only after a person takes it out. It then waits for them.
-    rejected = await client.post(f"/statements/{result['id']}/rejections", json={})
-    assert rejected.status_code == 200, rejected.text
-    await statement_pipeline.wait_for_parse_tasks()
     earlier_runs = await list_runs(db, result["id"], user_id)
     retry_resp = await client.post(f"/statements/{result['id']}/runs", json={})
     assert retry_resp.status_code == 202, retry_resp.text
@@ -98,8 +94,6 @@ async def test_retry_loads_source_back_through_real_storage(real_s3, client: Asy
         and retried["seq"] == earlier_runs[-1].seq + 1
     )
     assert statement.status == BankStatementStatus.APPROVED, statement.validation_error
-    assert (await client.post(f"/statements/{result['id']}/rejections", json={})).status_code == 200
-    await statement_pipeline.wait_for_parse_tasks()
     key = f"statements/{result['id']}/{statement.file_hash[:16]}.csv"
     StorageService().delete_object(key)
     err_resp = await client.post(f"/statements/{result['id']}/runs", json={})

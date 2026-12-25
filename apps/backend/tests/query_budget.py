@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.extraction import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
+from src.extraction import BankStatementStatus, DocumentType, TransactionDirection
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
@@ -182,7 +182,6 @@ def _tenant_waves(user_id: UUID, *, entries: int, transactions: int) -> list[lis
         opening_balance=Decimal("0.00"),
         closing_balance=Decimal("0.00"),
         status=BankStatementStatus.APPROVED,
-        stage1_status=Stage1Status.APPROVED,
         confidence_score=95,
     )
     rule = ClassificationRule(

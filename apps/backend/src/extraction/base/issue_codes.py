@@ -10,7 +10,7 @@ from typing import Any
 
 
 class StatementIssueCode(StrEnum):
-    """Typed stage-1 review, confirmation, and reporting issue codes."""
+    """What is missing or wrong in a statement file, as typed codes."""
 
     MISSING_INSTITUTION = "MISSING_INSTITUTION"
     MISSING_STATEMENT_CURRENCY = "MISSING_STATEMENT_CURRENCY"

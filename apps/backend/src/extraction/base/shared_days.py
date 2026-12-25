@@ -96,10 +96,3 @@ def shared_events(first: Listing, second: Listing) -> Counter[_Key] | None:
     if ends_first - {late.end} or ends_last - {early.end} or ends_first & ends_last:
         return None
     return both
-
-
-def last_listing(first: Listing, second: Listing) -> Listing | None:
-    """The one that shows the account later on. ``None``: they do not show one history."""
-    if shared_events(first, second) is None:
-        return None
-    return max(first, second, key=lambda listing: (listing.end, sum(row.on == listing.end for row in listing.rows)))

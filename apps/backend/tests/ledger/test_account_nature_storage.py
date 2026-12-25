@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.book import settle_accounts
 from src.book.base.categories import CATEGORIES, Category
-from src.extraction import create_statement_account_from_confirmation
-from src.extraction.extension import custody_binding, review_queue
+from src.extraction import create_statement_account
+from src.extraction.extension import custody_binding
 from src.ledger import (
     ACCOUNT_TYPE_BY_NATURE,
     AccountNature,
@@ -102,7 +102,6 @@ def test_every_account_row_built_in_the_backend_states_its_nature():
         account_service.get_or_create_default_account,
         account_service.get_or_create_named_account,
         account_service._get_or_create_system_equity_account,
-        review_queue.get_or_create_account,
         AccountingService._resolve_default_account,
     ],
     ids=lambda function: function.__qualname__,
@@ -122,7 +121,7 @@ async def _statement_custody(db: AsyncSession, user_id, institution: str, last4:
         db, user_id, f"nature-{institution}", institution=institution, account_last4=last4, currency="SGD"
     )
     await add_txn(db, statement, txn_date=DAY, description="Coffee", amount=Decimal("5.00"), direction="OUT")
-    await create_statement_account_from_confirmation(db, statement, user_id, settle_accounts=settle_accounts)
+    await create_statement_account(db, statement, user_id, settle_accounts=settle_accounts)
     return statement.account_id
 
 
@@ -169,7 +168,9 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
             db, user_id=uid, institution=institution, account_last4=last4, currency="SGD", account_type=account_type
         )
     nameless = await add_statement(db, uid, "nature-nameless", institution="", account_last4=None, currency="SGD")
-    await review_queue.resolve_secondary_currency_custody_account(db, statement=nameless, user_id=uid, currency="USD")
+    await custody_binding.resolve_secondary_currency_custody_account(
+        db, statement=nameless, user_id=uid, currency="USD"
+    )
 
     home = Account(user_id=uid, name="Home", type=AccountType.ASSET, currency="SGD")
     db.add(home)
@@ -447,7 +448,7 @@ async def test_a_secondary_currency_preview_skips_the_account_that_creation_woul
     )
     await db.commit()
 
-    preview = await review_queue.resolve_secondary_currency_custody_account(
+    preview = await custody_binding.resolve_secondary_currency_custody_account(
         db, statement=statement, user_id=test_user.id, currency="USD", create_if_missing=False
     )
 

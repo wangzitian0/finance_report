@@ -16,7 +16,6 @@ from src.extraction import (
     DocumentType,
     ExtractionMethod,
     ParseJob,
-    Stage1Status,
     StatementEvidenceType,
 )
 from src.extraction.orm.layer1 import UploadedDocument
@@ -299,7 +298,6 @@ async def test_parse_document_brokerage_payload_variants(
 
 async def test_route_brokerage_for_review_paths(db, test_user, monkeypatch):
     uid, bank_stmt = test_user.id, _parsed_stmt(test_user.id, "bank-hash")
-    bank_stmt.stage1_status = None
     await route_brokerage_for_review_if_present(
         summary=bank_stmt,
         db=db,
@@ -308,7 +306,7 @@ async def test_route_brokerage_for_review_paths(db, test_user, monkeypatch):
         institution="DBS",
         payload={"institution": "DBS", "transactions": []},
     )
-    assert (bank_stmt.validation_error, bank_stmt.stage1_status) == (None, None)
+    assert bank_stmt.validation_error is None
 
     empty_id = uuid4()
     db.add(
@@ -316,7 +314,6 @@ async def test_route_brokerage_for_review_paths(db, test_user, monkeypatch):
             id=empty_id,
             user_id=uid,
             status=BankStatementStatus.PARSED,
-            stage1_status=None,
             file_hash="futu-empty-hash",
             institution="Futu",
         )
@@ -333,11 +330,7 @@ async def test_route_brokerage_for_review_paths(db, test_user, monkeypatch):
     )
     db.expire_all()
     refreshed = await db.get(StatementSummary, empty_id)
-    assert (
-        refreshed is not None
-        and refreshed.stage1_status == Stage1Status.PENDING_REVIEW
-        and "No holdings were read" in (refreshed.validation_error or "")
-    )
+    assert refreshed is not None and "No holdings were read" in (refreshed.validation_error or "")
 
     nested_stmt, events = _parsed_stmt(uid, "nested-broker-hash"), []
     db.add(nested_stmt)
@@ -353,16 +346,7 @@ async def test_route_brokerage_for_review_paths(db, test_user, monkeypatch):
     )
     assert [kw for ev, kw in events if ev == "statement.brokerage_review_routing.started"][0][
         "broker"
-    ] == "Interactive Brokers" and nested_stmt.stage1_status == Stage1Status.PENDING_REVIEW
-
-
-async def _approve(client, statement_id) -> None:
-    review = (await client.get(f"/statements/{statement_id}/review")).json()
-    approved = await client.post(
-        f"/statements/{statement_id}/approvals",
-        json={"expected_source_result_digest": review["source_result_digest"], "create_account_if_missing": True},
-    )
-    assert approved.status_code == 200, approved.text
+    ] == "Interactive Brokers"
 
 
 @pytest.mark.parametrize("with_import", [True, False])
@@ -433,10 +417,7 @@ async def test_parse_statement_background_brokerage_review_and_import(client, db
     )
     db.expire_all()
     refreshed = await db.get(StatementSummary, sid)
-    assert (
-        refreshed.status,
-        refreshed.stage1_status,
-    ) == (BankStatementStatus.APPROVED, Stage1Status.APPROVED)
+    assert refreshed.status == BankStatementStatus.APPROVED
     if not with_import:
         assert refreshed.validation_error == "existing parser note"
         provenance = (refreshed.extraction_metadata or {}).get("artifact_provenance")

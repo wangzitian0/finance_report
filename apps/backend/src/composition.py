@@ -32,9 +32,13 @@ from src.ledger import (
     ledger_trace_policy_registry,
     used_currencies,
 )
-from src.portfolio import active_stock_symbols, position_currencies, rebuild_holdings
-from src.portfolio import known_user_asset_identifiers as known_user_asset_identifiers
-from src.pricing import MarketDataScopes, PricingError, get_exchange_rate
+from src.portfolio import (
+    active_stock_symbols,
+    known_user_asset_identifiers as known_user_asset_identifiers,
+    position_currencies,
+    rebuild_holdings,
+)
+from src.pricing import MarketDataScopes, get_exchange_rate
 from src.runtime import StorageService
 
 
@@ -115,9 +119,6 @@ async def rebuild_books(db: AsyncSession, user_id: UUID) -> None:
 
 def compose_statement_posting_dependencies() -> StatementPostingDependencies:
     return StatementPostingDependencies(
-        fx_rate_provider=get_exchange_rate,
-        fx_rate_error=PricingError,
-        trace_emitter_factory=compose_financial_trace_emitter,
         base_currency_resolver=lambda db, uid: get_effective_base_currency(db, user_id=uid),
         rebuild_book=rebuild_books,
         ask_payers=ask_payers,

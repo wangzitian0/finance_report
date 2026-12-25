@@ -1,9 +1,9 @@
-"""DWD conform: the confirmed statement envelope.
+"""DWD conform: the statement envelope.
 
 A ``StatementSummary`` is the durable, mutable conform record that binds an
 uploaded statement document (ODS ``UploadedDocument``) to its custody account
-(DIM ``accounts``) and carries the confirmed statement envelope — period,
-opening/closing balances, institution, and review state.
+(DIM ``accounts``) and carries the statement envelope — period,
+opening/closing balances, institution, and status.
 
 Together with ``UploadedDocument`` (the raw file) and ``AtomicTransaction`` (the
 per-transaction DWD facts), this completes the decomposition and retirement
@@ -19,7 +19,6 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import (
-    DDL,
     CheckConstraint,
     Date,
     DateTime,
@@ -32,7 +31,6 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    event,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -42,11 +40,9 @@ from src.database import Base
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
 
-STAGE1_CONFLICT_RESOLUTION_META_KEY = "stage1_conflict_resolution"
-
 
 class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
-    """Confirmed statement envelope (DWD conform) for an uploaded statement."""
+    """What one uploaded statement file states (DWD conform)."""
 
     __tablename__ = "statement_summaries"
     __table_args__ = (
@@ -114,7 +110,7 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         comment="Sub-account partition key within a consolidated document (empty for primary/single-account)",
     )
 
-    # DIM conform: custody account the statement belongs to (set at confirm).
+    # DIM conform: custody account the statement belongs to.
     account_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("accounts.id", ondelete="SET NULL"),
@@ -125,7 +121,7 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
     account_by_person: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
 
     # Statement envelope (source facts).
-    # NULL when the source states no institution; the reviewer states it in the envelope confirmation (#3167).
+    # NULL when the source states no institution (#3167).
     institution: Mapped[str | None] = mapped_column(String(100), nullable=True)
     account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
@@ -141,7 +137,7 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
     # check runs per currency (open + ΣIN − ΣOUT ≈ close), never summing across them.
     currency_balances: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=None)
 
-    # Review / confirmation state.
+    # Where the file stands. The stage1_* columns below are unused since a file has no approval step.
     status: Mapped[BankStatementStatus] = mapped_column(
         SQLEnum(
             BankStatementStatus,
@@ -198,23 +194,3 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         """Return canonical chronological ordering key for per-account statement chains."""
         start = self.period_start or date.min
         return (start, self.period_end or start, str(self.id))
-
-    def clear_conflict_resolution(self) -> None:
-        """Reset Stage-1 conflict confirmation state and its bound digest/sibling metadata (#2966, #3178)."""
-        self.stage1_conflicts_resolved_at = None
-        if (
-            isinstance(self.extraction_metadata, dict)
-            and STAGE1_CONFLICT_RESOLUTION_META_KEY in self.extraction_metadata
-        ):
-            meta = dict(self.extraction_metadata)
-            meta.pop(STAGE1_CONFLICT_RESOLUTION_META_KEY, None)
-            self.extraction_metadata = meta or None
-
-
-event.listen(
-    StatementSummary.__table__,
-    "after_create",
-    DDL(
-        "ALTER TABLE statement_summaries SET (autovacuum_analyze_scale_factor = 0.02, autovacuum_analyze_threshold = 50)"
-    ).execute_if(dialect="postgresql"),
-)

@@ -28,7 +28,7 @@ from common.testing import money_amount
 
 if TYPE_CHECKING:
     from playwright.async_api import BrowserContext, Page
-from tests.fixtures.provider_review import FixtureEnvelope, approve_statement_with_fixture_review
+from tests.fixtures.statement_books import put_statement_in_books
 
 from tests.e2e.auth_cookie import build_auth_cookie, redact_playwright_auth_headers
 from tests.e2e.deployment_pin import (
@@ -510,13 +510,12 @@ async def poll_statement_via_page(
     pytest.fail(f"statement {statement_id} never reached {target_statuses} within {timeout_ms}ms; last={last}")
 
 
-async def upload_parse_and_approve_csv(
+async def upload_csv_into_the_books(
     client: httpx.AsyncClient,
     *,
     filename: str,
     csv_bytes: bytes,
     institution: str,
-    envelope: FixtureEnvelope,
     account_id: str | None = None,
     expected_txns: int | None = None,
     poll_seconds: float = 0.5,
@@ -545,15 +544,7 @@ async def upload_parse_and_approve_csv(
     )
     if expected_txns is not None:
         assert len(parsed["transactions"]) == expected_txns
-    if parsed.get("status") != "approved":
-        approval = await approve_statement_with_fixture_review(
-            client,
-            api_url=api_url,
-            statement_id=stmt_id,
-            envelope=envelope,
-            get=get,
-        )
-        assert approval["status"] == "approved"
+    await put_statement_in_books(client, api_url=api_url, statement_id=stmt_id, get=get)
     return stmt_id, parsed
 
 
@@ -707,23 +698,15 @@ async def create_manual_valuation(
     )
 
 
-async def approved_holdings(
+async def booked_holdings(
     client: httpx.AsyncClient, statement_id: str, *, base_url: str = APP_URL
 ) -> list[dict[str, Any]]:
-    """The holdings once a broker's statement is approved: by itself, or here by the person."""
-    await wait_for_no_active_statement_runs(client, statement_id, base_url=base_url)
-    statement = await get_json(client, f"/statements/{statement_id}", base_url=base_url)
-    if statement["status"] != "approved":
-        await post_json(
-            client,
-            f"/statements/{statement_id}/approvals",
-            json={"create_account_if_missing": True},
-            expected_status=(200,),
-            base_url=base_url,
-            label="broker statement approval",
-        )
+    """The holdings once a broker's statement is in the books."""
+    await put_statement_in_books(
+        client, api_url=lambda path: api_url(path, base_url), statement_id=statement_id
+    )
     holdings = (await get_json(client, "/portfolio/holdings", base_url=base_url))["items"]
-    assert holdings, f"no holdings after approval of {statement_id}"
+    assert holdings, f"no holdings from {statement_id}"
     return holdings
 
 

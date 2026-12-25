@@ -29,28 +29,12 @@ _STATEMENT_SPECS: dict[str, tuple[WorkflowEventFamily, str, WorkflowEventSeverit
         "{filename} could not be parsed and needs attention.",
         WorkflowReportImpact.BLOCKED,
     ),
-    "review_required": (
-        WorkflowEventFamily.REVIEW_REQUIRED,
+    "waiting": (
+        WorkflowEventFamily.SOURCE_PARSING_FAILED,
         "updated",
         WorkflowEventSeverity.ACTION_REQUIRED,
-        "Source review required",
-        "{filename} needs source review before report readiness can advance.",
-        WorkflowReportImpact.BLOCKED,
-    ),
-    "review_completed": (
-        WorkflowEventFamily.REVIEW_COMPLETED,
-        "reviewed",
-        WorkflowEventSeverity.SUCCESS,
-        "Source review completed",
-        "{filename} source review is complete.",
-        WorkflowReportImpact.NONE,
-    ),
-    "review_rejected": (
-        WorkflowEventFamily.REVIEW_COMPLETED,
-        "reviewed",
-        WorkflowEventSeverity.WARNING,
-        "Source review rejected",
-        "{filename} source review was rejected.",
+        "File not in the books",
+        "{filename} is not in the books yet. Its page says why.",
         WorkflowReportImpact.NONE,
     ),
 }
@@ -62,12 +46,7 @@ def build_workflow_dedupe_key(*, family: WorkflowEventFamily, source_type: str, 
 
 def _statement_event(kind: str, statement: StatementEventSource, filename: str) -> WorkflowEventCreate:
     family, ts_kind, severity, title, summary_tpl, impact = _STATEMENT_SPECS[kind]
-    if ts_kind == "created":
-        occurred_at = statement.created_at
-    elif ts_kind == "updated":
-        occurred_at = statement.updated_at or statement.created_at
-    else:
-        occurred_at = statement.stage1_reviewed_at or statement.updated_at or statement.created_at
+    occurred_at = statement.created_at if ts_kind == "created" else statement.updated_at or statement.created_at
     return WorkflowEventCreate(
         occurred_at=occurred_at,
         family=family,
@@ -90,16 +69,8 @@ def build_statement_parsing_failed_event_payload(statement: StatementEventSource
     return _statement_event("failed", statement, filename)
 
 
-def build_review_required_event_payload(statement: StatementEventSource, filename: str) -> WorkflowEventCreate:
-    return _statement_event("review_required", statement, filename)
-
-
-def build_review_completed_event_payload(statement: StatementEventSource, filename: str) -> WorkflowEventCreate:
-    return _statement_event("review_completed", statement, filename)
-
-
-def build_review_rejected_event_payload(statement: StatementEventSource, filename: str) -> WorkflowEventCreate:
-    return _statement_event("review_rejected", statement, filename)
+def build_waiting_statement_event_payload(statement: StatementEventSource, filename: str) -> WorkflowEventCreate:
+    return _statement_event("waiting", statement, filename)
 
 
 def build_readiness_blocker_event_payload(blocker: dict[str, str | int]) -> WorkflowEventCreate:

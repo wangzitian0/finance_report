@@ -7,7 +7,7 @@ Usage (from the repository root, with Postgres and an S3 store running)::
 
 ``DATABASE_URL`` and ``S3_ENDPOINT`` name the services. The run renders every statement of
 ``data/household_book/ledger.yaml`` as the household gets it (a PDF, or a CSV export), uploads
-them all to one user over the HTTP API, approves them as the review page does (a broker's
+them all to one user over the HTTP API, says the account of a file that waits (a broker's
 positions are imported as its page button does), and compares the merged balance sheets, income
 statement, cash flow and per-account balances with the ledger. It does so on two paths (keeping
 every choice the page starts with, and with accounts made by hand), each in the declared and in
@@ -67,9 +67,9 @@ from common.testing import household_ledger as truth
 from common.testing.household_client import BACKEND, Books, RunFailed, keep_books, running_backend
 from common.testing.household_stub import ModelStub
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DECLARED, SHUFFLED = "declared order", "shuffled order"
-# The first path is the headline: it changes nothing that the review page selects by itself.
+# The first path is the headline: it lets the product choose every account.
 DEFAULT_PATH, BY_HAND = "default path", "accounts by hand"
 PATHS = {DEFAULT_PATH: False, BY_HAND: True}
 # The seed of the other upload order. With it, every account of several statements gets them out of order.
@@ -414,15 +414,15 @@ def score(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
     if uploaded != declared:
         problems = "; ".join(f"{s.id}: {s.problem}" for s in books.statements if not s.uploaded)
         raise RunFailed(f"uploaded {len(uploaded)} of {len(declared)} declared statements. {problems}")
-    if not any(s.approved for s in books.statements) or not books.entries:
+    if not any(s.in_books for s in books.statements) or not books.entries:
         raise RunFailed("no statement reached the books, so there is nothing to compare")
 
     return {
         "upload_order": books.order,
         "statements_declared": len(declared),
         "statements_uploaded": len(uploaded),
-        "statements_approved": sum(s.approved for s in books.statements),
-        "not_approved": {s.id: s.problem for s in books.statements if not s.approved},
+        "statements_in_books": sum(s.in_books for s in books.statements),
+        "not_in_books": {s.id: s.problem for s in books.statements if not s.in_books},
         "user_steps": dict(sorted(books.steps.items())),
         **compare(ledger, books),
     }
@@ -433,8 +433,8 @@ def order_difference(first: dict[str, Any], second: dict[str, Any]) -> list[dict
 
     def values(run: dict[str, Any]) -> dict[str, str]:
         out = {f"{f['report']} / {f['line']}": f["product"] for f in run["figures"]}
-        out["statements approved"] = str(run["statements_approved"])
-        out["not approved"] = ", ".join(sorted(run["not_approved"])) or "none"
+        out["statements in the books"] = str(run["statements_in_books"])
+        out["not in the books"] = ", ".join(sorted(run["not_in_books"])) or "none"
         out["events missed"] = str(len(run["events"]["missed"]))
         out["events counted twice"] = str(len(run["events"]["counted_twice"]))
         out["unexplained amount"] = run["unexplained"]["total"]
@@ -459,7 +459,7 @@ HEADLINES: tuple[tuple[str, Any], ...] = (
     ("events missed", lambda r: len(r["events"]["missed"])),
     ("lines booked without a statement row", lambda r: len(r["events"]["booked_without_a_row"])),
     ("rows booked under another category", lambda r: len(r["events"]["other_category"])),
-    ("statements not approved", lambda r: len(r["not_approved"])),
+    ("statements not in the books", lambda r: len(r["not_in_books"])),
 )
 
 
@@ -523,7 +523,7 @@ def _run_details(title: str, run: dict[str, Any]) -> list[str]:
         ("Missed", run["events"]["missed"]),
         ("Booked without a statement row", run["events"]["booked_without_a_row"]),
         ("Booked under another category", run["events"]["other_category"]),
-        ("Not approved", [f"{k}: {v}" for k, v in run["not_approved"].items()]),
+        ("Not in the books", [f"{k}: {v}" for k, v in run["not_in_books"].items()]),
     ):
         if items:
             out += [f"{heading}:", "", *[f"- {item}" for item in items], ""]
@@ -712,7 +712,7 @@ def render(
         f"{report['ledger']['period']}, uploaded to one user; {first['figures_compared']} figures compared. "
         "A report, not a gate. Stubbed: " + "; ".join(report["stubbed"]) + ".",
         "",
-        f"**{DEFAULT_PATH}** keeps everything the review page selects by itself; "
+        f"**{DEFAULT_PATH}** lets the product choose every account; "
         f"**{BY_HAND}** makes one account for each account of the household first.",
         "",
     ]

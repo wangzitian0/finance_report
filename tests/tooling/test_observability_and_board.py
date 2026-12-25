@@ -115,7 +115,6 @@ def test_openpanel_query_cli_payloads_security_and_output(
     assert op_cli.build_payload(preset_ns)["steps"] == [
         "upload_started",
         "upload_succeeded",
-        "review_approved",
         "report_generated",
     ]
     with pytest.raises(SystemExit):
@@ -132,7 +131,6 @@ def test_openpanel_query_cli_payloads_security_and_output(
             "steps": [
                 {"event": "upload_started", "count": 20},
                 {"event": "upload_succeeded", "count": 15},
-                {"event": "review_approved", "count": 12},
                 {"event": "report_generated", "count": 10},
             ]
         },
@@ -156,7 +154,7 @@ def test_openpanel_query_cli_payloads_security_and_output(
     md = out_md.getvalue()
     assert "### OpenPanel Funnel Summary (production)" in md
     assert "| 1 | `upload_started` | 20 | 100.0% |" in md
-    assert "| 4 | `report_generated` | 10 | 50.0% |" in md
+    assert "| 3 | `report_generated` | 10 | 50.0% |" in md
 
     out_events = io.StringIO()
     monkeypatch.setattr("sys.stdout", out_events)

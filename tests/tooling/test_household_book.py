@@ -563,7 +563,7 @@ def _perfect_books(ledger: truth.Ledger = LEDGER) -> Books:
     """What the public API would answer if the product booked the household exactly."""
     books = Books(order=[s.id for s in ledger.statements])
     books.statements = [
-        StatementOutcome(s.id, uploaded=True, parsed=True, approved=True)
+        StatementOutcome(s.id, uploaded=True, parsed=True, in_books=True)
         for s in ledger.statements
     ]
     books.held = {key: {key} for key in ledger.accounts}
@@ -776,14 +776,14 @@ def test_there_is_no_report_when_a_declared_statement_was_not_uploaded() -> None
         book.score(LEDGER, books)
 
 
-@pytest.mark.parametrize("empty", ["approvals", "entries"])
+@pytest.mark.parametrize("empty", ["statements", "entries"])
 def test_there_is_no_report_when_nothing_reached_the_books(empty: str) -> None:
     books = _perfect_books()
     if empty == "entries":
         books.entries = []
     else:
         for outcome in books.statements:
-            outcome.approved = False
+            outcome.in_books = False
     with pytest.raises(RunFailed, match="nothing to compare"):
         book.score(LEDGER, books)
 
@@ -1027,67 +1027,6 @@ def test_the_default_path_leaves_the_account_to_the_page() -> None:
 
     assert household.choose_account("dbs_savings") is None
     assert household.books.steps == {}
-
-
-@pytest.mark.parametrize(
-    ("suffix", "number", "chosen"),
-    [
-        ("••1111", None, "other"),
-        ("••1111", "2222", None),
-        ("••1111", "1111", "other"),
-        ("xx1111", "1111", "other"),
-        ("001-900-1111", "1111", "other"),
-        ("1111-0001", "1111", None),
-    ],
-)
-def test_the_form_preselects_only_an_account_that_shows_the_stated_number(
-    suffix: str, number: str | None, chosen: str | None
-) -> None:
-    institution = LEDGER.accounts["dbs_savings"].institution
-    held = {"id": "other", "name": f"{institution} {suffix}", "type": "ASSET"}
-    accounts = {"items": [{**held, "currency": "SGD"}], "total": 1}
-    household = _household(lambda request: httpx.Response(200, json=accounts))
-
-    review = {
-        "currency": "SGD",
-        "account_last4": number,
-        "custody_account_type": "ASSET",
-    }
-    assert household.preselected_account("dbs_savings", review) == chosen
-
-
-@pytest.mark.parametrize(
-    ("matched_account", "answer", "posted"),
-    [
-        ("dbs_current", "rejected", "/statements/new/rejections"),
-        ("ocbc_savings", "", "/statements/new/conflict-resolutions"),
-    ],
-    ids=["the same account", "another account"],
-)
-def test_flagged_rows_are_answered_as_the_dialog_says(
-    matched_account: str, answer: str, posted: str
-) -> None:
-    posts: list[str] = []
-    match = {"statement_id": "old", "account_name": "DBS", "matched_rows": 3}
-
-    def product(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            posts.append(request.url.path)
-            return httpx.Response(200, json={})
-        return httpx.Response(
-            200, json={"other_statement_matches": [match], "resolved": False}
-        )
-
-    household = _household(product)
-    household.sources["old"] = matched_account
-
-    problem = household.flagged_rows(
-        _statement("dbs-current-2026-01"), "/statements/new"
-    )
-
-    assert problem.startswith(answer) and bool(problem) is bool(answer)
-    assert posts == [posted]
-    assert household.books.steps["flagged: other statement matches"] == 1
 
 
 # --- The stubbed model ---------------------------------------------------------------------------
@@ -1552,9 +1491,9 @@ def test_the_baseline_of_main_is_read_from_the_household_artifact(
 # --- The card cases ------------------------------------------------------------------------------
 
 CASES = {case.id: case for case in cards.load_cases()}
-REJECTED = (
-    "bank-statement-rejected-in-review",
-    "bank-statement-rejected-in-review-without-ai",
+GIVEN_AGAIN = (
+    "bank-statement-given-again",
+    "bank-statement-given-again-without-ai",
 )
 
 
@@ -1571,13 +1510,11 @@ def _card_truth(case: str, given: set[str]) -> tuple[Decimal, Decimal, Decimal]:
 def test_the_card_cases_hold_the_sequences_they_exist_to_measure() -> None:
     steps = {name: [kind for kind, _ in case.steps] for name, case in CASES.items()}
     assert cards.DELETE in steps["card-statement-deleted"]
-    for name in REJECTED:
+    for name in GIVEN_AGAIN:
         kinds = steps[name]
-        named, rejected = kinds.index(cards.NAME_CARD), kinds.index(cards.REJECT)
-        # The page offers Reject only while a statement is in review, so it is not approved yet.
-        assert named < rejected < len(kinds) - 1 - kinds[::-1].index(cards.APPROVE)
-        assert kinds[:rejected].count(cards.APPROVE) == 1  # the card statement only
-    assert cards.TURN_OFF in steps["bank-statement-rejected-in-review-without-ai"]
+        named, removed = kinds.index(cards.NAME_CARD), kinds.index(cards.DELETE)
+        assert named < removed < len(kinds) - 1 - kinds[::-1].index(cards.UPLOAD)
+    assert cards.TURN_OFF in steps["bank-statement-given-again-without-ai"]
     refund = {
         row.event: row
         for row in CASES["refund-is-not-the-payment"].ledger.rows
@@ -1600,7 +1537,7 @@ def test_the_truth_of_a_card_case_agrees_with_figures_worked_out_by_hand() -> No
         _money("210"),
     )
     # Without its statement the card holds only what was paid onto it.
-    for case in ("card-statement-deleted", *REJECTED):
+    for case in ("card-statement-deleted", *GIVEN_AGAIN):
         assert _card_truth(case, {"bank-may"}) == (
             _money("815"),
             _money("-185"),
@@ -1620,7 +1557,7 @@ def test_the_truth_of_a_card_case_agrees_with_figures_worked_out_by_hand() -> No
             {"steps": [{"name_the_card": "purchase"}, {"measure": "x"}]},
             "not a payment to a card",
         ),
-        ({"steps": [{"reject": "card-july"}, {"measure": "x"}]}, "not a statement"),
+        ({"steps": [{"delete": "card-july"}, {"measure": "x"}]}, "not a statement"),
         ({"steps": [{"turn_off": "everything"}, {"measure": "x"}]}, "not a setting"),
         ({"steps": [{"forget": "card-may"}, {"measure": "x"}]}, "unknown step"),
         ({"steps": [{"upload": "card-may"}]}, "ends with a measurement"),
@@ -1718,73 +1655,3 @@ def test_the_stubbed_model_of_the_card_cases_answers_each_cases_rows_and_no_othe
 
     # The bank's payment gets no category, so that the user has to say what it is.
     assert counts["left without an answer by design"] == 1
-
-
-def _card_product(answers: dict[str, httpx.Response]) -> httpx.MockTransport:
-    """A product that takes every step, except where ``answers`` says otherwise by a path's end."""
-    approved: list[bool] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        for end, response in answers.items():
-            if path.endswith(end):
-                return response
-        if path == "/accounts":
-            return httpx.Response(201, json={"id": json.loads(request.content)["name"]})
-        if path == "/statements" and request.method == "POST":
-            return httpx.Response(202, json={"id": "s1"})
-        if path == "/statements" or path.endswith("/runs"):
-            return httpx.Response(200, json={"items": [], "total": 0})
-        if path.endswith("/review"):
-            return httpx.Response(200, json={"account_id": None, "currency": "SGD"})
-        if path.endswith("/conflicts"):
-            return httpx.Response(
-                200, json={"other_statement_matches": [], "resolved": False}
-            )
-        if path.endswith("/approvals"):
-            approved.append(True)
-        status = "approved" if approved else "parsed"
-        return httpx.Response(200, json={"status": status, "transactions": []})
-
-    return httpx.MockTransport(answer)
-
-
-def _take_rejected_bank(
-    monkeypatch: pytest.MonkeyPatch, answers: dict[str, httpx.Response]
-) -> cards.Measurement:
-    steps = (
-        ("upload", "bank-may"),
-        ("reject", "bank-may"),
-        ("approve", "bank-may"),
-        ("measure", "after"),
-    )
-    case = dataclasses.replace(CASES["bank-statement-rejected-in-review"], steps=steps)
-    monkeypatch.setattr(_Household, "read", lambda self: None)
-    transport = _card_product(answers)
-    with httpx.Client(base_url="http://product", transport=transport) as client:
-        (measured,) = cards._CaseUser(client, case).take()
-    return measured
-
-
-@pytest.mark.parametrize("approval", [200, 500])
-def test_a_statement_approved_after_a_rejection_is_in_the_truth_again(
-    monkeypatch: pytest.MonkeyPatch, approval: int
-) -> None:
-    """Also when the approval fails: the books then lack its rows, a difference and not a zero."""
-    failed = {"/approvals": httpx.Response(500, text="Internal Server Error")}
-
-    measured = _take_rejected_bank(monkeypatch, failed if approval == 500 else {})
-
-    assert [step.done for step in measured.steps] == [True, True, approval == 200]
-    assert {row.account for row in measured.ledger.rows} >= {"dbs_savings"}
-
-
-def test_an_answer_a_step_can_not_go_on_from_refuses_that_step_and_not_the_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    broken = {"/review": httpx.Response(500, text="Internal Server Error")}
-
-    measured = _take_rejected_bank(monkeypatch, broken)
-
-    assert [step.done for step in measured.steps] == [True, True, False]
-    assert "answered 500" in measured.steps[-1].note

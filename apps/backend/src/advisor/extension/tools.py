@@ -196,7 +196,7 @@ async def get_statements_overview(
     status: str | None = None,
     limit: int = 20,
 ) -> str:
-    """Read uploaded bank/brokerage statement summaries and review statuses owned by the user."""
+    """Read uploaded bank/brokerage statement summaries and their statuses owned by the user."""
     deps = ctx.deps
     try:
         async with _open_read_db(deps) as db:
@@ -209,7 +209,6 @@ async def get_statements_overview(
             "institution": row.institution,
             "currency": row.currency,
             "status": row.status.value,
-            "stage1_status": row.stage1_status.value if row.stage1_status else None,
             "period_start": row.period_start.isoformat() if row.period_start else None,
             "period_end": row.period_end.isoformat() if row.period_end else None,
             "opening_balance": str(row.opening_balance) if row.opening_balance is not None else None,

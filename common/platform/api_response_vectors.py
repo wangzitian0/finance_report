@@ -48,6 +48,7 @@ from src.schemas.account import AccountListResponse, AccountResponse  # noqa: E4
 from src.schemas.extraction import (  # noqa: E402
     AtomicTransactionResponse,
     BankStatementResponse,
+    StatementCurrencyBalance,
 )
 from src.schemas.reporting import BalanceSheetResponse, ReportLine  # noqa: E402
 
@@ -246,6 +247,14 @@ def build_statement_parsed_vector() -> dict[str, Any]:
         validation_error=None,
         created_at=_TS_CREATED,
         updated_at=_TS_UPDATED,
+        balances=[
+            StatementCurrencyBalance(
+                currency="SGD",
+                opening_balance=Decimal("1000.00"),
+                closing_balance=Decimal("1150.50"),
+                rows_lead_to=Decimal("1150.50"),
+            )
+        ],
         transactions=[
             AtomicTransactionResponse(
                 id=UUID("00000000-0000-4000-8000-000000000621"),

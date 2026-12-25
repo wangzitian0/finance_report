@@ -170,7 +170,7 @@ class MultipleAccountsError(ValueError):
     """Page batches of one document report different accounts; `parts_by_account` maps suffix to part indexes."""
 
     def __init__(self, parts_by_account: dict[str, list[int]]) -> None:
-        super().__init__("Multiple accounts in one extraction require separate source review")
+        super().__init__("Multiple accounts in one file are not read as one")
         self.parts_by_account = parts_by_account
 
 

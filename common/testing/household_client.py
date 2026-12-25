@@ -4,17 +4,14 @@ The server is ``uvicorn src.main:app`` on a database made for the run, with Post
 S3-compatible store given by ``DATABASE_URL`` and ``S3_ENDPOINT``. Two things are stubbed, and
 both come from the truth ledger: the model, and the exchange rates.
 
-Approval follows the statement review page of the web app
-(``apps/frontend/src/app/(main)/statements/[id]/page.tsx``), as a user would who knows which
-account a statement belongs to: confirm source facts when the page asks for it, confirm flagged
-rows as different transactions, choose the account and approve.
+A file is in the books once it is read. Where one waits for its account, the household does what
+the page of the file offers, as a user would who knows which account it belongs to: it says it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -214,7 +211,7 @@ class StatementOutcome:
     id: str
     uploaded: bool = False
     parsed: bool = False
-    approved: bool = False
+    in_books: bool = False
     problem: str = ""
 
 
@@ -269,13 +266,6 @@ def _problem(response: httpx.Response) -> str:
     return f"{response.status_code}: {str(detail)[:300]}"
 
 
-def _carries_account_number(name: str, number: str) -> bool:
-    """`carriesAccountNumber` of the review page."""
-    wanted = number.upper()
-    words = re.split(r"[^0-9A-Z]+", re.sub(r"(\d)[- ](?=\d)", r"\1", name.upper()))
-    return any(w.endswith(wanted) and re.fullmatch(r"[X\d]*", w[: -len(wanted)]) for w in words)
-
-
 class _Household:
     def __init__(self, client: httpx.Client, ledger: Ledger, books: Books, by_hand: bool) -> None:
         self.client, self.ledger, self.books, self.by_hand = client, ledger, books, by_hand
@@ -319,38 +309,6 @@ class _Household:
             return self.account_ids[key]
         return None
 
-    def preselected_account(self, key: str, review: dict[str, Any]) -> str | None:
-        """The account the form for the source facts selects by itself, as the page does."""
-        account, number = self.ledger.accounts[key], review.get("account_last4")
-        matches = [a for a in self.pages("/accounts") if a["currency"] == review["currency"]]
-        matches = [a for a in matches if a["type"] == review["custody_account_type"]] or matches
-        named = [a for a in matches if account.institution.lower() in a["name"].lower()]
-        if number:  # only an account that shows the number that the statement states
-            named = [a for a in named if _carries_account_number(a["name"], number)]
-            return named[0]["id"] if named else None
-        if named:
-            return named[0]["id"]
-        return matches[0]["id"] if len(matches) == 1 else None
-
-    def flagged_rows(self, source: Statement, base: str) -> str:
-        """Answer the dialog about rows that an approved statement of another account holds.
-
-        A non-empty answer ends the review. The dialog says to reject the statement if that is the same
-        account; the household knows whether it is. Its one forward button says that it is not.
-        """
-        conflicts = self.get(f"{base}/conflicts")
-        matches = conflicts["other_statement_matches"]
-        if not matches or conflicts["resolved"]:
-            return ""
-        self.books.steps["flagged: other statement matches"] += 1
-        if any(self.sources.get(match["statement_id"]) == source.account for match in matches):
-            self.books.steps["rejected as the same account"] += 1
-            _ok(self.client.post(f"{base}/rejections", json={"notes": "The same account."}), "POST rejections")
-            return "rejected: an approved statement of the same account holds its rows"
-        self.books.steps["flagged rows confirmed as different"] += 1
-        _ok(self.client.post(f"{base}/conflict-resolutions", json={}), "POST conflict-resolutions")
-        return ""
-
     def upload(self, source: Statement) -> httpx.Response:
         institution = self.ledger.accounts[source.account].institution
         return self.client.post(
@@ -360,7 +318,7 @@ class _Household:
         )
 
     def put(self, source: Statement) -> StatementOutcome:
-        """Upload one statement and review it until it is approved or the product refuses."""
+        """Upload one statement and see that it is in the books, or why it is not."""
         return self.take(source, self.upload(source))
 
     def take(self, source: Statement, uploaded: httpx.Response) -> StatementOutcome:
@@ -378,15 +336,15 @@ class _Household:
             return outcome
         outcome.parsed = True
         if statement["status"] != "approved":
-            outcome.problem = self.approve(source, statement_id)
+            outcome.problem = self.say_account(source, statement_id)
             statement = self.settle(statement_id)
-        outcome.approved = statement["status"] == "approved"
-        if not outcome.approved and not outcome.problem:
+        outcome.in_books = statement["status"] == "approved"
+        if not outcome.in_books and not outcome.problem:
             outcome.problem = f"left as {statement['status']}: {statement.get('validation_error')}"
-        if outcome.approved and statement.get("account_id"):
+        if outcome.in_books and statement.get("account_id"):
             self.books.held.setdefault(statement["account_id"], set()).add(source.account)
             self.account_ids.setdefault(source.account, statement["account_id"])
-        if outcome.approved and source.positions:
+        if outcome.in_books and source.positions:
             # What a broker's file lists is worth something on an account of its own, beside the broker's cash.
             listed = {position.symbol for position in source.positions}
             for holding in self.get("/portfolio/holdings")["items"]:
@@ -416,7 +374,7 @@ class _Household:
         if uploaded.status_code == 409:
             return True, "refused: 409"
         outcome = self.take(source, uploaded)
-        return outcome.uploaded, f"accepted as a new upload; {outcome.problem or 'approved'}"
+        return outcome.uploaded, f"accepted as a new upload; {outcome.problem or 'in the books'}"
 
     def replace_statement(self, action: Action) -> tuple[bool, str]:
         source = self._statement(action.statement)
@@ -427,7 +385,7 @@ class _Household:
         if not deleted.is_success:
             return False, f"delete {_problem(deleted)}"
         outcome = self.put(source)
-        return outcome.approved, outcome.problem
+        return outcome.in_books, outcome.problem
 
     def _rows(self, event: str) -> tuple[Row, set[str]]:
         """The row of an income or expense, and every description a statement prints for it."""
@@ -474,43 +432,17 @@ class _Household:
                 return said.is_success, "" if said.is_success else f"answer {_problem(said)}"
         return None
 
-    def approve(self, source: Statement, statement_id: str) -> str:
-        """Approve as the review page does. An empty answer means the request succeeded."""
-        base = f"/statements/{statement_id}"
-        review = self.get(f"{base}/review")
-        if problem := self.flagged_rows(source, base):
-            return problem
-
-        chosen = None if review.get("account_id") else self.choose_account(source.account)
-        if review.get("source_envelope_reviewable") and not review.get("reviewed_envelope"):
-            chosen = (
-                chosen
-                or review.get("account_id")
-                or self.preselected_account(source.account, review)
-                or self.create_account(source.account)
-            )
-            self.books.steps["source facts confirmed"] += 1
-            envelope = {
-                "source_result_digest": review["source_result_digest"],
-                "account_id": chosen,
-                "rationale": "The facts match the statement.",
-                **{
-                    name: review[name]
-                    for name in ("currency", "period_start", "period_end", "opening_balance", "closing_balance")
-                },
-            }
-            confirmed = self.client.post(f"{base}/review-envelopes", json=envelope)
-            if not confirmed.is_success:
-                return f"confirming source facts {_problem(confirmed)}"
-            review = self.get(f"{base}/review")
-
-        body: dict[str, Any] = {"create_account_if_missing": not review.get("account_id") and not chosen}
-        if chosen and not review.get("account_id"):
-            body["account_id"] = chosen
-        if review.get("source_result_digest"):
-            body["expected_source_result_digest"] = review["source_result_digest"]
-        response = self.client.post(f"{base}/approvals", json=body)
-        return "" if response.is_success else f"approval {_problem(response)}"
+    def say_account(self, source: Statement, statement_id: str) -> str:
+        """Say which account a file that waits is of. An empty answer means the product took it."""
+        account = (
+            self.choose_account(source.account)
+            or self.account_ids.get(source.account)
+            or self.create_account(source.account)
+        )
+        self.account_ids[source.account] = account
+        self.books.steps["accounts said"] += 1
+        response = self.client.patch(f"/statements/{statement_id}", json={"account_id": account})
+        return "" if response.is_success else f"account {_problem(response)}"
 
     def pages(self, path: str) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
@@ -550,10 +482,10 @@ def keep_books(
     by_hand: bool,
     actions: bool = False,
 ) -> Books:
-    """Register one user, upload and approve every statement in ``order``, then read the books.
+    """Register one user, upload every statement in ``order``, then read the books.
 
     Without ``by_hand`` every choice is the one the page starts with. With it, the user makes an
-    account for each account of an institution that holds several, and picks it at each review.
+    account for each account of an institution that holds several, and says it for a file that waits.
     With ``actions`` the user then takes the ledger's steps, and the books are read again into
     ``Books.after``.
     """

@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 
-from tests.integration.test_user_case_journeys import _account, _approve, _balances, _bank_csv, _get, _upload
+from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _in_the_books, _upload
 
 pytestmark = pytest.mark.integration
 
@@ -63,19 +63,18 @@ PAID_FROM_DBS = [("DEBIT", "rent", "1000.00"), ("CREDIT", "dbs", "1000.00")]
 PAID_FROM_OCBC = [("DEBIT", "rent", "1000.00"), ("CREDIT", "ocbc", "1000.00")]
 
 
-async def test_approval_alone_still_books_a_row_paid_from_another_account(client: AsyncClient) -> None:
+async def test_the_upload_still_books_a_row_paid_from_another_account(client: AsyncClient) -> None:
     books = await _books(client)
     await _manual_entry(client, books, PAID_FROM_OCBC, memo="May rent")
     statement = await _upload_one_row(client, books["dbs"], "1000.00", "")
 
-    approved = await _approve(client, statement)
+    await _in_the_books(client, statement)
 
-    assert approved.status_code == 200, approved.text
     balances = await _balances(client)
     assert (balances["DBS Savings"], balances["OCBC Savings"]) == (Decimal("4000.00"), Decimal("-1000.00"))
 
 
-async def test_a_payment_from_another_account_does_not_cover_a_row_of_an_account_the_approval_makes(
+async def test_a_payment_from_another_account_does_not_cover_a_row_of_an_account_the_upload_makes(
     client: AsyncClient,
 ) -> None:
     """The entry reads like the bank's line, but it left OCBC. The new account gets the row."""
@@ -83,11 +82,10 @@ async def test_a_payment_from_another_account_does_not_cover_a_row_of_an_account
     await _manual_entry(client, books, PAID_FROM_OCBC)
     statement = await _upload_one_row(client, None, "1000.00", "")
 
-    approved = await _approve(client, statement, create_account_if_missing=True)
+    shown = await _in_the_books(client, statement)
 
-    assert approved.status_code == 200, approved.text
     accounts = await _get(client, "/accounts?include_balance=true")
-    [new_account] = [a for a in accounts["items"] if a["id"] == approved.json()["account_id"]]
+    [new_account] = [a for a in accounts["items"] if a["id"] == shown["account_id"]]
     assert Decimal(new_account["balance"]) == Decimal("4000.00")  # what the statement closes on
     assert (await _balances(client))["OCBC Savings"] == Decimal("-1000.00")
 
@@ -135,9 +133,8 @@ async def test_an_entry_stands_for_a_row_only_on_the_same_account_the_same_way(
     await _manual_entry(client, books, entry)
 
     statement = await _upload_one_row(client, books[statement_account], out, into)
-    approved = await _approve(client, statement)
+    await _in_the_books(client, statement)
 
-    assert approved.status_code == 200, approved.text
     balances = await _balances(client)
     booked_from_the_row = sum(abs(balances.get(f"{side} - To Confirm", Decimal("0"))) for side in ("Expense", "Income"))
     assert booked_from_the_row == Decimal("0.00" if is_the_same_money else "1000.00")
@@ -153,7 +150,7 @@ async def test_a_typed_transfer_is_the_row_of_both_accounts(client: AsyncClient)
     ]:
         export = _bank_csv("2026-05-01", "2026-05-31", opening, closing, [("2026-05-08", MEMO, out, into)])
         statement = await _upload(client, f"{account}.csv", export, "DBS", account_id=books[account])
-        assert (await _approve(client, statement)).status_code == 200
+        await _in_the_books(client, statement)
 
     balances = await _balances(client)
     assert (balances["DBS Savings"], balances["OCBC Savings"]) == (Decimal("4000.00"), Decimal("1000.00"))

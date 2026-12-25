@@ -60,7 +60,7 @@ from src.extraction.base.result import (
     StatementExtractionResult,
 )
 from src.extraction.base.shared_days import ListedRow, Listing
-from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
+from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType, TransactionDirection
 from src.extraction.base.types import DocumentSource, ExtractedTransactionRow, RunHints
 from src.extraction.base.validation import (
     UNVERIFIED_SOURCE_SCORE_CAP,
@@ -699,7 +699,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         kind="caliber_discrepancy", institution_class=institution_class
                     )
                     caliber_reason = "; ".join(caliber_verdict.review_reasons) or (
-                        "Multi-caliber reconciliation disagreement requires human review"
+                        "Two independent readings of the file disagree"
                     )
                     source_review_reason = (
                         f"{source_review_reason}; {caliber_reason}" if source_review_reason else caliber_reason
@@ -784,8 +784,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         statement_file=display_filename or "unknown",
                     )
                     record_financial_invariant_violation(kind="chain_break", institution_class=institution_class)
-
-            statement.stage1_status = Stage1Status.PENDING_REVIEW
 
             try:
                 extraction_result = build_statement_extraction_result(
@@ -1064,7 +1062,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         if parsed_date is None:
             raise ExtractionError(
                 "Transaction date could not be parsed. No partial transaction set was imported; "
-                "retry extraction or review the original source."
+                "run the extraction again or compare with the original file."
             )
 
         try:

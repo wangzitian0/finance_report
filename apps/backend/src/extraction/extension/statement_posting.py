@@ -4,81 +4,48 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
-from datetime import date, timedelta
-from decimal import Decimal
-from itertools import combinations
 from uuid import UUID
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import (
-    STATEMENT_BALANCE_TOLERANCE,
     STATEMENT_SOURCE_TYPES,
     JournalEntrySourceType,
     TraceEmitter,
 )
-from src.audit.money.currency import normalize_currency_code
 from src.extraction.base.result import StatementExtractionResult
-from src.extraction.base.shared_days import last_listing
-from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
+from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.types import StatementIngestionConfigurationError
 from src.extraction.extension.custody_binding import (
-    custody_account_names,
-    custody_account_type_for_statement,
     custody_account_type_of,
     find_bound_bank_custody_account,
     get_or_create_custody_account,
     is_bank_custody_source,
     resolve_bank_custody_account,
-    statement_balance_to_ledger_amount,
+    validate_custody_account,
 )
-from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
-from src.extraction.extension.reviewed_statement_envelope import get_current_statement_extraction_result
 from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids_batch
-from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
-from src.extraction.extension.shared_days import listings_of
+from src.extraction.extension.statement_results import get_current_statement_extraction_result
+from src.extraction.extension.statement_runs import ActiveRunExists, get_active_run, lock_statement_for_run
 from src.extraction.extension.statement_validation import (
-    acquire_user_statement_approval_lock,
-    approve_statement_with_transactions,
+    lock_user_statements,
     resolve_statement_transactions,
 )
 from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
 from src.extraction.extension.uploaded_document_reads import resolve_uploaded_document
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
-    CHAIN_RETIRED_VOID_REASON,
-    CHAIN_SUPERSEDED_VOID_REASON,
     NON_CASH_ASSET_CODES,
-    OpeningPosition,
     AccountLike,
-    AccountType,
-    Direction,
-    JournalLineEntryPairView,
-    JournalLineLike,
-    ValidationError,
-    account_service,
-    fit_journal_memo,
-    get_account_by_id,
-    get_journal_entry_by_id,
     get_owned_account_or_none,
-    initialize_opening_positions,
-    list_active_account_movement_lines_between,
-    list_active_gap_plug_lines_for_account,
-    list_gap_plug_lines_voided_by_a_person,
-    opening_balance_voided_by_a_person,
     list_active_statement_journal_entry_ids,
-    list_opening_positions,
-    list_user_accounts,
-    submit_system_journal_entry,
     void_journal_entry,
     void_linked_fx_settlement_entries,
 )
 from src.observability import get_logger
 from src.platform import ValidationFailedError, require_base_currency
-from src.pricing import ExchangeRateLookup
 
 logger = get_logger(__name__)
 
@@ -88,17 +55,14 @@ AccountSettler = Callable[[AsyncSession, UUID, UUID | None], Awaitable[None]]
 
 _WHICH_ACCOUNT = (
     "The file does not state its account number, and it may be of more than one of your {} accounts. "
-    "Choose the account before posting."
+    "Say which account it is of."
 )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StatementPostingDependencies:
-    """Cross-domain ports wired by composition to hand off approved statement facts."""
+    """Cross-domain ports wired by composition to put a read statement into the books."""
 
-    fx_rate_provider: ExchangeRateLookup
-    fx_rate_error: type[Exception]
-    trace_emitter_factory: TraceEmitterFactory
     base_currency_resolver: BaseCurrencyResolver
     # Makes the entries follow from all rows.
     rebuild_book: Callable[[AsyncSession, UUID], Awaitable[None]]
@@ -189,113 +153,10 @@ def _is_non_cash_securities_account(account: AccountLike | None) -> bool:
     return code in NON_CASH_ASSET_CODES
 
 
-async def resolve_statement_posting_account(
-    db: AsyncSession, statement: StatementSummary, user_id: UUID
-) -> AccountLike:
-    currency = normalize_currency_code(statement.currency or "")
-    if not currency:
-        raise ValidationFailedError(
-            "Statement currency required before posting. Confirm the source currency before posting.",
-            error_id="missing_statement_currency",
-        )
-
-    existing_account = (
-        await get_owned_account_or_none(db, user_id=user_id, account_id=statement.account_id)
-        if statement.account_id
-        else None
-    )
-    if statement.account_id and existing_account is None:
-        raise ValidationFailedError("Statement account mapping is invalid. Confirm the target account before posting.")
-    non_securities_account_id = None if _is_non_cash_securities_account(existing_account) else statement.account_id
-
-    source = await get_current_statement_extraction_result(
-        db, user_id=user_id, statement_id=statement.id, statement=statement
-    )
-    document = (
-        await db.get(UploadedDocument, statement.uploaded_document_id) if statement.uploaded_document_id else None
-    )
-    if (
-        is_bank_custody_source(source, document)
-        and not _is_non_cash_securities_account(existing_account)
-        and statement.institution
-        and statement.account_last4
-    ):
-        resolved_account = await resolve_bank_custody_account(
-            db,
-            user_id=user_id,
-            institution=statement.institution,
-            account_last4=statement.account_last4,
-            currency=currency,
-            account_id=non_securities_account_id,
-            create_if_missing=False,
-        )
-        statement.account_id = resolved_account.id
-        await db.flush()
-        return resolved_account
-
-    if _is_non_cash_securities_account(existing_account) and statement.institution:
-        inst = statement.institution.strip()
-        last4 = (statement.account_last4 or "").strip()
-        cash_account: AccountLike | None = None
-        if last4:
-            cash_account = await find_bound_bank_custody_account(
-                db,
-                user_id=user_id,
-                institution=inst,
-                account_last4=last4,
-                currency=currency,
-            )
-        if cash_account is None:
-            target_names = custody_account_names(inst, last4) if last4 else (f"{inst} Cash",)
-            matching_accounts = [
-                acct
-                for acct in await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
-                if acct.name in target_names
-                and acct.is_active
-                and acct.currency == currency
-                and not _is_non_cash_securities_account(acct)
-            ]
-            if len(matching_accounts) == 1:
-                cash_account = matching_accounts[0]
-        if (
-            cash_account is not None
-            and cash_account.is_active
-            and cash_account.currency == currency
-            and not _is_non_cash_securities_account(cash_account)
-        ):
-            statement.account_id = cash_account.id
-            await db.flush()
-            return cash_account
-
-    if existing_account is not None and not _is_non_cash_securities_account(existing_account):
-        if existing_account.type not in (AccountType.ASSET, AccountType.LIABILITY) or not existing_account.is_active:
-            raise ValidationFailedError(
-                "Statement account mapping must reference an active asset or liability account. "
-                "Confirm the target account before posting."
-            )
-        if existing_account.currency != currency:
-            raise ValidationFailedError(
-                "Statement account mapping must match the statement currency. "
-                "Confirm the target account before posting."
-            )
-        return existing_account
-
-    if not (statement.institution or "").strip() or not (statement.account_last4 or "").strip():
-        raise ValidationFailedError(
-            "Account mapping required before posting. Confirm the statement account because institution, "
-            "account_last4, or currency metadata is missing.",
-            error_id="custody_account_required",
-        )
-    raise ValidationFailedError(
-        "Account mapping required before posting. Confirm the statement custody identity.",
-        error_id="custody_account_required",
-    )
-
-
-async def create_statement_account_from_confirmation(
+async def create_statement_account(
     db: AsyncSession, statement: StatementSummary, user_id: UUID, *, settle_accounts: AccountSettler
 ) -> AccountLike:
-    """Resolve or auto-create the statement custody/asset account upon user confirmation."""
+    """The custody account of a file: the one of its number, else a new one for its bank."""
     document = await resolve_uploaded_document(db, statement, user_id)
     source_filename = document.original_filename if document else statement.file_hash
     custody_account_type = await custody_account_type_of(db, statement, filename=source_filename)
@@ -305,7 +166,7 @@ async def create_statement_account_from_confirmation(
         else None
     )
     if statement.account_id and existing_account is None:
-        raise ValidationFailedError("Statement account mapping is invalid. Confirm the target account before posting.")
+        raise ValidationFailedError("The account of this file is gone. Say which account it is of.")
     is_securities_account = _is_non_cash_securities_account(existing_account)
     non_securities_account_id = None if is_securities_account else statement.account_id
 
@@ -345,14 +206,14 @@ async def create_statement_account_from_confirmation(
     currency = (statement.currency or "").strip().upper()
     if not currency:
         raise ValidationFailedError(
-            "Statement currency required before creating an account. Confirm the source currency first.",
+            "The currency of this file is not known, so no account is made for it.",
             error_id="missing_statement_currency",
         )
     institution = (statement.institution or "").strip()
     if not institution:
         # The creation of an account commits at once. No account gets an invented name (#3167).
         raise ValidationFailedError(
-            "Statement institution required before creating an account. Confirm the institution of the statement first.",
+            "This file names no bank: say which account it is of.",
             error_id="custody_account_required",
         )
     if is_securities_account and not statement.account_last4:
@@ -371,15 +232,11 @@ async def create_statement_account_from_confirmation(
         account_last4=statement.account_last4,
         currency=currency,
         account_type=custody_account_type,
-        description=f"Created from confirmed statement import {source_filename}",
+        description=f"Created from the statement file {source_filename}",
     )
     statement.account_id = created.id
     await db.flush()
     return created
-
-
-def _signed_line_amount(line: JournalLineLike, *, debit_normal: bool) -> Decimal:
-    return line.amount if (line.direction == Direction.DEBIT) == debit_normal else -line.amount
 
 
 async def _rows_kept_by_other_statements(
@@ -409,9 +266,7 @@ async def _rows_kept_by_other_statements(
         members = await db.execute(
             select(AtomicTransaction.id).where(
                 AtomicTransaction.id.in_(row_ids),
-                effective_statement_transaction_filter(
-                    user_id, other_statement_id, include_pending_stage1=not was_approved
-                ),
+                effective_statement_transaction_filter(user_id, other_statement_id, include_waiting=not was_approved),
             )
         )
         kept.update(members.scalars().all())
@@ -510,603 +365,6 @@ async def release_statement_ledger_effects(
     )
 
 
-async def _active_gap_plug_entries_for_account(
-    db: AsyncSession, user_id: UUID, account_id: UUID
-) -> list[JournalLineEntryPairView]:
-    return await list_active_gap_plug_lines_for_account(
-        db,
-        user_id=user_id,
-        account_id=account_id,
-        event_type=account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
-    )
-
-
-async def _is_statement_import_opening(db: AsyncSession, position: OpeningPosition) -> bool:
-    """The statement chain derived this opening position. One that the user set is not."""
-    if position.source_decision is not None:
-        return True
-    if position.journal_entry_id is None:
-        return False
-    entry = await get_journal_entry_by_id(db, position.journal_entry_id)
-    return entry is not None and entry.memo == "Opening balance (statement import)"
-
-
-def _gap_boundaries(s_prev: StatementSummary, s_next: StatementSummary) -> tuple[str, str]:
-    """The period boundaries that name a cross-period gap, as the plug tags store them."""
-    return (
-        s_prev.period_end.isoformat() if s_prev.period_end else "",
-        s_next.period_start.isoformat() if s_next.period_start else "",
-    )
-
-
-async def _non_plug_account_movement_between(
-    db: AsyncSession,
-    user_id: UUID,
-    account: AccountLike,
-    *,
-    after_date: date,
-    before_date: date,
-    opening_entry_ids: set[UUID],
-) -> Decimal:
-    if before_date <= after_date + timedelta(days=1):
-        return Decimal("0")
-    rows = await list_active_account_movement_lines_between(
-        db,
-        user_id=user_id,
-        account_id=account.id,
-        after_date=after_date,
-        before_date=before_date,
-    )
-    debit_normal = account.type in (AccountType.ASSET, AccountType.EXPENSE)
-    return sum(
-        (
-            _signed_line_amount(pair.line, debit_normal=debit_normal)
-            for pair in rows
-            if pair.entry.id not in opening_entry_ids
-            and pair.line.event_type != account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE
-        ),
-        Decimal("0"),
-    )
-
-
-async def _lookup_fx_rate(
-    db: AsyncSession,
-    *,
-    currency: str,
-    base_currency: str,
-    as_of: date,
-    dependencies: StatementPostingDependencies,
-    error_message: str,
-) -> Decimal:
-    try:
-        return await dependencies.fx_rate_provider(db, currency, base_currency, as_of, lazy_load=True)
-    except dependencies.fx_rate_error as exc:
-        raise ValidationFailedError(error_message) from exc
-
-
-def _project_statement_for_currency_account(
-    statement: StatementSummary,
-    *,
-    account_id: UUID,
-    currency: str,
-    opening_amount: Decimal,
-    closing_amount: Decimal | None,
-) -> StatementSummary:
-    return StatementSummary(
-        id=statement.id,
-        user_id=statement.user_id,
-        account_id=account_id,
-        institution=statement.institution,
-        account_last4=statement.account_last4,
-        currency=currency,
-        period_start=statement.period_start,
-        period_end=statement.period_end,
-        opening_balance=opening_amount,
-        closing_balance=closing_amount,
-        status=statement.status,
-        current_extraction_result_id=statement.current_extraction_result_id,
-    )
-
-
-async def _secondary_chain_statements_for_account(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    account: AccountLike,
-    statuses: tuple[BankStatementStatus, ...],
-    period_start_filter: date | None = None,
-) -> list[StatementSummary]:
-    target_currency = normalize_currency_code(account.currency)
-    period_predicate = (
-        StatementSummary.period_start == period_start_filter
-        if period_start_filter is not None
-        else StatementSummary.period_start.is_not(None)
-    )
-    rows = (
-        (
-            await db.execute(
-                select(StatementSummary)
-                .where(
-                    StatementSummary.user_id == user_id,
-                    StatementSummary.status.in_(statuses),
-                    StatementSummary.currency_balances.is_not(None),
-                    period_predicate,
-                    (StatementSummary.account_id != account.id) | StatementSummary.account_id.is_(None),
-                )
-                .order_by(
-                    StatementSummary.period_start.asc(), StatementSummary.period_end.asc(), StatementSummary.id.asc()
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    projected: list[StatementSummary] = []
-    for stmt in rows:
-        bucket = next(
-            (b for b in stmt.typed_currency_balances() if b.currency.code == target_currency),
-            None,
-        )
-        if bucket is None:
-            continue
-        resolved = await resolve_secondary_currency_custody_account(
-            db,
-            statement=stmt,
-            user_id=user_id,
-            currency=target_currency,
-            account_type=account.type,
-            create_if_missing=False,
-        )
-        if resolved is None or resolved.id != account.id:
-            continue
-        projected.append(
-            _project_statement_for_currency_account(
-                stmt,
-                account_id=account.id,
-                currency=bucket.currency.code,
-                opening_amount=bucket.opening.amount,
-                closing_amount=bucket.closing.amount,
-            )
-        )
-    return projected
-
-
-async def _statements_with_a_gap(
-    db: AsyncSession, statements: Sequence[StatementSummary], currency: str
-) -> list[tuple[StatementSummary, StatementSummary]]:
-    """The neighbours in the chain. Statements that list one history have no gap between them."""
-
-    def overlap(last: StatementSummary, statement: StatementSummary) -> bool:
-        return last.period_end is not None and statement.period_start <= last.period_end
-
-    code = normalize_currency_code(currency)
-    listings = (
-        await listings_of(db, statements[0].user_id, [statement.id for statement in statements])
-        if any(overlap(one, other) for one, other in combinations(statements, 2))
-        else {}
-    )
-    neighbours = []
-    last = statements[0]
-    for statement in statements[1:]:
-        if overlap(last, statement):
-            one, other = (listings.get(each.id, {}).get(code) for each in (last, statement))
-            goes_on = last_listing(one, other) if one is not None and other is not None else None
-            if goes_on is not None:
-                last = statement if goes_on is other else last
-                continue
-        neighbours.append((last, statement))
-        last = statement
-    return neighbours
-
-
-async def reconcile_account_statement_chain(
-    db: AsyncSession,
-    user_id: UUID,
-    account_id: UUID,
-    *,
-    dependencies: StatementPostingDependencies,
-    base_currency: str | None = None,
-) -> bool:
-    """Idempotently anchor S_0 to 3199 and calibrate inter-statement gaps to 3198."""
-    from src.audit.money import to_money
-    from src.extraction.extension.statement_contribution import resolve_statement_contribution
-
-    account = await get_account_by_id(db, account_id)
-    if account is None or account.user_id != user_id:
-        return False
-
-    approved_rows = list(
-        (
-            await db.execute(
-                select(StatementSummary)
-                .where(
-                    StatementSummary.user_id == user_id,
-                    StatementSummary.account_id == account_id,
-                    StatementSummary.status == BankStatementStatus.APPROVED,
-                    StatementSummary.period_start.is_not(None),
-                )
-                .order_by(
-                    StatementSummary.period_start.asc(), StatementSummary.period_end.asc(), StatementSummary.id.asc()
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    seen_ids = {row.id for row in approved_rows}
-    for secondary_stmt in await _secondary_chain_statements_for_account(
-        db,
-        user_id=user_id,
-        account=account,
-        statuses=(BankStatementStatus.APPROVED,),
-    ):
-        if secondary_stmt.id not in seen_ids:
-            approved_rows.append(secondary_stmt)
-            seen_ids.add(secondary_stmt.id)
-    # A file that states no opening balance, as a broker's list of holdings can be, anchors nothing.
-    approved_rows = sorted(
-        (row for row in approved_rows if row.effective_opening_balance() is not None),
-        key=StatementSummary.chain_sort_key,
-    )
-
-    resolved_base_currency = await resolve_statement_base_currency(
-        db, user_id, base_currency=base_currency, dependencies=dependencies
-    )
-    base_currency = resolved_base_currency
-    existing_plugs = await _active_gap_plug_entries_for_account(db, user_id, account_id)
-    positions = await list_opening_positions(db, user_id=user_id, as_of=date.max)
-    existing_opening = next((p for p in positions if p.account_id == account_id), None)
-
-    if not approved_rows:
-        changed = False
-        for pair in existing_plugs:
-            await _void_reconciled_entry(
-                db,
-                pair.entry.id,
-                user_id=user_id,
-                base_currency=base_currency,
-                reason=CHAIN_RETIRED_VOID_REASON,
-            )
-            changed = True
-        if existing_opening is not None and existing_opening.journal_entry_id is not None:
-            if await _is_statement_import_opening(db, existing_opening):
-                await _void_reconciled_entry(
-                    db,
-                    existing_opening.journal_entry_id,
-                    user_id=user_id,
-                    base_currency=base_currency,
-                    reason=CHAIN_RETIRED_VOID_REASON,
-                )
-                changed = True
-        return changed
-
-    earliest = approved_rows[0]
-    raw_earliest_opening = earliest.effective_opening_balance()
-    if raw_earliest_opening is None or earliest.period_start is None:
-        raise ValidationFailedError("Statement opening balance, date, and account are required before posting")
-    earliest_opening = statement_balance_to_ledger_amount(account.type, raw_earliest_opening)
-
-    currency = normalize_currency_code(earliest.currency or account.currency or "")
-    changed = False
-
-    need_opening_post = True
-    allow_supersede = False
-    existing_is_derived = existing_opening is not None and await _is_statement_import_opening(db, existing_opening)
-    if existing_opening is not None:
-        if existing_opening.state != "authoritative":
-            raise ValidationFailedError("Opening balance authority needs review")
-        if existing_opening.effective_date < earliest.period_start:
-            inactive_at_existing = await db.scalar(
-                select(StatementSummary.id)
-                .where(
-                    StatementSummary.user_id == user_id,
-                    StatementSummary.account_id == account_id,
-                    StatementSummary.status.in_((BankStatementStatus.RETIRED, BankStatementStatus.REJECTED)),
-                    StatementSummary.period_start == existing_opening.effective_date,
-                )
-                .limit(1)
-            )
-            if inactive_at_existing is None:
-                inactive_secondary = await _secondary_chain_statements_for_account(
-                    db,
-                    user_id=user_id,
-                    account=account,
-                    statuses=(BankStatementStatus.RETIRED, BankStatementStatus.REJECTED),
-                    period_start_filter=existing_opening.effective_date,
-                )
-                inactive_at_existing = inactive_secondary[0].id if inactive_secondary else None
-            if existing_is_derived and inactive_at_existing is not None:
-                allow_supersede = True
-            else:
-                need_opening_post = False
-        elif existing_opening.effective_date == earliest.period_start:
-            if abs(earliest_opening - existing_opening.amount) <= STATEMENT_BALANCE_TOLERANCE:
-                need_opening_post = False
-            elif earliest.manual_opening_balance is not None:
-                allow_supersede = True
-            else:
-                raise ValidationFailedError(
-                    "Opening balance conflicts with existing opening position for the same date"
-                )
-
-    # An opening balance that a person voided stays removed: approval does not post the same one again.
-    if need_opening_post and await opening_balance_voided_by_a_person(
-        db,
-        user_id=user_id,
-        account_id=account_id,
-        effective_date=earliest.period_start,
-        amount=to_money(earliest_opening),
-        currency=currency,
-    ):
-        need_opening_post = False
-        # An opening that the chain derived from a statement that is no longer the earliest still goes.
-        # One that the user set stays.
-        if (
-            existing_is_derived
-            and existing_opening.journal_entry_id is not None
-            and existing_opening.effective_date != earliest.period_start
-        ):
-            await _void_reconciled_entry(
-                db,
-                existing_opening.journal_entry_id,
-                user_id=user_id,
-                base_currency=base_currency,
-                reason=CHAIN_SUPERSEDED_VOID_REASON,
-            )
-            changed = True
-
-    source_decision_id = None
-    if need_opening_post and earliest.current_extraction_result_id is not None:
-        contribution = await resolve_statement_contribution(db, user_id=user_id, statement_id=earliest.id)
-        if contribution.state != "authoritative" or contribution.decision is None:
-            # The reading is not proven. The book states this opening from the rows; the chain adds none.
-            need_opening_post = False
-        else:
-            source_decision_id = contribution.decision.decision_id
-
-    if need_opening_post:
-        remaining_plugs: list[JournalLineEntryPairView] = []
-        for pair in existing_plugs:
-            if pair.entry.entry_date < earliest.period_start:
-                await _void_reconciled_entry(
-                    db,
-                    pair.entry.id,
-                    user_id=user_id,
-                    base_currency=base_currency,
-                    reason=CHAIN_SUPERSEDED_VOID_REASON,
-                )
-                changed = True
-            else:
-                remaining_plugs.append(pair)
-        existing_plugs = remaining_plugs
-        fx_rates: dict[str, Decimal] = {}
-        if currency != base_currency and earliest_opening != 0:
-            fx_rates[currency] = await _lookup_fx_rate(
-                db,
-                currency=currency,
-                base_currency=base_currency,
-                as_of=earliest.period_start,
-                dependencies=dependencies,
-                error_message="FX rate required for statement opening balance",
-            )
-        trace_emitter = dependencies.trace_emitter_factory(db)
-        try:
-            await initialize_opening_positions(
-                db,
-                user_id,
-                entry_date=earliest.period_start,
-                balances={account_id: earliest_opening},
-                currency=currency,
-                base_currency=base_currency,
-                fx_rates=fx_rates,
-                source_decision_id=source_decision_id,
-                trace_emitter=trace_emitter,
-                memo="Opening balance (statement import)",
-                allow_supersede=allow_supersede,
-                preserve_account_currency_equity=True,
-            )
-            changed = True
-        except ValidationError as exc:
-            raise ValidationFailedError(str(exc)) from exc
-
-    updated_positions = (
-        await list_opening_positions(db, user_id=user_id, as_of=date.max) if need_opening_post else positions
-    )
-    opening_entry_ids = {p.journal_entry_id for p in updated_positions if p.journal_entry_id is not None}
-
-    desired_plugs: dict[tuple[str, str], tuple[StatementSummary, StatementSummary, date, Decimal]] = {}
-    for s_prev, s_next in await _statements_with_a_gap(db, approved_rows, currency):
-        if s_prev.closing_balance is None or s_prev.period_end is None or s_next.period_start is None:
-            continue
-        next_open = s_next.effective_opening_balance()
-        if next_open is None:
-            continue
-        next_open = statement_balance_to_ledger_amount(account.type, next_open)
-        prev_close = statement_balance_to_ledger_amount(account.type, s_prev.closing_balance)
-        non_plug_movement = await _non_plug_account_movement_between(
-            db,
-            user_id,
-            account,
-            after_date=s_prev.period_end,
-            before_date=s_next.period_start,
-            opening_entry_ids=opening_entry_ids,
-        )
-        delta = to_money(next_open - prev_close - non_plug_movement)
-        if abs(delta) > account_service.CROSS_PERIOD_GAP_PLUG_TOLERANCE:
-            plug_date = min(
-                max(s_prev.period_end + timedelta(days=1), s_next.period_start - timedelta(days=1)),
-                s_next.period_start,
-            )
-            desired_plugs[(str(s_prev.id), str(s_next.id))] = (s_prev, s_next, plug_date, delta)
-
-    debit_normal = account.type in (AccountType.ASSET, AccountType.EXPENSE)
-    kept_pairs: set[tuple[str, str]] = set()
-
-    def _same_plug(pair: JournalLineEntryPairView, pair_key: tuple[str, str]) -> bool:
-        """The desired plug of ``pair_key`` has the day and the amount of this entry."""
-        desired = desired_plugs.get(pair_key)
-        return (
-            desired is not None
-            and pair.entry.entry_date == desired[2]
-            and abs(_signed_line_amount(pair.line, debit_normal=debit_normal) - desired[3])
-            <= STATEMENT_BALANCE_TOLERANCE
-        )
-
-    for pair in existing_plugs:
-        entry = pair.entry
-        tags = pair.line.tags if isinstance(pair.line.tags, dict) else {}
-        covered = (str(tags.get("gap_from_statement_id") or ""), str(tags.get("gap_to_statement_id") or ""))
-        if _same_plug(pair, covered) and covered not in kept_pairs:
-            kept_pairs.add(covered)
-            continue
-        await _void_reconciled_entry(
-            db,
-            entry.id,
-            user_id=user_id,
-            base_currency=base_currency,
-            reason=CHAIN_SUPERSEDED_VOID_REASON,
-        )
-        changed = True
-
-    # A plug that a person voided stays removed: approval does not post the same one again. The gap is
-    # named by its period boundaries, so a statement that is uploaded again does not bring it back.
-    voided_plugs = (
-        await list_gap_plug_lines_voided_by_a_person(
-            db,
-            user_id=user_id,
-            account_id=account_id,
-            event_type=account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
-        )
-        if desired_plugs.keys() - kept_pairs
-        else []
-    )
-    for pair in voided_plugs:
-        tags = pair.line.tags if isinstance(pair.line.tags, dict) else {}
-        boundaries = (tags.get("gap_start"), tags.get("gap_end"))
-        for pair_key, (s_prev, s_next, _plug_date, _delta) in desired_plugs.items():
-            if boundaries == _gap_boundaries(s_prev, s_next) and _same_plug(pair, pair_key):
-                kept_pairs.add(pair_key)
-
-    for pair_key, (s_prev, s_next, plug_date, delta) in desired_plugs.items():
-        if pair_key in kept_pairs:
-            continue
-        acct_currency = normalize_currency_code(account.currency or currency)
-        fx_rate = (
-            await _lookup_fx_rate(
-                db,
-                currency=acct_currency,
-                base_currency=base_currency,
-                as_of=plug_date,
-                dependencies=dependencies,
-                error_message=f"FX rate required for cross-period gap plug in {acct_currency}",
-            )
-            if acct_currency != base_currency
-            else None
-        )
-        gap_equity = await account_service.get_or_create_unexplained_gap_equity_account(db, user_id, acct_currency)
-        debit_custody = debit_normal if delta > 0 else not debit_normal
-        custody_direction = Direction.DEBIT if debit_custody else Direction.CREDIT
-        equity_direction = Direction.CREDIT if debit_custody else Direction.DEBIT
-        gap_start, gap_end = _gap_boundaries(s_prev, s_next)
-        plug_tags = {
-            "gap_from_statement_id": str(s_prev.id),
-            "gap_to_statement_id": str(s_next.id),
-            "gap_start": gap_start,
-            "gap_end": gap_end,
-        }
-        line_common = {
-            "amount": abs(delta),
-            "currency": acct_currency,
-            "fx_rate": fx_rate,
-            "event_type": account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
-            "tags": plug_tags,
-        }
-        await submit_system_journal_entry(
-            db,
-            user_id=user_id,
-            entry_date=plug_date,
-            memo=fit_journal_memo(
-                f"Unexplained statement gap adjustment ({s_prev.period_end} to {s_next.period_start})"
-            ),
-            lines_data=[
-                {"account_id": account.id, "direction": custody_direction, **line_common},
-                {"account_id": gap_equity.id, "direction": equity_direction, **line_common},
-            ],
-            base_currency=base_currency,
-            operation="cross-period-gap",
-        )
-        changed = True
-
-    return changed
-
-
-def _secondary_custody_account_type(statement: StatementSummary, primary_account: AccountLike | None) -> AccountType:
-    if primary_account is not None:
-        return primary_account.type
-    return custody_account_type_for_statement(
-        institution=statement.institution,
-        opening_balance=statement.opening_balance,
-        closing_balance=statement.closing_balance,
-    )
-
-
-async def reconcile_statement_custody_chains(
-    db: AsyncSession,
-    *,
-    statement: StatementSummary,
-    user_id: UUID,
-    dependencies: StatementPostingDependencies,
-    base_currency: str | None = None,
-) -> bool:
-    """Reconcile the primary custody account plus all existing secondary currency custody chains."""
-    resolved_base = await resolve_statement_base_currency(
-        db, user_id, base_currency=base_currency, dependencies=dependencies
-    )
-    changed = False
-    reconciled_ids: set[UUID] = set()
-    primary_account = await get_account_by_id(db, statement.account_id) if statement.account_id is not None else None
-    if statement.account_id is not None:
-        changed = await reconcile_account_statement_chain(
-            db,
-            user_id=user_id,
-            account_id=statement.account_id,
-            dependencies=dependencies,
-            base_currency=resolved_base,
-        )
-        reconciled_ids.add(statement.account_id)
-
-    typed_balances = statement.typed_currency_balances()
-    if len(typed_balances) > 1:
-        primary_currency = normalize_currency_code(
-            (primary_account.currency if primary_account is not None else None) or statement.currency or ""
-        )
-        secondary_type = _secondary_custody_account_type(statement, primary_account)
-        for balance in typed_balances:
-            bucket_currency = balance.currency.code
-            if bucket_currency == primary_currency:
-                continue
-            secondary_account = await resolve_secondary_currency_custody_account(
-                db,
-                statement=statement,
-                user_id=user_id,
-                currency=bucket_currency,
-                account_type=secondary_type,
-                create_if_missing=False,
-            )
-            if secondary_account is None or secondary_account.id in reconciled_ids:
-                continue
-            reconciled_ids.add(secondary_account.id)
-            bucket_changed = await reconcile_account_statement_chain(
-                db,
-                user_id=user_id,
-                account_id=secondary_account.id,
-                dependencies=dependencies,
-                base_currency=resolved_base,
-            )
-            changed = changed or bucket_changed
-    return changed
-
-
 async def book_read_statement(
     db: AsyncSession,
     statement_id: UUID,
@@ -1117,12 +375,12 @@ async def book_read_statement(
 ) -> None:
     """Put a file that was read into the books. The caller commits.
 
-    The parse leaves it PARSED, so a statement is APPROVED only when its entries are in the books. The row is locked
-    first (FOR NO KEY UPDATE), and a statement that is no longer PARSED stays as it is. It also stays PARSED when the
-    reading holds nothing, or when the account cannot be told. ``ignore_run_id`` is the classify run of the caller,
-    which is still active (#2994).
+    The parse leaves it PARSED, so a statement is APPROVED (in the books) only when its entries are there. The row is
+    locked first (FOR NO KEY UPDATE), and a statement that is no longer PARSED stays as it is. It also stays PARSED
+    when the reading holds nothing, or when the account cannot be told. ``ignore_run_id`` is the classify run of the
+    caller, which is still active (#2994).
     """
-    await acquire_user_statement_approval_lock(db, user_id)
+    await lock_user_statements(db, user_id)
     statement = await lock_statement_for_run(db, statement_id, user_id, allowed=frozenset({BankStatementStatus.PARSED}))
     if statement is None:
         return
@@ -1136,24 +394,62 @@ async def book_read_statement(
         base = await resolve_statement_base_currency(db, user_id, dependencies=dependencies)
         _take_what_is_known(statement, result, base)
         await db.flush()
+    # Another run changes the file: a rerun parses it again, or a classify run writes answers.
+    if (run := await get_active_run(db, statement_id)) is not None and run.id != ignore_run_id:
+        raise ActiveRunExists(run.id)
 
     try:
         async with db.begin_nested():
             if statement.account_id is None:
-                await create_statement_account_from_confirmation(
-                    db, statement, user_id, settle_accounts=dependencies.settle_accounts
-                )
-            await approve_statement_with_transactions(
-                db, statement_id, user_id, ignore_run_id=ignore_run_id, statement=statement
-            )
+                await create_statement_account(db, statement, user_id, settle_accounts=dependencies.settle_accounts)
+            _require_what_the_books_need(statement)
+            # Proves that the rows of the file can be told apart.
+            await resolve_statement_transactions(db, statement)
+            statement.status = BankStatementStatus.APPROVED
+            await db.flush()
             await dependencies.rebuild_book(db, user_id)
             await db.flush()
-    except ActiveRunExists:
-        raise
     except ValueError as exc:
         refreshed = await db.get(StatementSummary, statement_id)
         if refreshed is not None:
             refreshed.status = BankStatementStatus.PARSED
-            refreshed.stage1_status = Stage1Status.PENDING_REVIEW
             refreshed.validation_error = str(exc)[:500]
             await db.flush()
+
+
+def _require_what_the_books_need(statement: StatementSummary) -> None:
+    if statement.account_id is None:
+        raise ValidationFailedError("Say which account this file is of.", error_id="custody_account_required")
+    if not (statement.currency or "").strip():
+        raise ValidationFailedError("The currency of this file is not known.", error_id="missing_statement_currency")
+    if statement.period_start is None or statement.period_end is None:
+        raise ValidationFailedError("This file shows no days: run it again with a note that names its period.")
+    if statement.period_start > statement.period_end:
+        raise ValidationFailedError("The days of this file end before they start: run it again with a note.")
+
+
+async def set_statement_account(
+    db: AsyncSession,
+    statement_id: UUID,
+    user_id: UUID,
+    account_id: UUID,
+    *,
+    dependencies: StatementPostingDependencies,
+) -> None:
+    """A person says which account a file is of. The books follow, and a file that waited goes in. The caller commits."""
+    await lock_user_statements(db, user_id)
+    statement = await lock_statement_for_run(
+        db, statement_id, user_id, allowed=frozenset({BankStatementStatus.PARSED, BankStatementStatus.APPROVED})
+    )
+    if statement is None:
+        raise ValidationFailedError("Only a file that was read has an account.")
+    if (run := await get_active_run(db, statement_id)) is not None:
+        raise ActiveRunExists(run.id)
+    await validate_custody_account(db, user_id=user_id, account_id=account_id, currency=statement.currency)
+    await assign_statement_account(db, statement, account_id, by_person=True)
+    if statement.status is BankStatementStatus.PARSED:
+        statement.validation_error = None
+        await book_read_statement(db, statement_id, user_id, dependencies=dependencies)
+    else:
+        await dependencies.rebuild_book(db, user_id)
+    await db.flush()

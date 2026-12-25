@@ -33,7 +33,10 @@ from src.ledger import (
     cash_custody_account_ids_subquery,
     get_account_by_id,
 )
+from src.observability import get_logger
 from src.platform import ValidationFailedError
+
+logger = get_logger(__name__)
 
 
 class CustodyBindingNotEstablishedError(ExtractionError):
@@ -124,13 +127,6 @@ async def custody_account_type_of(
     )
 
 
-def statement_balance_to_ledger_amount(account_type: AccountType, statement_amount: Decimal) -> Decimal:
-    """Map statement-signed balances to ledger-normal magnitude (+debt for LIABILITY, +cash for ASSET)."""
-    if account_type is AccountType.LIABILITY:
-        return -statement_amount
-    return statement_amount
-
-
 def is_bank_custody_source(source: StatementExtractionResult | None, document: UploadedDocument | None) -> bool:
     """Prefer typed source evidence; retain legacy bank routing without absorbing brokerage."""
     if source is not None:
@@ -156,40 +152,17 @@ async def coverage_bank_custody_account_ids(
 ) -> frozenset[UUID]:
     """The custody accounts of the user's bank statements that start on or before ``as_of`` (#2646, #2726).
 
-    One query. It is a deliberate superset of the cash accounts of the report package. The package
-    keeps a bank statement by the trace decision of its current source result, not by its status:
-    a statement can stay ``parsed`` with an authoritative decision (a confirmed envelope before
-    approval, an auto-approval that falls back to review). So no status filter applies. The
-    package also reads a statement that closes after ``as_of`` when it has movement in the period,
-    so the period end is not a filter. A wider set can only move the coverage start later; it can
-    never cause ``opening_coverage_starts_after_period``. The period start of a statement is the
-    first value that is not empty in this order: the newest reviewed envelope (by ``created_at``)
-    on the current source result, the current source result, the summary. The package reads only
-    the first two. The summary start is a fallback that can only make the set wider. A bank
-    statement is a statement whose current source result has the source type ``bank_statement``.
-    The composite foreign key of the source result holds the user of the statement, so one user
-    filter covers both rows. When ``out_latest_approved_end`` is provided, the same query also reads
-    the latest approved statement ``period_end`` on or before ``as_of`` (#2726).
+    One query. It is a deliberate superset of the cash accounts of the report package: no status filter applies, and
+    the period end is not a filter, so that a file which closes after ``as_of`` still counts. A wider set can only
+    move the coverage start later; it can never cause ``opening_coverage_starts_after_period``. A bank statement is
+    one whose current reading has the source type ``bank_statement``. The composite foreign key of the reading holds
+    the user of the statement, so one user filter covers both rows. When ``out_latest_approved_end`` is provided,
+    the same query also reads the latest ``period_end`` in the books on or before ``as_of`` (#2726).
     """
-    # The package reads the period start of the newest envelope (by created_at) on the current
-    # source result, else of the current source result. A re-parse can clear the summary period
-    # while the envelope stays current (#2646 review of #2717). The summary start is only a
-    # fallback that makes the set wider. An empty payload start reads as no start, as in
+    # The start of the current reading, else of the summary. An empty payload start reads as no start, as in
     # StatementExtractionResult.from_payload. A NULL start fails "<= as_of", so no IS NOT NULL.
-    envelope_start = (
-        select(ReviewedStatementEnvelope.period_start)
-        .where(
-            ReviewedStatementEnvelope.user_id == StatementSummary.user_id,
-            ReviewedStatementEnvelope.statement_id == StatementSummary.id,
-            ReviewedStatementEnvelope.source_result_id == StatementSummary.current_extraction_result_id,
-        )
-        .order_by(ReviewedStatementEnvelope.created_at.desc())
-        .limit(1)
-        .correlate(StatementSummary)
-        .scalar_subquery()
-    )
     result_start = cast(func.nullif(StatementExtractionResultRecord.payload["period_start"].astext, ""), Date)
-    period_start = func.coalesce(envelope_start, result_start, StatementSummary.period_start)
+    period_start = func.coalesce(result_start, StatementSummary.period_start)
     has_brokerage_cash_balances = and_(
         func.jsonb_typeof(StatementExtractionResultRecord.payload["balances"]) == "array",
         func.jsonb_array_length(StatementExtractionResultRecord.payload["balances"]) > 0,
@@ -475,7 +448,7 @@ async def _historical_account_ids(
             else None
         )
         if document is None or document.user_id != user_id or document.file_hash != statement.file_hash:
-            raise ExtractionError("Historical custody source needs review before account adoption")
+            raise ExtractionError("The file of an earlier statement of this account cannot be read")
         if source is None:
             if statement.current_extraction_result_id is not None or not allow_unproven:
                 raise ExtractionError(
@@ -568,7 +541,9 @@ async def resolve_bank_custody(
         allow_unproven=explicit is not None,
     )
     if len(history) > 1:
-        raise ExtractionError("Ambiguous historical custody accounts require explicit correction review")
+        raise ExtractionError(
+            "Earlier files of this number are on more than one account. Say which account this file is of."
+        )
     if explicit is not None and history and explicit.id not in history:
         raise ExtractionError("Explicit custody account contradicts historical source custody")
     account = explicit
@@ -694,7 +669,7 @@ async def resolve_bank_custody_account(
 
 
 async def extraction_account_deletion_blocker(db: AsyncSession, account_id: UUID) -> str | None:
-    """Return a conflict reason when custody bindings or reviewed statement envelopes reference account_id."""
+    """Return a conflict reason when a custody binding or an earlier statement record refers to account_id."""
     binding_exists = (
         await db.execute(select(BankCustodyBinding.id).where(BankCustodyBinding.account_id == account_id).limit(1))
     ).scalar_one_or_none()
@@ -706,5 +681,40 @@ async def extraction_account_deletion_blocker(db: AsyncSession, account_id: UUID
         )
     ).scalar_one_or_none()
     if envelope_exists is not None:
-        return "Cannot delete account referenced by reviewed statement envelopes. Archive it instead."
+        return "Cannot delete an account that the record of an earlier statement refers to. Archive it instead."
     return None
+
+
+async def resolve_secondary_currency_custody_account(
+    db: AsyncSession,
+    *,
+    statement: StatementSummary,
+    user_id: UUID,
+    currency: str,
+    account_type: AccountType = AccountType.ASSET,
+    create_if_missing: bool = True,
+) -> AccountLike | None:
+    """Resolve or create a custody account for a secondary statement currency."""
+    if statement.institution and statement.account_last4:
+        identity = {"institution": statement.institution, "account_last4": statement.account_last4}
+        if create_if_missing:
+            return await resolve_bank_custody_account(
+                db, user_id=user_id, currency=currency, create_if_missing=True, account_type=account_type, **identity
+            )
+        return await find_bound_bank_custody_account(db, user_id=user_id, currency=currency, **identity)
+    name = f"{statement.institution or 'Statement Account'} ({currency})"
+    nature = custody_account_nature(account_type)
+    if not create_if_missing:
+        return await account_service.find_default_account(
+            db, user_id=user_id, account_type=account_type, currency=currency, name=name, nature=nature
+        )
+    return await account_service.get_or_create_default_account(
+        db,
+        user_id=user_id,
+        account_type=account_type,
+        currency=currency,
+        name=name,
+        nature=nature,
+        guessed=True,
+        duplicate_logger=logger,
+    )

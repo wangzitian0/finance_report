@@ -651,7 +651,7 @@ class AIAdvisorService:
                 f"Workflow has {action_required} action-required event(s).",
                 "review_required",
                 ["workflow"],
-                "Pending review items may affect report readiness and advisory conclusions.",
+                "Open items may affect report readiness and advisory conclusions.",
                 str((workflow.get("next_action") or {}).get("href") or "/audit"),
             )
         if market_data["stale_count"]:

@@ -51,10 +51,6 @@ from src.extraction.base.result import (
     StatementExtractionResult,
     StatementSourceType,
 )
-from src.extraction.base.reviewed_statement_envelope import (
-    ReviewedStatementEnvelopeCommand,
-    supports_reviewed_statement_envelope,
-)
 from src.extraction.base.types import (
     DocumentSource,
     ExtractedTransactionRow,
@@ -90,7 +86,6 @@ __all__ = [
     "ParseJob",
     "RetryableStatementIngestionError",
     "ResolvedStatementContribution",
-    "ReviewedStatementEnvelopeCommand",
     "RunDiagnosticsSnapshot",
     "RunFailureCode",
     "StatementIssueCode",
@@ -110,5 +105,4 @@ __all__ = [
     "StatementSourceType",
     "StatementSummaryView",
     "UploadedDocumentView",
-    "supports_reviewed_statement_envelope",
 ]

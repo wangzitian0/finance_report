@@ -13,14 +13,9 @@ type ApiMock = ReturnType<typeof vi.mocked<typeof apiOperation>>;
 type ReqArg = { path?: Record<string, unknown>; query?: Record<string, unknown>; body?: unknown; signal?: AbortSignal };
 
 export const OP = {
-  STMT: "get_statement_statements__statement_id__get", REV: "get_statement_for_review_statements__statement_id__review_get",
-  PEND_REV: "list_pending_review_statements_pending_review_get", CONFLICTS: "get_review_conflicts_statements__statement_id__conflicts_get",
-  RESOLVE_CONF: "resolve_review_conflicts_statements__statement_id__conflict_resolutions_post", RUNS: "list_statement_runs_statements__statement_id__runs_get",
-  RUN_POST: "create_statement_run_statements__statement_id__runs_post", APPROVE: "approve_statement_stage1_statements__statement_id__approvals_post",
-  REJECT: "reject_statement_stage1_statements__statement_id__rejections_post", CONFIRM: "confirm_statement_review_envelope_statements__statement_id__review_envelopes_post",
-  SAY: "put_judgement_book_judgements_put", DEL_STMT: "delete_statement_statements__statement_id__delete",
-  ACCTS: "list_accounts_accounts_get", ACCT_POST: "create_account_accounts_post",
-  STMTS: "list_statements_statements_get", WF_STAT: "get_workflow_status_endpoint_workflow_status_get", WF_EVT: "list_workflow_events_endpoint_workflow_events_get",
+  STMT: "get_statement_statements__statement_id__get",     RUNS: "list_statement_runs_statements__statement_id__runs_get",
+  RUN_POST: "create_statement_run_statements__statement_id__runs_post",     SAY_ACCOUNT: "update_statement_statements__statement_id__patch", DEL_STMT: "delete_statement_statements__statement_id__delete",
+  ACCTS: "list_accounts_accounts_get",   STMTS: "list_statements_statements_get", WF_STAT: "get_workflow_status_endpoint_workflow_status_get", WF_EVT: "list_workflow_events_endpoint_workflow_events_get",
   COV: "list_statement_coverage_statements_coverage_get",
   VAL_LIST: "list_manual_valuations_pricing_manual_valuations_get", VAL_POST: "create_manual_valuation_pricing_manual_valuations_post",
   SET_GET: "get_current_user_settings_users_me_settings_get",
@@ -94,8 +89,6 @@ export const wEn = (n: string | RegExp, r?: HTMLElement) => waitFor(() => en(n, 
 const wNoTxt = (t: string | RegExp, r?: HTMLElement) => waitFor(() => noTxt(t, r));
 export const wCnt = (api: ApiMock, op: string, n: number) => waitFor(() => expect(cnt(api, op)).toBe(n));
 export const wGt = (api: ApiMock, op: string, n: number) => waitFor(() => expect(cnt(api, op)).toBeGreaterThan(n));
-async function rejectFlow(note: string) { await fClk("Reject"); const d = await dlg("Reject Statement"); chgEl(box(d), note); clk("Reject", d); return d; }
-
 export function deferred<T>() {
   let resolve!: (v: T) => void, reject!: (e?: unknown) => void;
   const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
@@ -118,8 +111,6 @@ function mockMM(matches = true) {
   });
 }
 
-const VALID_BAL = { opening_balance: "1000.00", closing_balance: "1500.00", calculated_closing: "1500.00", opening_delta: "0.00", closing_delta: "0.00", opening_match: true, closing_match: true, validated_at: "2026-01-31T00:00:00Z" };
-const EMPTY_CONFLICTS = { other_statement_matches: [], resolved: true };
 const acctList = (...pairs: [string, string][]) => ({ items: pairs.map(([id, name]) => ({ id, name, type: "ASSET", currency: "SGD", is_active: true })), total: pairs.length });
 
 const mkTxn = (o: Record<string, unknown> = {}): BankStatementTransaction => ({
@@ -127,9 +118,9 @@ const mkTxn = (o: Record<string, unknown> = {}): BankStatementTransaction => ({
 }) as BankStatementTransaction;
 const mkStmt = (o: Record<string, unknown> = {}): BankStatement & Record<string, unknown> => ({
   id: "s1", user_id: "u1", account_id: null, account_last4: null, file_path: "/tmp/s1.pdf", original_filename: "statement-jan.pdf", institution: "DBS", currency: "SGD",
-  period_start: "2026-01-01", period_end: "2026-01-31", opening_balance: "1000", closing_balance: "1500", status: "parsed", confidence_score: 92, balance_validated: true,
+  period_start: "2026-01-01", period_end: "2026-01-31", opening_balance: "1000", closing_balance: "1500", status: "parsed", balance_validated: true, balances: [{ currency: "SGD", opening_balance: "1000.00", closing_balance: "1500.00", rows_lead_to: "1400.00" }],
   validation_error: null, parsing_progress: 100, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", transactions: [], ...o,
-}) as BankStatement & Record<string, unknown>;
+}) as unknown as BankStatement & Record<string, unknown>;
 const mkRun = (o: Partial<StatementRun> = {}): StatementRun => ({
   id: `run-${o.seq ?? 1}`, seq: 1, kind: "extract", state: "succeeded", actor_kind: "system", trigger: "upload", parent_run_id: null, hints: { keywords: [], note: null },
   model: null, prompt_template_version: null, prompt_digest: null, error_code: null, error_message: null, requested_at: "2026-01-05T08:00:00Z", started_at: "2026-01-05T08:00:01Z", finished_at: "2026-01-05T08:00:30Z", ...o,
@@ -142,18 +133,13 @@ const mkSnap = (o: Record<string, unknown> = {}): ManualValuationSnapshot => ({
 
 const BASE_EV_FORM = { source_class: "property_statement" as const, value: "300000", currency: "SGD", as_of_date: "2026-01-01", valuation_basis: "market_appraisal" as const, source_label: "Condo appraisal", source_anchor: "", notes: "" };
 
-export function mockStmtApi(api: ApiMock, opts: { stmt?: unknown | (() => unknown); rev?: unknown | (() => unknown); runs?: StatementRun[] | (() => StatementRun[]); pend?: unknown; conflicts?: unknown; extra?: (op: string, req?: ReqArg) => Promise<unknown> | undefined } = {}) {
+export function mockStmtApi(api: ApiMock, opts: { stmt?: unknown | (() => unknown); runs?: StatementRun[] | (() => StatementRun[]); extra?: (op: string, req?: ReqArg) => Promise<unknown> | undefined } = {}) {
   const getS = () => (typeof opts.stmt === "function" ? (opts.stmt as () => unknown)() : (opts.stmt ?? mkStmt()));
   api.mockImplementation(((op: string, req?: ReqArg) => {
     const c = opts.extra?.(op, req);
     if (c !== undefined) return c as never;
     if (op === OP.STMT) return Promise.resolve(getS()) as never;
-    if (op === OP.REV) {
-      const r = typeof opts.rev === "function" ? (opts.rev as () => unknown)() : opts.rev;
-      return Promise.resolve(r ?? { ...(getS() as Record<string, unknown>), balance_validation_result: VALID_BAL, source_missing_facts: [], source_envelope_reviewable: false, reviewed_envelope: null }) as never;
-    }
-    if (op === OP.PEND_REV) return Promise.resolve(opts.pend ?? { items: [{ id: "s1" }], total: 1 }) as never;
-    if (op === OP.CONFLICTS) return Promise.resolve(opts.conflicts ?? EMPTY_CONFLICTS) as never;
+    if (op === OP.ACCTS) return Promise.resolve(acctList(["a1", "DBS Cash"], ["a2", "DBS Joint"])) as never;
     if (op === OP.RUNS) { const items = typeof opts.runs === "function" ? opts.runs() : (opts.runs ?? []); return Promise.resolve({ items, total: items.length }) as never; }
     return Promise.reject(new Error(`Unexpected operation ${op}`)) as never;
   }) as unknown as typeof apiOperation);
@@ -166,32 +152,25 @@ export const mkFile = (name: string, type: string, sizeOrContent: string | numbe
 
 export function setupRunApi(
   api: ApiMock,
-  opts: { status?: string | (() => string); filename?: string; file_path?: string; validation_error?: string | null; active_run_kind?: string; runs: () => StatementRun[]; rev?: unknown | (() => unknown); post?: (b: unknown) => Promise<unknown>; reject?: (b: unknown) => Promise<unknown>; extra?: (op: string, req?: ReqArg) => Promise<unknown> | undefined },
+  opts: { status?: string | (() => string); filename?: string; file_path?: string; validation_error?: string | null; active_run_kind?: string; runs: () => StatementRun[]; post?: (b: unknown) => Promise<unknown>; extra?: (op: string, req?: ReqArg) => Promise<unknown> | undefined },
 ) {
   const getStatus = () => (typeof opts.status === "function" ? opts.status() : opts.status) ?? "rejected";
   const getStmt = () => mkStmt({ status: getStatus(), original_filename: opts.filename ?? "statement-jan.pdf", opening_balance: 1000, closing_balance: 1500, ...("file_path" in opts ? { file_path: opts.file_path } : {}), ...("validation_error" in opts ? { validation_error: opts.validation_error } : {}), active_run_kind: opts.active_run_kind });
   mockStmtApi(api, {
-    stmt: getStmt, runs: opts.runs, pend: { items: [], total: 0 },
-    rev: opts.rev ?? (() => ({ ...getStmt(), balance_validation_result: null, source_missing_facts: [], source_envelope_reviewable: false, reviewed_envelope: null })),
+    stmt: getStmt, runs: opts.runs,
     extra: (op, req) => {
       const e = opts.extra?.(op, req);
       if (e !== undefined) return e;
       if (op === OP.RUN_POST) return opts.post ? opts.post(req?.body) : Promise.resolve(mkUserRun({ seq: 9 }));
-      if (op === OP.REJECT) return opts.reject ? opts.reject(req?.body) : Promise.resolve({ ...getStmt(), status: "rejected" });
       return undefined;
     },
   });
 }
 
-const REV_BAL = { ...VALID_BAL, opening_balance: "100.00", closing_balance: "120.00", calculated_closing: "120.00", validated_at: "2024-01-31T00:00:00Z" };
 const REV_STMT = mkStmt({
-  original_filename: "statement.pdf", period_start: "2024-01-01", period_end: "2024-01-31", opening_balance: 100, closing_balance: 120, stage1_status: null,
-  balance_validation_result: REV_BAL, pdf_url: null, transactions: [mkTxn({ id: "txn-1", txn_date: "2024-01-03", description: "Salary", reference: "REF-1", amount: 20, direction: "IN", balance_after: 120, status: "draft" })],
+  original_filename: "statement.pdf", period_start: "2024-01-01", period_end: "2024-01-31",
+  transactions: [mkTxn({ id: "txn-1", txn_date: "2024-01-03", description: "Salary", amount: "20.00", direction: "IN" })],
 });
-const REV_CONFLICTS = {
-  other_statement_matches: [{ statement_id: "s9", account_name: "DBS From PDF", matched_rows: 3, total_rows: 3 }],
-};
-export async function approveStmt() { fireEvent.click(await fBtn("Approve")); clk("Approve", await dlg("Approve Statement")); }
 export const lowMoneyMock = () => ({ formatCurrencyLocale: (a: unknown, c: string) => `${c} ${String(a)}` });
 const EV_FIX = { bad: ["abc", "0", "0.00", "-5", "-12500.50", "Infinity", "NaN", "1e3", "1,000", "  ", "12.34.56"], good: ["1", "0.01", "12500", "12500.50", " 300000 "], snaps: { items: [mkSnap(), mkSnap({ id: "s2", valuation_basis: null })], total: 2 } };
 const AI_FIX = {
@@ -209,13 +188,7 @@ const UP_FIX = {
   ] as const,
 };
 const REV_FIX = {
-  bal: REV_BAL, stmt: REV_STMT, conflicts: REV_CONFLICTS,
-  dormant: { ...REV_STMT, account_id: "a1", confidence_score: 75, closing_balance: 100, transactions: [], source_result_digest: "a".repeat(64), source_missing_facts: [], source_envelope_reviewable: true, reviewed_envelope: null },
-  missing: { ...REV_STMT, account_id: null, currency: null, period_start: null, opening_balance: null, closing_balance: null, source_result_digest: "a".repeat(64), source_missing_facts: ["statement_currency", "period", "balances"], source_envelope_reviewable: true, reviewed_envelope: null },
-  confirmed: { ...REV_STMT, account_id: "a1", source_result_digest: "a".repeat(64), source_missing_facts: ["statement_currency", "period", "balances"], reviewed_envelope: { id: "review-1", source_result_digest: "a".repeat(64), account_id: "a1", currency: "SGD", period_start: "2024-01-01", period_end: "2024-01-31", opening_balance: "100.00", closing_balance: "120.00", rationale: "The CSV has no statement header.", review_trace_record_id: "trace-1", created_at: "2024-02-01T00:00:00Z" } },
-  unsup: { ...REV_STMT, source_result_digest: "a".repeat(64), source_missing_facts: ["positions"], source_envelope_reviewable: false, reviewed_envelope: null },
-  unrated: { id: "txn-unrated", txn_date: "2024-01-03", description: "PAYNOW TRANSFER", reference: "REF-1", amount: 20, direction: "OUT", currency: "SGD", balance_after: 120 },
-  acct2826: { ...REV_STMT, account_id: null, source_envelope_reviewable: false, source_missing_facts: [], transactions: [{ id: "txn-2826", txn_date: "2024-01-03", description: "ACME SALARY", reference: "REF-2826", amount: 100, direction: "IN", currency: "SGD", balance_after: 200, suggested_category: "Salary", confidence_score: 0.95, suggestion_status: "accepted" }] },
+  stmt: REV_STMT,
   previewCases: [["statement.pdf", "statements/statement.pdf", true], ["october.csv", "statements/october.csv", false], ["OCTOBER.CSV", "statements/OCTOBER.CSV", false]] as const,
 };
 const RUN_FIX = {
@@ -228,14 +201,7 @@ const RUN_FIX = {
   badCtrl: ["\u0007", "\u0000", "\u200e\u0085"],
 };
 const REV_DATA = {
-  dormantAccts: acctList(["a1", "Dormant Bank"]), cashAccts: acctList(["a1", "DBS Cash"]), existingAccts: acctList(["acc-existing", "DBS Multiplier"]), twoAccts: acctList(["acc-ocbc", "OCBC Savings"], ["acc-dbs", "DBS Cash Account"]),
-  mismatchBal: { ...REV_BAL, opening_match: true, closing_match: false, closing_delta: "5.00", cross_period_match: false, cross_period_delta: "120.00" },
-  gapBal: { ...REV_BAL, opening_match: true, closing_match: true, cross_period_match: false, cross_period_delta: "+3000.00", previous_period_end: "2024-01-31", has_date_gap: true },
-  confirmFields: [["Custody account", "a1"], ["Statement currency", "SGD"], ["Period start", "2024-01-01"], ["Period end", "2024-01-31"], ["Opening balance", "100"], ["Closing balance", "120"], ["Why are these facts confirmed?", "The CSV has no statement header."]] as const,
-  pend3: { items: [{ id: "s0" }, { id: "s1" }, { id: "s2" }], total: 3 },
-  noEnvStmt: { ...REV_STMT, account_id: null, source_envelope_reviewable: true, source_missing_facts: [], source_result_digest: "digest-1", reviewed_envelope: null },
-  unratedRev: { ...REV_STMT, account_id: null, source_envelope_reviewable: true, source_missing_facts: ["balances"], source_result_digest: "a".repeat(64), reviewed_envelope: null, transactions: [REV_FIX.unrated] },
-  bankStmt: { ...REV_STMT, original_filename: "bsb_001_straits_capital.pdf", institution: "Straits Capital", file_path: "", status: "approved", transactions: [{ ...REV_STMT.transactions[0], status: "pending" }] },
+  bankStmt: { ...REV_STMT, original_filename: "bsb_001_straits_capital.pdf", institution: "Straits Capital", file_path: "", status: "approved", account_id: "a1" },
 };
 const UP_DATA = { invCat: "Please select or enter a category." };
 const AI_DATA = { tiers: ["DETERMINISTIC", "TRUSTED", "HIGH", "MEDIUM", "LOW"] as const };
@@ -259,11 +225,6 @@ const RUN_EXTRA = {
   s1Fail: [mkUserRun({ seq: 1, state: "failed", error_code: "extraction_error" })], reqRun: [mkUserRun({ seq: 1, state: "requested", started_at: null, finished_at: null })],
   clsRunning: [mkUserRun({ seq: 1, kind: "classify", state: "running", finished_at: null })],
 };
-const REV_EXTRA = {
-  approvedMsg: "Statement approved. Its transactions are in your reports.",
-  confMsg: /Statement details confirmed and linked to the current extraction result/i, unsupMsg: /positions cannot be confirmed by a cash statement check/i,
-  dormantMsg: /needs your confirmation before it can be used/i, reparseBody: { kind: "extract", hints: { keywords: [], note: null } },
-};
 
 export const navS1Mock = () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useParams: () => ({ id: "s1" }), useSearchParams: () => new URLSearchParams() });
 export const apiDlMock = () => Promise.resolve({ blob: new Blob(["%PDF"]), filename: "f.pdf" });
@@ -271,12 +232,9 @@ const RUN_TBL = {
   normCases: [["", "   ", { body: { kind: "extract", hints: { keywords: [], note: null } } }], ["FX\u2028fee, rent\u2029due", "first\u2028second\u2029third", { body: { kind: "extract", hints: { keywords: ["FX fee", "rent due"], note: "first\nsecond\nthird" } } }]] as const,
   clsChoices: [["parsed", "statement-jan.CSV", true, { body: { kind: "classify", hints: { keywords: [], note: null } } }], ["rejected", "statement-jan.csv", false, { body: { kind: "extract" } }]] as const,
   errMsg: { active: "The statement has an active run.", changed: "The statement changed.", unproc: "unprocessable" },
-  invKeys: [["statement-runs", "s1"], ["statement-review"]], att2Kw: ["interest", "FX fee"], att1Has: ["System · Upload", "Failed", "Error: extraction_error", "No hints"], att2Has: ["Attempt 2", "User · Rerun", "Succeeded"],
+  invKeys: [["statement-runs", "s1"]], att2Kw: ["interest", "FX fee"], att1Has: ["System · Upload", "Failed", "Error: extraction_error", "No hints"], att2Has: ["Attempt 2", "User · Rerun", "Succeeded"],
 };
 const REV_TBL = {
-  confTitle: "Confirm missing source facts", confDlg: "Approve Statement", rejDlg: "Reject Statement", conflictsDlg: "Same rows on another account",
-  conflictTypes: ["DBS From PDF", "Open that statement"], mismatchHas: ["Prior Gap (3198)", "Closing Mismatch", "Prior Δ: 120.00", "Closing Δ: 5.00"],
-  gapHas: ["Prior Gap (3198)", /Unexplained Statement Gap Equity \(3198\)/i],
   wb: "statement-side-by-side-workbench",
 };
 const UP_TBL = { dzCls: "border-[var(--accent)]", csvMsg: "CSV files are parsed directly", selAi: "Please select an AI model", noFile: "Please select a file", dzPrompt: /drop files here/i, bankLbl: /bank \/ institution/i, aiLbl: /ai model/i, upOp: "upload_statement_statements_post" };
@@ -284,19 +242,12 @@ const EV_TBL = { miss: [["Valuation basis", "Valuation basis is required"], ["As
 export const EV = { ...EV_FIX, ...EV_DATA, ...EV_TBL, base: BASE_EV_FORM, panel: "recent-evidence-panel", badge: "manual-trusted-badge", srcTxt: "Acme RSU grant (grant-2026.pdf p3)", saveErr: "Failed to save evidence: save failed", none: "No evidence recorded yet.", save: "Save evidence", sc: "Source class", val: "Value / amount", anc: "Source anchor (optional)", blk: "evidence-readiness-blocker", emp: /employer grant document/i };
 export const AI = { ...AI_FIX, ...AI_DATA, ...AI_EXTRA, clsLbl: "Enable AI classification", saveBtn: /Save changes/i, setErrMsg: "settings unavailable" };
 export const UP = { ...UP_FIX, ...UP_DATA, ...UP_TBL, warns: { r: `[Storage] Failed to read ${UP_FIX.k}:`, w: `[Storage] Failed to write ${UP_FIX.k}:`, rm: `[Storage] Failed to remove ${UP_FIX.k}:` }, pdf: (n = "s.pdf") => mkFile(n, "application/pdf"), csv: (n = "statement.csv", c = "a,b") => mkFile(n, "text/csv", c), png: (n = "statement.png") => mkFile(n, "image/png") };
-export const REV = { ...REV_FIX, ...REV_DATA, ...REV_EXTRA, ...REV_TBL, backAtt: /Back to Needs Confirmation/i, attUrl: "/audit?tab=needs-you", custLbl: "Custody account", createAcc: "Create account", rowTitle: "Review Transaction", cfd: "Confirm statement details", lStmt: "Loading statement", fStmt: "Failed to load statement", rejBy: "Rejected by reviewer", dbsMsg: 'Account "DBS account" created and selected.', prevCol: "stage1-desktop-transaction-region", pdfH: "PDF Preview", pauseMsg: /Approve is paused/i };
+export const REV = { ...REV_FIX, ...REV_DATA, ...REV_TBL, backAtt: /Back to Needs Confirmation/i, attUrl: "/audit?tab=needs-you", lStmt: "Loading statement", fStmt: "Failed to load statement", acctLbl: "Account of this file", pdfH: "PDF Preview" };
 export const RUN = { ...RUN_FIX, ...RUN_EXTRA, ...RUN_TBL, panel: "run-again-panel", attemptsId: "parsing-attempts", stopped: "Auto-refresh Stopped", activeTxt: /A run is in progress/, tooManyKw: "Use at most 20 keywords.", kwLen: "Each keyword has at most 64 characters.", clsOk: "Classification started", parseOk: "Parsing started", t0: "2026-01-01T00:00:00Z", t530: "2026-01-01T00:05:30Z", t701: "2026-01-01T00:07:01Z", pa1: "parsing-attempt-1", pa2: "parsing-attempt-2", kwLst: "Keywords of attempt 2" };
 export const T = {
-  ren, clk, fClk, chg, fChg, chgEl, see, has, noTxt, dis, en, wFor, tick, cnt, callsOf, dlg, noDlg, box, alrt, fAlrt, noAlrt, tid, fTid, txt, fTxt, fAllTxt, lbl, fLbl, noLbl, btn, fBtn, noBtn, lnk, hasLnk, fHasLnk, stRole, role, fRole, noRole, eq, mObj, txtIs, valIs, wValIs, wDis, wEn, wNoTxt, wCnt, wGt, wCall, hasOp, wOp, hasC, cN, hasCls, noCls, hasAttr, esc, sub, selOpt, deferred, memStorage, mockMM, rejectFlow, approveStmt,
+  ren, clk, fClk, chg, fChg, chgEl, see, has, noTxt, dis, en, wFor, tick, cnt, callsOf, dlg, noDlg, box, alrt, fAlrt, noAlrt, tid, fTid, txt, fTxt, fAllTxt, lbl, fLbl, noLbl, btn, fBtn, noBtn, lnk, hasLnk, fHasLnk, stRole, role, fRole, noRole, eq, mObj, txtIs, valIs, wValIs, wDis, wEn, wNoTxt, wCnt, wGt, wCall, hasOp, wOp, hasC, cN, hasCls, noCls, hasAttr, esc, sub, selOpt, deferred, memStorage, mockMM
 };
 
-export function revPreset(api: ApiMock, mode: "dormant" | "unsup" | "unrated" | "bank" | "gap") {
-  if (mode === "dormant") mockStmtApi(api, { stmt: REV.dormant, rev: REV.dormant, extra: (op) => (op === OP.ACCTS ? Promise.resolve(REV.dormantAccts) : undefined) });
-  else if (mode === "unsup") mockStmtApi(api, { stmt: REV.unsup, rev: REV.unsup });
-  else if (mode === "unrated") mockStmtApi(api, { stmt: REV.stmt, rev: REV.unratedRev, extra: (op) => (op === OP.ACCTS ? Promise.resolve(REV.twoAccts) : undefined) });
-  else if (mode === "bank") mockStmtApi(api, { stmt: REV.bankStmt, rev: REV.bankStmt });
-  else mockStmtApi(api, { stmt: REV.stmt, rev: { ...REV.stmt, balance_validation_result: REV.gapBal } });
-}
 export function runMount(api: ApiMock, opts: Parameters<typeof setupRunApi>[1], ui: React.ReactElement) { api.mockReset(); setupRunApi(api, opts); return render(ui); }
 export const aiSetApi = (api: ApiMock, mode: "ok" | "fail") => {
   api.mockImplementation((async (op: string) => { if (op === OP.SET_GET) return mode === "ok" ? AI.setBase : AI.setErrGet; if (mode === "ok") return AI.setPatch; throw new Error("update failed"); }) as never);
@@ -309,53 +260,6 @@ export const isNull = (el: unknown) => expect(el).toBeNull();
 export const chk = (el: unknown, b = true) => (b ? expect(el).toBeChecked() : expect(el).not.toBeChecked());
 export function renProbe(flow: string, ui: React.ReactElement, ids?: string[]) { const probe = createInvalidationProbe(flow as never, ids); return { probe, ...render(React.createElement(probe.wrapper, null, ui)) }; }
 
-const approveStub = (api: ApiMock, rev: unknown, count: number, accts?: unknown) => {
-  let body: unknown = null;
-  mockStmtApi(api, {
-    stmt: REV.stmt, rev,
-    extra: (op, req) => (accts && op === OP.ACCTS ? Promise.resolve(accts) : op === OP.APPROVE ? ((body = req?.body), Promise.resolve({ journal_entries_created: count })) : undefined),
-  });
-  return () => body;
-};
-export function revMocks(api: ApiMock) {
-  return {
-    retry: () => {
-      let n = 0;
-      mockStmtApi(api, { extra: (op) => (op === OP.STMT || op === OP.REV ? (++n === 1 ? Promise.reject(new Error("network fail")) : Promise.resolve(REV.stmt)) : undefined) });
-      return () => n;
-    },
-    mismatch: (retry: (...a: unknown[]) => void) => mockStmtApi(api, { stmt: REV.stmt, rev: { ...REV.stmt, balance_validation_result: REV.mismatchBal }, extra: (op, req) => (op === OP.RUN_POST ? (retry(req?.body), Promise.resolve({})) : undefined) }),
-    envelope: () => {
-      let ok = false, done!: () => void; const posted = new Promise<void>((r) => { done = r; });
-      mockStmtApi(api, { stmt: REV.stmt, rev: () => (ok ? REV.confirmed : REV.missing), extra: (op) => (op === OP.ACCTS ? Promise.resolve(REV.cashAccts) : op === OP.CONFIRM ? ((ok = true), done(), Promise.resolve({ id: "review-1" })) : undefined) });
-      return posted;
-    },
-    inlineAcc: (institution?: string, type = "ASSET") => {
-      let created = false, body: unknown = null; const acc = { id: "acc-1", name: "DBS account", currency: "SGD" };
-      const of = (stmt: object) => ({ ...stmt, ...(institution ? { institution } : {}), custody_account_type: type });
-      mockStmtApi(api, { stmt: of(REV.stmt), rev: of(REV.noEnvStmt), extra: (op, req) => (op === OP.ACCTS ? Promise.resolve({ items: created ? [acc] : [] }) : op === OP.ACCT_POST ? ((created = true), (body = req?.body), Promise.resolve(acc)) : undefined) });
-      return () => body;
-    },
-    cust2826: () => approveStub(api, REV.acct2826, 1, REV.existingAccts),
-    nav: () => {
-      let status = "parsed";
-      const mk = () => ({ ...REV.stmt, status, validation_error: status === "rejected" ? "Rejected by reviewer" : null });
-      const ex = (op: string, req?: ReqArg) => op === OP.APPROVE ? ((status = "approved"), Promise.resolve({ journal_entries_created: 2 })) : op === OP.REJECT ? (expect(req?.body).toEqual({ notes: "Needs re-parse" }), (status = "rejected"), Promise.resolve({ success: true })) : undefined;
-      return { reset: () => { status = "parsed"; mockStmtApi(api, { stmt: mk, rev: mk, pend: REV.pend3, extra: ex }); } };
-    },
-    unratedApprove: () => approveStub(api, { ...REV.stmt, validation_error: null, transactions: [REV.unrated] }, 1),
-    conflicts: () => mockStmtApi(api, { stmt: REV.stmt, conflicts: REV.conflicts, extra: (op, req) => (op === OP.RESOLVE_CONF ? (expect(req?.body).toEqual({}), Promise.resolve({ resolved: true, resolved_at: "2026-06-14T00:00:00Z" })) : undefined) }),
-    rowModal: () => {
-      const row = { id: "row-1", on: "2024-01-03", text: "Salary", money_in: true, amount: "20.00", currency: "SGD", balance_after: null, event_id: null, transfer_with: null, payer: "in SALARY", category: "TO_CONFIRM", reason: "", by_person: false, single: false, to_confirm: true };
-      const answers: Record<string, unknown> = {
-        list_rows_book_rows_get: { items: [row] },
-        list_categories_book_categories_get: { items: [{ code: "SALARY", label: "Salary", side: "IN", meaning: "Pay" }] },
-        put_judgement_book_judgements_put: null,
-      };
-      mockStmtApi(api, { stmt: REV.stmt, rev: REV.stmt, extra: (op) => (op in answers ? Promise.resolve(answers[op]) : undefined) });
-    },
-  };
-}
 export const runErrCases = (ApiErr: new (m: string, s: number, k: string, r?: null, d?: never) => Error) => [
   ["409 active run", () => new ApiErr(RUN.errMsg.active, 409, "conflict", null, { active_run_id: "run-active" } as never), RUN.activeMsg],
   ["409 changed", () => new ApiErr(RUN.errMsg.changed, 409, "conflict", null, { error_id: "conflict" } as never), RUN.changedMsg],
@@ -365,7 +269,6 @@ export const runErrCases = (ApiErr: new (m: string, s: number, k: string, r?: nu
 const runHbOpts = (fin: () => boolean, up = false) => ({ status: () => (fin() ? "rejected" : "parsing"), runs: () => (fin() ? RUN.hbDone : up ? RUN.hbUploadFail : RUN.hbActive) });
 const runPollOpts = (st: () => StatementRun["state"]) => ({ runs: () => [mkUserRun({ seq: 1, state: st(), finished_at: st() === "running" ? null : "2026-01-05T08:01:00Z" })] });
 const kws = (n: number, l = 5) => Array.from({ length: n }, (_, i) => `${i}`.padEnd(l, "k")).join(", ");
-export const revBlockModes = [["dormant", "Confirm source facts", REV.dormantMsg, "a1", false], ["unsup", "Source review required", REV.unsupMsg, "", true]] as const;
 export function evFill(v = "12500", s = "Acme RSU grant") { chg("Value / amount", v); chg("Source label", s); }
 const checkCallsNoSecret = (calls: unknown[][], secret: string) => { for (const c of calls) expect(JSON.stringify(c[1] ?? {})).not.toContain(secret); };
 export const aborted = (s?: AbortSignal) => expect(s?.aborted).toBe(true);
@@ -375,7 +278,6 @@ const checkInvKeys = (inv: { mock: { calls: unknown[][] } }, keys: readonly (rea
 };
 const listIds = (root: HTMLElement, prefix: string) => within(root).getAllByRole("listitem").map((i) => i.dataset.testid).filter((d) => d?.startsWith(prefix));
 const listTxts = (root: HTMLElement, name: string) => within(within(root).getByRole("list", { name })).getAllByRole("listitem").map((c) => c.textContent);
-const runRej422 = (ApiErr: new (m: string, s: number, k: string) => Error) => ({ status: "parsed", runs: () => [], reject: () => Promise.reject(new ApiErr(JSON.stringify({ detail: [{ input: "SECRET-REJECT-NOTE" }] }), 422, "validation_error")) });
 export const runCls409 = (ApiErr: new (m: string, s: number, k: string, r?: null, d?: never) => Error, reply: () => () => Promise<unknown>) => ({ status: "parsed", runs: () => [mkUserRun({ seq: 1 })], post: () => reply()() });
 export const err409 = (ApiErr: new (m: string, s: number, k: string, r?: null, d?: never) => Error, msg: string, d: Record<string, unknown>) => () => Promise.reject(new ApiErr(msg, 409, "conflict", null, d as never));
 export const err422 = (ApiErr: new (m: string, s: number, k: string, r?: null, d?: never) => Error, msg: string, d: Record<string, unknown>) => () => Promise.reject(new ApiErr(msg, 422, "validation_error", null, d as never));
@@ -393,9 +295,9 @@ export async function runHintChecks(api: ApiMock, ui: React.ReactElement, kw: ()
   const inv = vi.spyOn(QueryClient.prototype, "invalidateQueries");
   try {
     const v = runMount(api, { runs: () => RUN.s1Fail }, ui);
-    await fTid(RUN.panel); await wGt(api, OP.REV, 0); const b = [OP.STMT, OP.REV, OP.RUNS].map((op) => cnt(api, op)); inv.mockClear();
+    await fTid(RUN.panel); await wGt(api, OP.STMT, 0); const b = [OP.STMT, OP.RUNS].map((op) => cnt(api, op)); inv.mockClear();
     post(RUN.hintKw, RUN.hintNote); await wCnt(api, OP.RUN_POST, 1); eq(callsOf(api, OP.RUN_POST)[0][1], RUN.hintReq);
-    await wValIs(kw, ""); valIs(note(), ""); for (const [i, op] of [OP.STMT, OP.REV, OP.RUNS].entries()) await wGt(api, op, b[i]);
+    await wValIs(kw, ""); valIs(note(), ""); for (const [i, op] of [OP.STMT, OP.RUNS].entries()) await wGt(api, op, b[i]);
     checkInvKeys(inv, RUN.invKeys); v.unmount();
   } finally { inv.mockRestore(); }
   runMount(api, { runs: () => [] }, ui); await fTid(RUN.panel);
@@ -411,7 +313,7 @@ export async function runPollCases(api: ApiMock, ui: React.ReactElement) {
   const ca = cnt(api, OP.RUNS); st = "succeeded"; await tick(3100); await wEn("Run again"); gt(cnt(api, OP.RUNS), ca);
   const ce = cnt(api, OP.RUNS); await tick(9000); eq(cnt(api, OP.RUNS), ce); v2.unmount();
   fin = false; runMount(api, runHbOpts(() => fin, true), ui); await see(/Parsing in progress/);
-  fin = true; await tick(3100); await see("Parsing Failed"); await wEn("Run again"); clk("Run again"); await wCnt(api, OP.RUN_POST, 1);
+  fin = true; await tick(3100); await see("This file could not be read"); await wEn("Run again"); clk("Run again"); await wCnt(api, OP.RUN_POST, 1);
 }
 export async function runCtrlChecks(api: ApiMock, ui: React.ReactElement, kw: () => HTMLElement, note: () => HTMLElement) {
   runMount(api, { runs: () => [] }, ui); await fTid(RUN.panel); hasAttr(note(), "maxlength", "500");
@@ -421,13 +323,7 @@ export async function runCtrlChecks(api: ApiMock, ui: React.ReactElement, kw: ()
   chgEl(kw(), "می\u200cخواهم"); for (const b of ["\u0007", "\r"]) { chgEl(note(), `first${b}second`); dis("Run again"); }
   chgEl(note(), "a\u200db\n\twith tab"); en("Run again"); noAlrt();
 }
-export async function runRejectChecks(api: ApiMock, ui: React.ReactElement, cdlg: React.ReactElement, toast: ReturnType<typeof vi.fn>, ApiErr: new (m: string, s: number, k: string) => Error) {
-  const v1 = runMount(api, runRej422(ApiErr), ui); await fClk("Reject"); const d1 = await dlg("Reject Statement"), b1 = box(d1);
-  hasAttr(b1, "maxlength", "500"); chgEl(b1, "bad\u0007note"); clk("Reject", d1); await wCall(toast, RUN.ctrlMsg, "error"); eq(cnt(api, OP.REJECT), 0);
-  chgEl(b1, "SECRET-REJECT-NOTE"); clk("Reject", d1); await wCall(toast, RUN.invalidMsg, "error");
-  expect(JSON.stringify(toast.mock.calls)).not.toContain("SECRET-REJECT-NOTE"); v1.unmount();
-  const v2 = runMount(api, { status: "parsed", runs: () => [] }, ui); await rejectFlow("first\u2028second\u2029third");
-  await wFor(() => mObj(callsOf(api, OP.REJECT)[0][1], RUN.rejReq)); v2.unmount();
+export async function runBooksChecks(api: ApiMock, ui: React.ReactElement, cdlg: React.ReactElement) {
   const { rerender, unmount } = ren(React.cloneElement(cdlg, { input: { label: "Reason", maxLength: 12 } }));
   hasAttr(box(), "maxlength", "12"); rerender(React.cloneElement(cdlg, { input: { label: "Reason" } })); expect(box()).not.toHaveAttribute("maxlength"); unmount();
   runMount(api, { status: "approved", runs: () => [mkUserRun({ seq: 1 })] }, ui); await fTid(RUN.attemptsId); await fTid(RUN.panel); noBtn("Retry Parse");  // A file in the books can be read again.
@@ -435,18 +331,6 @@ export async function runRejectChecks(api: ApiMock, ui: React.ReactElement, cdlg
 export async function upErrStorageChecks(ui: React.ReactElement, up: ReturnType<typeof vi.fn>, tr: ReturnType<typeof vi.fn>, evFailed: string, put: (f: File | File[], k?: string) => Promise<void>) {
   up.mockRejectedValueOnce(new Error("Server Error")); ren(ui); await put(UP.pdf()); clk(/upload & parse/i);
   await see("Server Error"); hasC(tr, evFailed, expect.objectContaining({ error_category: "error" })); checkCallsNoSecret(tr.mock.calls, "Server Error");
-}
-export async function revNavAndOriginFlows(n: { reset: () => void }, renP: () => { unmount: () => void }, nav: { push: ReturnType<typeof vi.fn>; searchParams: URLSearchParams }, trackFn: unknown, ev: string) {
-  n.reset(); const v1 = renP(); await fClk("← Prev"); clk("Next →"); hasC(nav.push, "/statements/s0"); hasC(nav.push, "/statements/s2");
-  await approveStmt(); await see(REV.approvedMsg); hasC(trackFn, ev, expect.objectContaining({ statement_id: "s1" })); noBtn("Approve"); v1.unmount();
-  n.reset(); const v2 = renP(); await rejectFlow("Needs re-parse"); await see("Parsing Failed"); has([REV.rejBy]); inDoc(btn("Run again")); noBtn("Retry Parse"); v2.unmount();
-  n.reset(); nav.searchParams = new URLSearchParams("from=attention"); renP(); await fHasLnk(REV.backAtt, REV.attUrl); await approveStmt(); await wCall(nav.push, REV.attUrl);
-}
-export async function revApproveFlows(mv: ReturnType<typeof revMocks>, renP: (m?: "unrated") => { unmount: () => void }) {
-  const v1 = renP("unrated"); await wValIs(() => lbl(REV.custLbl), "acc-dbs"); v1.unmount();
-  const body = mv.unratedApprove(); renP();
-  await fClk("Approve"); const d = await dlg(REV.confDlg); noTxt(/default categories/i); noBtn(/Auto-Fill/i);
-  clk("Approve", d); await wFor(() => mObj(body(), { create_account_if_missing: true }));
 }
 export async function evPanelMobileFlow(api: ApiMock, mv: (l?: Parameters<typeof mockValApi>[1], p?: Promise<unknown>) => void, G: (o?: Record<string, unknown>) => React.ReactElement, scCfg: { value: string }[], vbo: unknown[]) {
   mockMM(); mv(EV.snaps); const v1 = ren(G({ initialSourceClass: "liability_statement" }));

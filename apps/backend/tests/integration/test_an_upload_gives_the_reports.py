@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from tests.integration.test_core_journeys_books import _flows, model_names_rows as model_names_rows
 from tests.integration.test_user_case_journeys import (
     _account,
-    _approve,
+    _say_account,
     _balances,
     _bank_csv,
     _get,
@@ -34,7 +34,7 @@ FILE = _bank_csv(*MARCH, "1000.00", "1380.00", ROWS)
 
 async def _to_confirm(client: AsyncClient, statement: str) -> tuple[list[str], dict | None]:
     """The marked rows of the statement, and what the reports say about them."""
-    shown = await _get(client, f"/statements/{statement}/review")
+    shown = await _get(client, f"/statements/{statement}")
     assert shown["status"] == "approved"
     open_items = {item["code"]: item for item in (await _get(client, PACKAGE))["readiness"]["blockers"]}
     # The account of the best guesses is the product's own: nobody is asked to classify it.
@@ -99,10 +99,9 @@ async def test_a_file_that_may_be_of_two_accounts_asks(client: AsyncClient, mode
 
     statement = await _upload(client, "dbs.csv", FILE, "DBS")
 
-    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "parsed"
-    refused = await _approve(client, statement, create_account_if_missing=True)
-    assert refused.status_code == 400 and refused.json()["error_id"] == "custody_account_required", refused.text
-    chosen = await _approve(client, statement, account_id=accounts[1])
+    assert (await _get(client, f"/statements/{statement}"))["status"] == "parsed"
+    assert "Say which account" in (await _get(client, f"/statements/{statement}"))["validation_error"]
+    chosen = await _say_account(client, statement, accounts[1])
     assert chosen.status_code == 200, chosen.text
     assert (await _balances(client))["DBS Joint"] == Decimal("1380.00")
 
@@ -115,6 +114,8 @@ async def test_the_bills_of_a_new_card_are_of_one_card(client: AsyncClient, mode
     first = await _upload(client, "a.csv", FIRST_BILL, "Citi")
     await _upload(client, "b.csv", second, "Citi")
 
-    assert (await _get(client, f"/statements/{first}/review"))["custody_account_type"] == "LIABILITY"
+    card = (await _get(client, f"/statements/{first}"))["account_id"]
+    accounts = (await _get(client, "/accounts"))["items"]
+    assert [account["type"] for account in accounts if account["id"] == card] == ["LIABILITY"]
     held = {name: amount for name, amount in (await _balances(client)).items() if name.startswith("Citi")}
     assert held == {"Citi": Decimal("200.00")}

@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import re
-from datetime import date
-from decimal import Decimal
 
 import httpx
 import pytest
 from playwright.async_api import Page, expect
 from tests.benchmarks.statement_generators import generate_standard_operations_csv
-from tests.fixtures.provider_review import FixtureEnvelope, approve_statement_with_fixture_review
+from tests.fixtures.statement_books import put_statement_in_books
 
 from tests.e2e._journey_helpers import (
     api_url,
@@ -116,19 +114,7 @@ async def test_journal_post_void_reversal_and_statement_provenance_lineage(
     async with httpx.AsyncClient(
         headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=60.0
     ) as client:
-        await approve_statement_with_fixture_review(
-            client,
-            api_url=api_url,
-            statement_id=stmt_id,
-            envelope=FixtureEnvelope(
-                currency="SGD",
-                period_start=date(2025, 4, 1),
-                period_end=date(2025, 4, 30),
-                opening_balance=Decimal("10000.00"),
-                closing_balance=Decimal("12800.00"),
-                rationale="Deterministic operations CSV fixture facts.",
-            ),
-        )
+        await put_statement_in_books(client, api_url=api_url, statement_id=stmt_id)
 
     memo_text = "Manual Void Reversal Proof"
     await page.goto(get_url("/journal"), wait_until="domcontentloaded")

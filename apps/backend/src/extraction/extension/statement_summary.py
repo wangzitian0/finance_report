@@ -18,14 +18,13 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.base.source_vocabulary import BankStatementStatus
-from src.extraction.extension.statement_validation import pending_stage1_review_filter
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.platform import paginate
@@ -40,10 +39,8 @@ class StatementEventSource:
     uploaded_document_id: UUID | None
     file_hash: str
     status: str
-    stage1_status: str | None
     created_at: datetime
     updated_at: datetime | None
-    stage1_reviewed_at: datetime | None
 
 
 async def get_statement_event_sources(db: AsyncSession, user_id: UUID) -> list[StatementEventSource]:
@@ -63,10 +60,8 @@ async def get_statement_event_sources(db: AsyncSession, user_id: UUID) -> list[S
             uploaded_document_id=statement.uploaded_document_id,
             file_hash=statement.file_hash,
             status=statement.status.value,
-            stage1_status=statement.stage1_status.value if statement.stage1_status is not None else None,
             created_at=statement.created_at,
             updated_at=statement.updated_at,
-            stage1_reviewed_at=statement.stage1_reviewed_at,
         )
         for statement in result.scalars().all()
     ]
@@ -171,25 +166,15 @@ async def list_statements_page(
     db: AsyncSession,
     user_id: UUID,
     *,
-    pending_review_only: bool = False,
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[StatementSummary], dict[UUID, UploadedDocument | None], int]:
     """Return paginated statement summaries with resolved uploaded documents."""
-    if pending_review_only:
-        clauses: tuple[Any, ...] = (
-            StatementSummary.user_id == user_id,
-            StatementSummary.status == BankStatementStatus.PARSED,
-            pending_stage1_review_filter(),
-        )
-    else:
-        clauses = (
-            StatementSummary.user_id == user_id,
-            StatementSummary.status != BankStatementStatus.RETIRED,
-        )
     statements, total = await paginate(
         db,
-        select(StatementSummary).where(*clauses),
+        select(StatementSummary).where(
+            StatementSummary.user_id == user_id, StatementSummary.status != BankStatementStatus.RETIRED
+        ),
         limit=limit,
         offset=offset,
         order_by=(StatementSummary.created_at.desc(), StatementSummary.id.desc()),

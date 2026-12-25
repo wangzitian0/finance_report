@@ -10,7 +10,7 @@ import fitz
 import pytest
 from sqlalchemy import select
 
-from src.extraction import BankStatementStatus, DocumentSource, Stage1Status
+from src.extraction import BankStatementStatus, DocumentSource
 from src.extraction.base.validation import UNVERIFIED_SOURCE_SCORE_CAP
 from src.extraction.extension.service import ExtractionService
 from src.extraction.orm.layer2 import AtomicTransaction
@@ -147,7 +147,6 @@ async def test_unreconciled_parse_persists_draft_rows_in_pending_review(tmp_path
         (await db.execute(select(AtomicTransaction).where(AtomicTransaction.user_id == test_user.id))).scalars().all()
     )
     assert persisted.status == BankStatementStatus.PARSED
-    assert persisted.stage1_status == Stage1Status.PENDING_REVIEW
     assert persisted.balance_validated is False
     assert (persisted.confidence_score or 0) <= UNVERIFIED_SOURCE_SCORE_CAP
     assert len(persisted_txns) == 1

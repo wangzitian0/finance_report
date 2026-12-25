@@ -1,15 +1,14 @@
 """One synthetic document for each upload path of the app.
 
 Data only, with no test or browser imports: the tooling contracts read it too.
-The statement facts are those the generator of each fixture declares. They feed the
-review envelope; no journey compares the model's reading with them.
+The statement facts are those the generator of each fixture declares. They name the currency
+and the days of the reports; no journey compares the model's reading with them.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
 
 _PDF_FIXTURES = "tests/fixtures/pdf/generated"
 
@@ -33,8 +32,6 @@ class DocumentCase:
     currency: str
     period_start: date
     period_end: date
-    opening_balance: Decimal
-    closing_balance: Decimal
     rows: int
     brokerage: bool = False
 
@@ -49,8 +46,6 @@ DOCUMENT_CASES: tuple[DocumentCase, ...] = (
         "SGD",
         date(2025, 3, 1),
         date(2025, 3, 31),
-        Decimal("8500.00"),
-        Decimal("8709.21"),
         8,
     ),
     DocumentCase(
@@ -62,8 +57,6 @@ DOCUMENT_CASES: tuple[DocumentCase, ...] = (
         "SGD",
         date(2025, 4, 1),
         date(2025, 4, 30),
-        Decimal("-1200.00"),
-        Decimal("-650.00"),
         5,
     ),
     DocumentCase(
@@ -75,8 +68,6 @@ DOCUMENT_CASES: tuple[DocumentCase, ...] = (
         "USD",
         date(2025, 3, 1),
         date(2025, 3, 31),
-        Decimal("10000.00"),
-        Decimal("11325.50"),
         5,
         brokerage=True,
     ),
@@ -89,8 +80,6 @@ DOCUMENT_CASES: tuple[DocumentCase, ...] = (
         "SGD",
         date(2026, 3, 1),
         date(2026, 3, 31),
-        Decimal("1000.00"),
-        Decimal("4500.00"),
         2,
     ),
     # A picture of a statement page: the MariBank fixture, rendered to PNG with
@@ -104,8 +93,6 @@ DOCUMENT_CASES: tuple[DocumentCase, ...] = (
         "SGD",
         date(2025, 4, 1),
         date(2025, 4, 30),
-        Decimal("4200.00"),
-        Decimal("3114.29"),
         7,
     ),
 )

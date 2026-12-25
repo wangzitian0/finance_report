@@ -67,7 +67,7 @@ def _action(
     score_boost: int,
     action_type: Literal[
         "UPLOAD_STATEMENT",
-        "REVIEW_STATEMENT",
+        "OPEN_FILE",
         "CATEGORIZE_TRANSACTIONS",
         "RESOLVE_EQUATION",
         "RESOLVE_FX_RATE",
@@ -419,7 +419,7 @@ async def compute_personal_data_quality(
         lineage_detail = "Upload source statements to anchor ledger transactions to immutable evidence."
     elif caliber_disagreed_count > 0 and unlinked_count == 0:
         lineage_summary = f"{caliber_disagreed_count} statement(s) have disagreed extraction calibers"
-        lineage_detail = "Review statement figures where independent extraction calibers disagreed."
+        lineage_detail = "Two independent readings of a file disagreed. Compare its rows with the file."
     else:
         lineage_summary = f"{unlinked_count} statement(s) missing immutable source file link"
         lineage_detail = "Re-upload missing original document to anchor report evidence."
@@ -495,12 +495,12 @@ async def compute_personal_data_quality(
     if pending_count > 0:
         action_items.append(
             _action(
-                "review_pending_statements",
+                "open_waiting_files",
                 "P1",
-                f"Review {pending_count} Pending Statement(s)",
-                "Approve or confirm parsed statements so balances reflect in your ledger.",
+                f"{pending_count} File(s) Not in the Books",
+                "These files were read but are not in the books. Each says why on its page.",
                 min(20, pending_count * 5),
-                "REVIEW_STATEMENT",
+                "OPEN_FILE",
                 "/upload",
             )
         )

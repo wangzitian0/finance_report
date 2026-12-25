@@ -18,10 +18,6 @@ export const LEDGER_DERIVED_QUERY_KEYS: readonly QueryKey[] = [
   ["report-package"],
   ["reports-net-worth-allocation"],
   ["workflow"],
-  ["statement-review"],
-  ["pending-statements"],
-  ["statement-conflicts"],
-  ["statement-review-custody-accounts"],
   ["journal-entries"],
   ["book"],
   // The advisor brief reads the report readiness, so a ledger change can outdate it.

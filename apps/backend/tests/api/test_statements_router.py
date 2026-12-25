@@ -24,7 +24,6 @@ from src.extraction import (
     ExtractedTransactionRow,
     ExtractionError,
     ParseJob,
-    Stage1Status,
     TransactionDirection,
     get_current_statement_extraction_result,
     load_evidence_lineage,
@@ -285,96 +284,13 @@ async def test_upload_storage_failure_logs_safe_audit_context(client: AsyncClien
     )
 
 
-async def test_pending_review_and_decisions(client: AsyncClient, db, monkeypatch, storage_stub, test_user):
-    contents = [b"review-70", b"review-90"]
-    score_by_hash = {hashlib.sha256(c).hexdigest(): s for c, s in zip(contents, [70, 90])}
-    _patch_parse_document(
-        monkeypatch,
-        test_user.id,
-        confidence_score=lambda h: score_by_hash[h],
-        # A reading with no row and no balance stays out until a person states what it holds.
-        modifier=lambda s, _: vars(s).update(opening_balance=None, closing_balance=None),
-    )
-    account = await create_statement_account(db, test_user.id, "Review Queue Account")
-    await db.commit()
-    created_ids = [
-        (await _post_upload(client, f"statement-{i}.pdf", c, account_id=account.id)).json()["id"]
-        for i, c in enumerate(contents)
-    ]
-    await statement_pipeline.wait_for_parse_tasks()
-    pending = (await client.get("/statements/pending-review")).json()
-    assert pending["total"] == 2 and {item["id"] for item in pending["items"]} == set(created_ids)
-
-    statement_id = created_ids[0]
-    source_result = await get_current_statement_extraction_result(db, user_id=test_user.id, statement_id=statement_id)
-    envelope_resp = await client.post(
-        f"/statements/{statement_id}/review-envelopes",
-        json={
-            "source_result_digest": source_result.content_digest,
-            "account_id": str(account.id),
-            "currency": "SGD",
-            "period_start": "2025-01-01",
-            "period_end": "2025-01-31",
-            "opening_balance": "100.00",
-            "closing_balance": "100.00",
-            "rationale": "Reviewed the dormant original source and confirmed its balances.",
-        },
-    )
-    assert envelope_resp.status_code == status.HTTP_200_OK
-    approved, _ = await statement_validation_mod.approve_statement_with_transactions(db, statement_id, test_user.id)
-    await db.commit()
-    assert approved.status == BankStatementStatus.APPROVED
-    rejected = await statement_validation_mod.reject_statement(db, statement_id, test_user.id, reason="Incorrect data")
-    await db.commit()
-    assert rejected.status == BankStatementStatus.REJECTED
-
-
-async def test_stage1_reject_triggers_reparse(client: AsyncClient, db, monkeypatch, storage_stub, test_user):
-    statement = await add_statement(db, test_user.id, "hash_stage1_reject_reparse", confidence=70)
-    document = await seed_uploaded_document(
-        db, statement, file_path="statements/reject-reparse.pdf", original_filename="reject-reparse.pdf"
-    )
-    statement_id, doc_name, doc_path = statement.id, document.original_filename, document.file_path
-    await db.commit()
-    queued: dict[str, object] = {}
-
-    async def fake_parse_bg(**kwargs):
-        queued.update(kwargs)
-
-    monkeypatch.setattr("src.composition.compose_statement_ingestion_use_case", _compose_mock_ingestion(fake_parse_bg))
-    resp = await client.post(f"/statements/{statement_id}/rejections", json={"notes": "Needs re-parse"})
-    assert resp.status_code == status.HTTP_200_OK
-    await statement_pipeline.wait_for_parse_tasks()
-    job = queued["job"]
-    assert (resp.json()["status"], resp.json()["validation_error"]) == (BankStatementStatus.PARSING.value, None)
-    assert isinstance(job, ParseJob) and (
-        job.statement_id,
-        job.filename,
-        job.user_id,
-        job.storage_key,
-        queued["content"],
-    ) == (statement_id, doc_name, test_user.id, doc_path, b"dummy content")
-    assert await db.scalar(select(func.count(JournalEntry.id)).where(JournalEntry.user_id == test_user.id)) == 0
-    assert (
-        await db.scalar(
-            select(func.count(JournalLine.id))
-            .join(JournalEntry)
-            .where(
-                JournalEntry.user_id == test_user.id,
-                JournalEntry.status.in_([JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED]),
-            )
-        )
-        == 0
-    )
-
-
 @pytest.mark.parametrize(
     ("method", "path", "kwargs"),
     [
         ("GET", f"/statements/{_ZERO_UUID}", {}),
         ("POST", f"/statements/{_ZERO_UUID}/runs", {"json": {}}),
         ("DELETE", f"/statements/{_ZERO_UUID}", {}),
-        ("GET", f"/statements/{_ZERO_UUID}/review", {}),
+        ("GET", f"/statements/{_ZERO_UUID}", {}),
     ],
 )
 async def test_statement_not_found_endpoints(client: AsyncClient, method, path, kwargs):
@@ -422,7 +338,6 @@ async def test_retry_statement_invalid_status(client: AsyncClient, db, test_user
         (
             BankStatementStatus.PARSED,
             {
-                "stage1_status": Stage1Status.PENDING_REVIEW,
                 "balance_validated": False,
                 "validation_error": "Balance mismatch",
             },
@@ -457,9 +372,9 @@ async def test_retry_statement_completion_and_failure(
     assert upload_resp.status_code == status.HTTP_202_ACCEPTED
     stmt_id = upload_resp.json()["id"]
     await statement_pipeline.wait_for_parse_tasks()
-    rejected = await statement_validation_mod.reject_statement(db, stmt_id, test_user.id, reason="Low confidence")
+    failed = await db.get(StatementSummary, stmt_id, populate_existing=True)
+    failed.status = BankStatementStatus.REJECTED
     await db.commit()
-    assert rejected.status == BankStatementStatus.REJECTED
 
     release_retry = asyncio.Event()
 
@@ -557,72 +472,20 @@ async def test_delete_statement_success(client: AsyncClient, db, test_user, monk
     assert (await db.get(StatementSummary, statement_id, populate_existing=True)).status is BankStatementStatus.RETIRED
 
 
-async def test_get_statement_for_review_omits_unused_presigned_pdf_url(client: AsyncClient, db, test_user, monkeypatch):
-    """#2959: Review response no longer mints an unused presigned pdf_url."""
+async def test_get_statement_omits_a_presigned_pdf_url(client: AsyncClient, db, test_user, monkeypatch):
+    """#2959: The response of a file mints no presigned pdf_url."""
     statement = await add_statement(db, test_user.id, "hash_review_no_presign", confidence=75)
     await seed_uploaded_document(db, statement, file_path="statements/review/no-presign.pdf")
     await db.commit()
     mock_storage = MagicMock()
     monkeypatch.setattr("src.routers.statements.StorageService", MagicMock(return_value=mock_storage))
 
-    resp = await client.get(f"/statements/{statement.id}/review")
+    resp = await client.get(f"/statements/{statement.id}")
     result = resp.json()
     assert resp.status_code == status.HTTP_200_OK and result["id"] == str(statement.id)
     assert "pdf_url" not in result
-    assert {"opening_balance", "closing_match"} <= result["balance_validation_result"].keys()
+    assert [of["currency"] for of in result["balances"]] == [statement.currency]
     mock_storage.generate_presigned_url.assert_not_called()
-
-
-async def test_approve_statement_rejects_stale_source_result_digest(client: AsyncClient, db, test_user):
-    """#3025: Stale tab digest returns 409 Conflict instead of posting an unseen extraction result."""
-    from pathlib import Path
-
-    from src.composition import compose_statement_posting_dependencies
-    from src.extraction.extension.extraction_trace import build_extraction_trace_records
-    from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
-
-    account = await create_statement_account(db, test_user.id, "Digest Pin Account")
-    statement = build_statement(test_user.id, "hash_approve_digest_pin", 90)
-    statement.account_id = account.id
-    statement.currency = "SGD"
-    statement.opening_balance = Decimal("100.00")
-    statement.closing_balance = Decimal("100.00")
-    db.add(statement)
-    await db.flush()
-    await seed_uploaded_document(db, statement, file_path="statements/doc/digest.pdf")
-    source = DocumentSource.resolve(path=Path("digest.pdf"), content=b"%PDF-1.7-digest")
-    result = await persist_mock_result(db, source=source, statement=statement, transactions=[])
-    trace_records = build_extraction_trace_records(
-        result,
-        user_id=test_user.id,
-        execution_id=f"statement:{statement.id}:result:{result.result_id}",
-        occurred_at=statement.created_at,
-    )
-    await compose_statement_posting_dependencies().trace_emitter_factory(db).emit_many(trace_records)
-    await persist_statement_extraction_result(
-        db, statement=statement, result=result, source_trace_record_id=trace_records[0].record_id
-    )
-    await db.commit()
-
-    for body in (None, {}, {"create_account_if_missing": True}):
-        missing_resp = await client.post(f"/statements/{statement.id}/approvals", json=body)
-        assert missing_resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-        assert "expected_source_result_digest" in missing_resp.json()["detail"]
-    await db.refresh(statement)
-    assert statement.status == BankStatementStatus.PARSED
-
-    stale_resp = await client.post(
-        f"/statements/{statement.id}/approvals",
-        json={"expected_source_result_digest": "0" * 64},
-    )
-    assert stale_resp.status_code == status.HTTP_409_CONFLICT
-    assert "changed" in stale_resp.json()["detail"].lower() or "reload" in stale_resp.json()["detail"].lower()
-
-    fresh_resp = await client.post(
-        f"/statements/{statement.id}/approvals",
-        json={"expected_source_result_digest": result.content_digest},
-    )
-    assert fresh_resp.status_code == status.HTTP_200_OK
 
 
 @pytest.mark.parametrize(
@@ -785,109 +648,6 @@ async def test_upload_statement_releases_db_transaction_during_s3_and_handles_co
     assert len(uploaded_keys) == 2 and deleted_keys == [uploaded_keys[1]]
 
 
-async def test_review_endpoint_exposes_multicaliber_observations_and_reconciliation(
-    client: AsyncClient, db, db_engine, test_user
-) -> None:
-    from uuid import uuid4
-
-    from src.extraction.base.result import (
-        ExtractionMethod,
-        SourceProvenance,
-        StatementBalanceFact,
-        StatementEvidenceType,
-        StatementExtractionResult,
-        StatementSourceType,
-    )
-    from src.extraction.base.run_vocabulary import ExtractionCaliber
-    from src.extraction.extension.reviewed_statement_envelope import (
-        persist_caliber_observation_result,
-        persist_statement_extraction_result,
-    )
-
-    stmt = await add_statement(db, test_user.id, "c" * 64, confidence=88)
-    stmt.extraction_metadata = {
-        "is_brokerage": False,
-        "caliber_reconciliation": {
-            "agreed": False,
-            "calibers_checked": ["header_summary", "line_items"],
-            "header_closing_match": False,
-            "header_vs_rows_meta_match": True,
-            "chain_break_index": 1,
-            "discrepancy_pages": [2],
-            "review_reasons": ["Page 2 carry-forward mismatch of 100.00"],
-            "checkpoint_breaks": [
-                {"page_numbers": [2], "reason": "carry_forward_mismatch", "expected_delta": "100.00"}
-            ],
-        },
-    }
-    prov = SourceProvenance(
-        intake_mode="pdf_vision",
-        method=ExtractionMethod.LIVE_LLM,
-        provider="zai",
-        model="glm-5.3-flash",
-    )
-    header_res = StatementExtractionResult.create(
-        producer_version="test-phase2c",
-        source_content_digest="d" * 64,
-        source_type=StatementSourceType.BANK,
-        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
-        institution="DBS",
-        account_last4="1234",
-        period_start=date(2026, 6, 1),
-        period_end=date(2026, 6, 30),
-        balances=(StatementBalanceFact(currency="SGD", opening=Decimal("1000.00"), closing=Decimal("2000.00")),),
-        transactions=(),
-        positions=(),
-        confidence=Decimal("0.90"),
-        balance_validated=True,
-        warnings=(),
-        review_reasons=(),
-        provenance=prov,
-        statement_currency="SGD",
-        caliber=ExtractionCaliber.HEADER_SUMMARY,
-        page_numbers=(1, 2),
-    )
-    reconciled_res = StatementExtractionResult.create(
-        producer_version="test-phase2c",
-        source_content_digest="e" * 64,
-        source_type=StatementSourceType.BANK,
-        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
-        institution="DBS",
-        account_last4="1234",
-        period_start=date(2026, 6, 1),
-        period_end=date(2026, 6, 30),
-        balances=(StatementBalanceFact(currency="SGD", opening=Decimal("1000.00"), closing=Decimal("1900.00")),),
-        transactions=(),
-        positions=(),
-        confidence=Decimal("0.88"),
-        balance_validated=False,
-        warnings=(),
-        review_reasons=("Page 2 carry-forward mismatch of 100.00",),
-        provenance=prov,
-        statement_currency="SGD",
-        caliber=ExtractionCaliber.RECONCILED,
-        page_numbers=(1, 2),
-    )
-    await persist_caliber_observation_result(db, statement=stmt, result=header_res, source_trace_record_id=uuid4())
-    await persist_statement_extraction_result(db, statement=stmt, result=reconciled_res, source_trace_record_id=uuid4())
-    await db.commit()
-
-    from tests.query_budget import capture_sql
-
-    with capture_sql(db_engine, normalize=True) as review_sql:
-        resp = await client.get(f"/statements/{stmt.id}/review")
-    assert resp.status_code == status.HTTP_200_OK, resp.text
-    result_record_queries = [q for q in review_sql if "FROM statement_extraction_results" in q]
-    assert len(result_record_queries) == 1, result_record_queries
-    body = resp.json()
-    calibers = {obs["caliber"]: obs for obs in body["caliber_observations"]}
-    assert {"header_summary", "reconciled"} <= set(calibers)
-    assert calibers["header_summary"]["closing_balance"] == "2000.00"
-    assert calibers["reconciled"]["page_numbers"] == [1, 2]
-    assert body["caliber_reconciliation"]["agreed"] is False
-    assert body["caliber_reconciliation"]["discrepancy_pages"] == [2]
-
-
 async def test_upload_receipt_image_persists_uploaded_document(
     client: AsyncClient, db, monkeypatch, storage_stub, test_user
 ) -> None:
@@ -902,11 +662,6 @@ async def test_upload_receipt_image_persists_uploaded_document(
     doc = (await db.execute(select(UploadedDocument))).scalar_one()
     assert doc.original_filename == "receipt-capture.png"
     assert stmt_id
-
-
-async def test_the_conflicts_of_a_statement_that_is_not_there(client: AsyncClient) -> None:
-    missing = await client.get(f"/statements/{uuid4()}/conflicts")
-    assert missing.status_code == 404
 
 
 async def test_get_statement_document_releases_db_connection_before_s3_get_object(

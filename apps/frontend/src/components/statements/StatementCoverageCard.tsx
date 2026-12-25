@@ -58,8 +58,8 @@ export function StatementCoverageCard() {
                 </div>
                 <div className="text-xs text-muted mt-0.5">
                   {account.latest_source_date
-                    ? `Latest confirmed: ${formatDateDisplay(account.latest_source_date)}`
-                    : "No confirmed statement yet"}
+                    ? `Latest file: ${formatDateDisplay(account.latest_source_date)}`
+                    : "No statement yet"}
                   {account.latest_confirmed_balance != null
                     ? ` · Balance ${formatCurrencyLocale(account.latest_confirmed_balance, account.currency)}`
                     : ""}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -12,12 +12,10 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
-from src.extraction.base.contribution import ResolvedStatementContribution
 from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.types import extract_source_document_ids
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
-from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.source_row import SourceRow
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
@@ -33,8 +31,6 @@ from src.ledger import (
 )
 
 DEFAULT_MAX_DEPTH = 6
-
-ContributionResolver = Callable[..., Awaitable[ResolvedStatementContribution]]
 
 _ENTITY_NODE_KINDS: dict[str, set[str]] = {
     "journal_line": {"ledger_line"},
@@ -217,27 +213,20 @@ def line_node_props(line: JournalLineLike) -> dict[str, Any]:
     }
 
 
-def _opening_props(position: OpeningPosition, document: UploadedDocument | None) -> dict[str, Any]:
+def _opening_props(position: OpeningPosition) -> dict[str, Any]:
     return {
         "account_id": str(position.account_id),
         "amount": str(position.amount),
         "currency": position.currency,
         "effective_date": position.effective_date.isoformat(),
         "decision_id": str(position.decision.decision_id) if position.decision else None,
-        "source_decision_id": str(position.source_decision.decision_id) if position.source_decision else None,
-        "source_document_id": str(document.id) if document else None,
         "journal_entry_id": str(position.journal_entry_id) if position.journal_entry_id else None,
     }
 
 
 async def _resolve_opening_position(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    account_id: UUID,
-    contribution_resolver: ContributionResolver | None,
-    require_exists: bool,
-) -> tuple[OpeningPosition, UploadedDocument | None] | None:
+    db: AsyncSession, *, user_id: UUID, account_id: UUID, require_exists: bool
+) -> OpeningPosition | None:
     positions = await list_opening_positions(db, user_id=user_id, as_of=date.max)
     position = next((item for item in positions if item.account_id == account_id), None)
     if position is None:
@@ -256,95 +245,7 @@ async def _resolve_opening_position(
                 EvidenceLineageBlocker("opening_authority_unproven", "Opening position authority is not current.")
             ],
         )
-    if position.source_decision is None:
-        return position, None
-    source_ref = position.source_decision
-    if source_ref.target.kind not in {"statement_extraction_result", "reviewed_statement_envelope"}:
-        raise EvidenceLineageQueryError(
-            status_code=409,
-            message="Opening lineage no longer has current source authority.",
-            blockers=[EvidenceLineageBlocker("opening_authority_unproven", "Opening source decision has no owner.")],
-        )
-    summaries = (
-        (
-            await db.execute(
-                select(StatementSummary)
-                .join(
-                    StatementExtractionResultRecord,
-                    StatementExtractionResultRecord.id == StatementSummary.current_extraction_result_id,
-                )
-                .where(
-                    StatementSummary.user_id == user_id,
-                    StatementExtractionResultRecord.user_id == user_id,
-                    StatementExtractionResultRecord.statement_id == StatementSummary.id,
-                    StatementExtractionResultRecord.payload["result_id"].astext == source_ref.target.id,
-                    StatementSummary.account_id == account_id,
-                    StatementSummary.status != BankStatementStatus.RETIRED,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if len(summaries) != 1:
-        raise EvidenceLineageQueryError(
-            status_code=409,
-            message="Opening lineage no longer has current source authority.",
-            blockers=[
-                EvidenceLineageBlocker("opening_authority_unproven", "Opening source is not a current owned statement.")
-            ],
-        )
-    if contribution_resolver is None:
-        doc = (
-            await db.get(UploadedDocument, summaries[0].uploaded_document_id)
-            if summaries[0].uploaded_document_id is not None
-            else None
-        )
-        if doc is None or doc.user_id != user_id:
-            raise EvidenceLineageQueryError(
-                status_code=409,
-                message="Opening lineage no longer has current source authority.",
-                blockers=[
-                    EvidenceLineageBlocker(
-                        "opening_authority_unproven", "Opening source document identity cannot be verified."
-                    )
-                ],
-            )
-        return position, doc
-
-    contribution = await contribution_resolver(db, user_id=user_id, statement_id=summaries[0].id)
-    if (
-        contribution.state != "authoritative"
-        or contribution.decision != source_ref
-        or contribution.account_id != account_id
-        or contribution.source_document_id is None
-    ):
-        raise EvidenceLineageQueryError(
-            status_code=409,
-            message="Opening lineage no longer has current source authority.",
-            blockers=[
-                EvidenceLineageBlocker(
-                    "opening_authority_unproven", "Opening source decision no longer authorizes its statement."
-                )
-            ],
-        )
-    document = await db.get(UploadedDocument, contribution.source_document_id)
-    if (
-        document is None
-        or document.user_id != user_id
-        or contribution.source_result is None
-        or document.file_hash != contribution.source_result.source_content_digest
-    ):
-        raise EvidenceLineageQueryError(
-            status_code=409,
-            message="Opening lineage no longer has current source authority.",
-            blockers=[
-                EvidenceLineageBlocker(
-                    "opening_authority_unproven", "Opening source document identity cannot be verified."
-                )
-            ],
-        )
-    return position, document
+    return position
 
 
 async def _docs_for_transaction(
@@ -557,7 +458,6 @@ async def _populate_entry_lineage(
     user_id: UUID,
     entry: JournalEntryLike,
     direction: str,
-    contribution_resolver: ContributionResolver | None,
     blockers: list[EvidenceLineageBlocker],
 ) -> RelationalLineageNode:
     entry_node = acc.add_node(
@@ -595,20 +495,15 @@ async def _populate_entry_lineage(
                 ],
             )
         if matched_pos is not None:
-            resolved = await _resolve_opening_position(
-                db,
-                user_id=user_id,
-                account_id=matched_pos.account_id,
-                contribution_resolver=contribution_resolver,
-                require_exists=True,
+            pos = await _resolve_opening_position(
+                db, user_id=user_id, account_id=matched_pos.account_id, require_exists=True
             )
-            assert resolved is not None
-            pos, doc = resolved
+            assert pos is not None
             open_node = acc.add_node(
                 node_kind="atomic_fact",
                 entity_type="opening_position",
                 entity_id=pos.account_id,
-                properties=_opening_props(pos, doc),
+                properties=_opening_props(pos),
             )
             acc.add_edge(
                 from_node=open_node,
@@ -616,19 +511,6 @@ async def _populate_entry_lineage(
                 relation="posted_as",
                 properties={"adapter": "opening_position"},
             )
-            if doc is not None:
-                doc_node = acc.add_node(
-                    node_kind="source_document",
-                    entity_type="uploaded_document",
-                    entity_id=doc.id,
-                    properties=doc_node_props(doc),
-                )
-                acc.add_edge(
-                    from_node=doc_node,
-                    to_node=open_node,
-                    relation="supports",
-                    properties={"adapter": "opening_position"},
-                )
         elif entry.source_type not in _SUPPORTED_NON_STATEMENT_SOURCES:
             raise EvidenceLineageQueryError(
                 status_code=422,
@@ -736,7 +618,6 @@ async def load_relational_lineage(
     node_kind: str | None = None,
     direction: str = "both",
     max_depth: int = DEFAULT_MAX_DEPTH,
-    contribution_resolver: ContributionResolver | None = None,
 ) -> EvidenceLineageBundle:
     """Resolve bounded read-only relational lineage directly from business tables."""
     if not should_resolve_entity_lineage(entity_type=entity_type, node_kind=node_kind):
@@ -767,7 +648,6 @@ async def load_relational_lineage(
             user_id=user_id,
             entry=full_entry,
             direction="both",
-            contribution_resolver=contribution_resolver,
             blockers=blockers,
         )
         anchor = acc.nodes.get(_node_uuid(user_id, "ledger_line", "journal_line", line.id)) or acc.add_node(
@@ -796,40 +676,19 @@ async def load_relational_lineage(
             user_id=user_id,
             entry=entry,
             direction=direction,
-            contribution_resolver=contribution_resolver,
             blockers=blockers,
         )
 
     elif entity_type == "opening_position":
-        resolved = await _resolve_opening_position(
-            db,
-            user_id=user_id,
-            account_id=entity_id,
-            contribution_resolver=contribution_resolver,
-            require_exists=False,
-        )
-        if resolved is None:
+        pos = await _resolve_opening_position(db, user_id=user_id, account_id=entity_id, require_exists=False)
+        if pos is None:
             return _missing_bundle()
-        pos, doc = resolved
         anchor = acc.add_node(
             node_kind="atomic_fact",
             entity_type="opening_position",
             entity_id=pos.account_id,
-            properties=_opening_props(pos, doc),
+            properties=_opening_props(pos),
         )
-        if doc is not None and direction in {"upstream", "both"}:
-            doc_node = acc.add_node(
-                node_kind="source_document",
-                entity_type="uploaded_document",
-                entity_id=doc.id,
-                properties=doc_node_props(doc),
-            )
-            acc.add_edge(
-                from_node=doc_node,
-                to_node=anchor,
-                relation="supports",
-                properties={"adapter": "opening_position"},
-            )
         if pos.journal_entry_id is not None and direction in {"downstream", "both"}:
             entry = await get_owned_journal_entry_view(
                 db,

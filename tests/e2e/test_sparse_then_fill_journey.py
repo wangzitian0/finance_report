@@ -9,7 +9,6 @@ from decimal import Decimal
 import httpx
 import pytest
 from playwright.async_api import Page, expect
-from tests.fixtures.provider_review import FixtureEnvelope
 
 from tests.e2e._journey_helpers import (
     assert_pinned_via_client,
@@ -21,7 +20,7 @@ from tests.e2e._journey_helpers import (
     get_url,
     post_json,
     say_what_the_money_was,
-    upload_parse_and_approve_csv,
+    upload_csv_into_the_books,
 )
 from tests.e2e.journey_checkpoint import checkpoint
 from tests.e2e.transport_retry import ReconnectCount, get_with_reconnect
@@ -41,7 +40,7 @@ class SparseWindow:
     middle: int
 
 
-# The gate runs four months (#3479). A longer window repeats the same upload-and-approve
+# The gate runs four months (#3479). A longer window repeats the same upload
 # step, so the 12-month window is a scheduled soak (test_sparse_then_fill_soak.py, #3488).
 GATE_WINDOW = SparseWindow(total_months=4, middle=2)
 
@@ -67,7 +66,7 @@ async def _upload_month(
             "",
         ]
     )
-    await upload_parse_and_approve_csv(
+    await upload_csv_into_the_books(
         client,
         filename=filename,
         csv_bytes=csv_text.encode("utf-8"),
@@ -76,14 +75,6 @@ async def _upload_month(
         expected_txns=2,
         reconnects=reconnects,
         get=get_fn,
-        envelope=FixtureEnvelope(
-            currency=CURRENCY,
-            period_start=p_start,
-            period_end=p_end,
-            opening_balance=m_open,
-            closing_balance=m_close,
-            rationale="The generated monthly CSV declares these source facts.",
-        ),
     )
     return filename
 
@@ -489,7 +480,7 @@ async def run_sparse_then_fill(
         for expected_filename in uploaded_filenames:
             row = page.locator(".relative.block").filter(has_text=expected_filename)
             await expect(row).to_be_visible(timeout=30000)
-            await expect(row).to_contain_text("Approved")
+            await expect(row).to_contain_text("In the books")
 
         async with page.expect_response(
             lambda r: "/api/statements/coverage" in r.url and r.request.method == "GET"

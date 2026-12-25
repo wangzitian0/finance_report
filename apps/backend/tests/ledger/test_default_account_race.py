@@ -10,8 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.book import settle_accounts
-from src.extraction import BankStatementStatus, create_statement_account_from_confirmation
-from src.extraction.extension.review_queue import get_or_create_account
+from src.extraction import BankStatementStatus, create_statement_account
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     PROCESSING_ACCOUNT_CODE,
@@ -41,7 +40,7 @@ _processing = lambda session, uid: get_or_create_processing_account(session, uid
 _CREATORS = [
     pytest.param(_processing, Account.code == PROCESSING_ACCOUNT_CODE, id="processing"),
     pytest.param(
-        lambda s, uid: get_or_create_account(
+        lambda s, uid: account_service.get_or_create_default_account(
             s, name="General Expense (SGD)", account_type=AccountType.EXPENSE, currency="SGD", user_id=uid, nature=None
         ),
         Account.name == "General Expense (SGD)",
@@ -91,12 +90,12 @@ async def test_ledger_71_5_two_requests_that_create_two_accounts_in_opposite_ord
 
     async def worker(first_name, second_name):
         async with sessions() as session:
-            await get_or_create_account(
+            await account_service.get_or_create_default_account(
                 session, name=first_name, account_type=AccountType.EXPENSE, currency="SGD", user_id=user_id, nature=None
             )
             first_done[first_name].set()
             await asyncio.wait_for(first_done[second_name].wait(), timeout=NO_WAIT_SECONDS)
-            await get_or_create_account(
+            await account_service.get_or_create_default_account(
                 session,
                 name=second_name,
                 account_type=AccountType.EXPENSE,
@@ -195,7 +194,7 @@ async def test_ledger_2674_1_all_default_and_system_account_creators_route_throu
     )
     db.add(stmt)
     await db.flush()
-    bank_acc = await create_statement_account_from_confirmation(db, stmt, test_user.id, settle_accounts=settle_accounts)
+    bank_acc = await create_statement_account(db, stmt, test_user.id, settle_accounts=settle_accounts)
     assert (
         obe.code,
         uge.code,

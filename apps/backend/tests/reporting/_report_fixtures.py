@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -12,20 +11,16 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
-from src.book.extension import payers
-from src.config import settings
 from src.ledger import (
-    AccountNature,
     AccountType,
     Direction,
     JournalEntryStatus,
-    initialize_opening_positions,
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
-from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
+from src.pricing import ManualValuationComponentType
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
-from src.pricing.orm.market_data import FxRate, StockPrice
+from src.pricing.orm.market_data import FxRate
 from src.reporting import PERSONAL_REPORT_PACKAGE_CONTRACT, PERSONAL_REPORT_PACKAGE_NOTES
 from src.schemas import (
     PersonalReportingFrameworkId,
@@ -34,8 +29,6 @@ from src.schemas import (
     PersonalReportPackageDocumentLifecycle,
     PersonalReportPackageNotesResponse,
 )
-from tests._support.portfolio_fixtures import _make_atomic_position, _make_managed_position
-from tests._support.statement_fixtures import ingest_reviewed_bank_statement as _ingest_reviewed_bank_statement
 from tests.query_budget import capture_sql
 
 STANDARD_CHART_SPEC: tuple[tuple[str, AccountType], ...] = (
@@ -257,105 +250,6 @@ async def all_pages(
 YEAR_ENTRY_COUNT = 1000
 YEAR_PERIOD = {"start_date": "2026-01-01", "end_date": "2026-12-31", "as_of_date": "2026-12-31", "currency": "SGD"}
 JUNE_PERIOD = {"start_date": "2026-06-01", "end_date": "2026-06-30", "as_of_date": "2026-06-30", "currency": "SGD"}
-
-
-async def seed_ready_package_state(
-    db: AsyncSession,
-    user_id: UUID,
-    monkeypatch: Any,
-    *,
-    opening_date: date = date(2025, 1, 1),
-    opening_cash: Decimal = Decimal("10000"),
-    with_card: bool = False,
-) -> tuple[Account, Account, Account]:
-    from hashlib import sha256
-
-    from src.extraction import BankStatementStatus
-    from src.extraction.orm.statement_summary import StatementSummary
-
-    monkeypatch.setattr(settings, "enable_ai_classification", True)
-    said = {"Salary credit": "SALARY", "Rent debit": "HOUSING", "Buy security": "TRANSFER"}
-
-    async def answer(_site, _role, prompt: str, **_options) -> str:
-        asked = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
-        return json.dumps([{"index": row["index"], "category": said[row["text"]]} for row in asked])
-
-    monkeypatch.setattr(payers, "complete_text", answer)
-    bank, securities, income = await seed_accounts(
-        db, user_id, ("DBS", AccountType.ASSET), ("Securities", AccountType.ASSET), ("Salary", AccountType.INCOME)
-    )
-    # A package is only ready when every account has a confirmed nature (#3508).
-    bank.nature, securities.nature = AccountNature.CASH, AccountNature.LISTED_SECURITY
-    income.nature = AccountNature.OPERATING_INCOME
-    await initialize_opening_positions(
-        db,
-        user_id,
-        entry_date=opening_date,
-        balances={bank.id: opening_cash, securities.id: Decimal("0")},
-        currency="SGD",
-        base_currency="SGD",
-    )
-    if with_card:
-        [card] = await seed_accounts(db, user_id, ("Visa card", AccountType.LIABILITY))
-        card.nature = AccountNature.CREDIT_CARD
-        db.add(
-            StatementSummary(
-                user_id=user_id,
-                file_hash=sha256(f"{user_id}:{card.id}:2026-05-01".encode()).hexdigest(),
-                institution="DBS",
-                account_id=card.id,
-                currency="SGD",
-                period_start=date(2026, 5, 1),
-                period_end=date(2026, 5, 28),
-                opening_balance=Decimal("1000.00"),
-                closing_balance=Decimal("1200.00"),
-                status=BankStatementStatus.APPROVED,
-            )
-        )
-    await _ingest_reviewed_bank_statement(db, user_id=user_id, bank=bank, securities_id=securities.id)
-    await db.commit()
-    return bank, securities, income
-
-
-async def seed_reviewed_statement(db: AsyncSession, user_id: UUID, monkeypatch: Any) -> StockPrice:
-    await seed_ready_package_state(db, user_id, monkeypatch)
-    [brokerage] = await seed_accounts(db, user_id, ("Brokerage", AccountType.ASSET))
-    price = StockPrice(
-        symbol="AAPL", price=Decimal("125.05"), currency="SGD", price_date=date(2026, 6, 30), source="recorded-provider"
-    )
-    db.add_all(
-        [
-            ManualValuationSnapshot(
-                user_id=user_id,
-                component_type=ManualValuationComponentType.PROPERTY_VALUE,
-                liquidity_class=ManualValuationLiquidityClass.ILLIQUID,
-                value=Decimal("250000.00"),
-                currency="SGD",
-                as_of_date=date(2026, 6, 20),
-                source="Property appraisal",
-            ),
-            _make_managed_position(
-                user_id,
-                brokerage.id,
-                "AAPL",
-                quantity=Decimal("10"),
-                cost_basis=Decimal("1000.00"),
-                acquisition_date=date(2026, 6, 2),
-            ),
-            _make_atomic_position(
-                user_id,
-                "AAPL",
-                broker="Brokerage",
-                quantity=Decimal("10"),
-                market_value=Decimal("1200.00"),
-                snapshot_date=date(2026, 6, 30),
-                dedup_hash="s8-aapl-2026-06-30",
-            ),
-            price,
-        ]
-    )
-    await db.commit()
-    return price
 
 
 def _package_contract_fixture(

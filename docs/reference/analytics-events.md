@@ -4,7 +4,7 @@ that module and this doc rather than passing arbitrary strings.
 ## Events
 | Event | Wire name | When | Allowed properties |
 |---|---|---|---|
-| `SIGNUP` | `signup` | A new user completes registration | _(none)_ | | `UPLOAD_STARTED` | `upload_started` | A statement upload is initiated | `is_csv` | | `UPLOAD_SUCCEEDED` | `upload_succeeded` | A statement upload completes | `is_csv` | | `UPLOAD_FAILED` | `upload_failed` | A statement upload fails | `is_csv`, `error_category` | | `REVIEW_APPROVED` | `review_approved` | A Stage-1 source review is approved | `statement_id` |
+| `SIGNUP` | `signup` | A new user completes registration | _(none)_ | | `UPLOAD_STARTED` | `upload_started` | A statement upload is initiated | `is_csv` | | `UPLOAD_SUCCEEDED` | `upload_succeeded` | A statement upload completes | `is_csv` | | `UPLOAD_FAILED` | `upload_failed` | A statement upload fails | `is_csv`, `error_category` |
 | `REPORT_GENERATED` | `report_generated` | A report / report package is generated | `framework_id` |
 ## PII rules
 Event properties must never carry PII. The wrapper's `sanitizeAnalyticsProps` guard drops, before any event leaves the app: - keys naming a PII field (emails, monetary `amount`/`balance`, `account_number` and similar, plus obvious secrets/tokens); - values that look like an email address; - values that are entirely digits (optionally grouped by spaces/dashes) and long

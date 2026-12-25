@@ -7,8 +7,8 @@ Usage::
 
 Each case of ``data/files_to_report/`` names a public file by address and SHA-256, the pages that are
 one statement each, and the totals of the owner's own report. One user uploads every statement at once and
-reads the balance sheet and the income statement. Then the user presses the review page's default button on
-each statement that waits, and reads them again. The real model answers.
+reads the balance sheet and the income statement. Then the user says the account of each file that waits,
+and reads them again. The real model answers.
 
 The file and the model's answers are cached on the machine, so a second run downloads nothing and pays
 only for the requests that the code changed. Neither is committed. With ``--app`` the files go to a deployed
@@ -190,58 +190,25 @@ class _User:
             time.sleep(1)
         return None
 
-    def approve(self, statement_id: str, card: bool) -> str:
-        """The page's own choices, one after another. An empty answer means the statement is approved."""
-        base, pressed = f"/statements/{statement_id}", self.result.pressed
-        conflicts = self.get(f"{base}/conflicts")
-        if conflicts["other_statement_matches"] and not conflicts["resolved"]:
-            pressed["flagged rows are different"] += 1
-            product._ok(
-                self.client.post(f"{base}/conflict-resolutions", json={}),
-                "POST conflict-resolutions",
-            )
-        review, chosen = self.get(f"{base}/review"), None
-        if review.get("source_envelope_reviewable") and not review.get(
-            "reviewed_envelope"
-        ):
-            pressed["facts confirmed"] += 1
-            chosen = review.get("account_id") or self.account(review, card)
-            facts = (
-                "source_result_digest",
-                "currency",
-                "period_start",
-                "period_end",
-                "opening_balance",
-            )
-            body = {name: review[name] for name in (*facts, "closing_balance")}
-            body |= {
-                "account_id": chosen,
-                "rationale": "The facts match the statement.",
-            }
-            confirmed = self.client.post(f"{base}/review-envelopes", json=body)
-            if not confirmed.is_success:
-                return f"its facts cannot be confirmed: {product._problem(confirmed)}"
-            review = self.get(f"{base}/review")
-        body = {"create_account_if_missing": not (review.get("account_id") or chosen)}
-        if chosen and not review.get("account_id"):
-            body["account_id"] = chosen
-        if review.get("source_result_digest"):
-            body["expected_source_result_digest"] = review["source_result_digest"]
-        response = self.client.post(f"{base}/approvals", json=body)
-        return (
-            ""
-            if response.is_success
-            else f"it cannot be approved: {product._problem(response)}"
-        )
+    def say_account(self, statement_id: str, card: bool) -> str:
+        """The one thing a person does with a file that waits. An empty answer means it is in the books."""
+        account = self.account(self.get(f"/statements/{statement_id}"), card)
+        response = self.client.patch(f"/statements/{statement_id}", json={"account_id": account})
+        if not response.is_success:
+            return f"its account is not taken: {product._problem(response)}"
+        statement = self.settle(statement_id)
+        if statement is None or statement["status"] != "approved":
+            return f"not in the books: {statement and statement.get('validation_error')}"
+        return ""
 
-    def account(self, review: dict[str, Any], card: bool) -> str:
+    def account(self, statement: dict[str, Any], card: bool) -> str:
         bank, number = (
-            review.get("institution") or "",
-            review.get("account_last4") or "",
+            statement.get("institution") or "",
+            statement.get("account_last4") or "",
         )
         for account in self.get("/accounts", limit=100)["items"]:
             if (
-                account["currency"] == review["currency"]
+                account["currency"] == statement["currency"]
                 and bank in account["name"]
                 and number in account["name"]
             ):
@@ -250,7 +217,7 @@ class _User:
         body = {
             "name": f"{bank} {number}",
             "type": "LIABILITY" if card else "ASSET",
-            "currency": review["currency"],
+            "currency": statement["currency"],
         }
         return product._ok(self.client.post("/accounts", json=body), "POST /accounts")[
             "id"
@@ -347,8 +314,7 @@ def run(case: dict[str, Any], client: httpx.Client) -> Result:
             result.files[name] = "in the books"
         else:
             card = bool(case["files"][name].get("card"))
-            result.files[name] = user.approve(uploads[name], card) or "in the books"
-            user.settle(uploads[name])
+            result.files[name] = user.say_account(uploads[name], card) or "in the books"
     user.read()
     result.moved = moved_between_own_accounts(
         user.pages("/journal-entries"), user.pages("/accounts")

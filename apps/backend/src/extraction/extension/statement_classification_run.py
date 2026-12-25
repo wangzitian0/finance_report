@@ -1,7 +1,7 @@
 """Execute a classify run: put a proven file into the books and ask what its payers are.
 
 The final transaction of an extract run creates the `classify` run (`statement_parsing.py`); the same task claims it
-here. While it is active the approve answers 409. The file is put into the books first. Then the model is asked what
+here. While it is active, setting the account answers 409. The file is put into the books first. Then the model is asked what
 the payers are, and the books are worked out again. The run stays active until the asking ends. The model call has no
 session. A timeout, an error or the reaper fails the run.
 """
@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.extraction.extension.ai_settings import classification_enabled
 from src.extraction.extension.statement_posting import StatementPostingDependencies, book_read_statement
 from src.extraction.extension.statement_runs import StaleRun, claim_run, fail_run, finish_run
+from src.extraction.extension.tenant_statistics import request_tenant_statistics_refresh
 from src.llm import ModelFailureKind
 from src.observability import get_logger
 
@@ -153,5 +154,6 @@ async def _book(
                 session, statement_id, user_id, dependencies=posting_dependencies, ignore_run_id=run_id
             )
             await session.commit()
+            request_tenant_statistics_refresh(session)
     except Exception as exc:  # noqa: BLE001 - the statement stays PARSED, and the next start tries again
         logger.warning("statement.book.failed", statement_id=str(statement_id), error_type=type(exc).__name__)

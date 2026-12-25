@@ -83,7 +83,6 @@ class PackageReadinessDecisionPolicy(DeclarativeTracePolicy):
         valid = (
             len(obs) == 1
             and obs[0].result is TraceResult.PASS
-            and bool(decisions)
             and all(p.result is TraceResult.AUTHORITATIVE for p in decisions)
         )
         return TraceDecisionOutcome(

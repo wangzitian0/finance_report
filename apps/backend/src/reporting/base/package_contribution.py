@@ -26,7 +26,7 @@ class PackageCashInputs:
 
     account_ids: frozenset[UUID]
     input_refs: tuple[str, ...]
-    reason_code: Literal["cash_balance_input_missing", "cash_balance_input_unproven"] | None = None
+    reason_code: Literal["cash_balance_input_missing"] | None = None
 
     def __post_init__(self) -> None:
         if self.reason_code is None and not self.account_ids and not self.input_refs:
@@ -73,8 +73,6 @@ class PackageSectionContribution(Generic[PayloadT]):  # noqa: UP046 - mypy 1.11 
             raise ValueError("a package contribution requires at least one section")
         if not self.input_refs or any(not ref.strip() for ref in self.input_refs):
             raise ValueError("a package contribution requires exact input_refs")
-        if self.state == "authoritative" and self.decision is None:
-            raise ValueError("an authoritative package contribution requires a decision")
         if self.state == "unproven" and not self.reason_code:
             raise ValueError("an unproven package contribution requires a reason_code")
         if self.state == "unproven" and self.decision is not None:

@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.extraction import (
     AccountCoverageCadence as AccountCoverageCadence,
@@ -17,9 +17,7 @@ from src.extraction import (
     AccountCoverageListResponse as AccountCoverageListResponse,
     AccountCoverageResponse as AccountCoverageResponse,
     BankStatementStatus,
-    ExtractionCaliber,
     RunHints,
-    Stage1Status,
     StatementIssueCode,
     StatementRunRecord,
     classify_statement_issue_codes,
@@ -30,19 +28,12 @@ if TYPE_CHECKING:
     from src.extraction import AtomicTransactionView, StatementSummaryView, UploadedDocumentView
 
 
-class StatementDecisionRequest(BaseModel):
-    notes: str | None = Field(
-        default=None,
-        max_length=500,
-        description="Why the reviewer rejects the statement. It becomes the hint note of the rerun.",
-    )
+class StatementAccountRequest(BaseModel):
+    """Which account a statement file is of."""
 
-    @field_validator("notes")
-    @classmethod
-    def _notes_fit_a_hint(cls, notes: str | None) -> str | None:
-        """The notes become the hint note of the rerun, so they follow the hint rules."""
-        RunHints(note=notes)
-        return notes
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: UUID
 
 
 class StatementRunRequest(BaseModel):
@@ -143,7 +134,17 @@ class QuarantinedTransactionPreview(BaseModel):
     balance_after: Decimal | None = None
 
 
+class StatementCurrencyBalance(BaseModel):
+    """One currency of a file: opening and closing as printed, and what the rows lead to from the opening."""
+
+    currency: str
+    opening_balance: Decimal | None
+    closing_balance: Decimal | None
+    rows_lead_to: Decimal | None
+
+
 class BankStatementResponse(BankStatementListItemResponse):
+    balances: list[StatementCurrencyBalance] = default_list()
     transactions: list[AtomicTransactionResponse] = default_list()
     quarantined_transactions: list[QuarantinedTransactionPreview] = default_list()
 
@@ -214,6 +215,7 @@ def compose_statement_response(
     summary: StatementSummaryView,
     uploaded_document: UploadedDocumentView | None,
     atomic_txns: Sequence[AtomicTransactionView],
+    balances: Sequence[Mapping[str, object]] = (),
     to_confirm: Collection[UUID] = (),
 ) -> BankStatementResponse:
     base_item = compose_statement_list_item_response(summary, uploaded_document)
@@ -225,6 +227,7 @@ def compose_statement_response(
     ]
     return BankStatementResponse(
         **base_item.model_dump(),
+        balances=[StatementCurrencyBalance.model_validate(of) for of in balances],
         transactions=[
             AtomicTransactionResponse.from_atomic(
                 txn,
@@ -240,153 +243,3 @@ def compose_statement_response(
 
 BankStatementListResponse = ListResponse[BankStatementListItemResponse]
 StatementRunListResponse = ListResponse[StatementRunRecord]
-
-
-class BalanceValidationResult(BaseModel):
-    opening_balance: str | None = None
-    closing_balance: str | None
-    calculated_closing: str
-    opening_delta: str
-    closing_delta: str
-    opening_match: bool
-    closing_match: bool
-    validated_at: str
-    previous_closing_balance: str | None = None
-    previous_period_end: str | None = None
-    cross_period_delta: str | None = None
-    cross_period_match: bool | None = None
-    has_date_gap: bool | None = None
-
-
-class ReviewedStatementEnvelopeRequest(BaseModel):
-    source_result_digest: Annotated[str, Field(min_length=64, max_length=64)]
-    account_id: UUID
-    currency: Annotated[str, Field(min_length=3, max_length=3)]
-    period_start: date
-    period_end: date
-    opening_balance: Decimal
-    closing_balance: Decimal
-    rationale: Annotated[str, Field(min_length=1, max_length=2000)]
-    institution: Annotated[
-        str | None,
-        # The value is trimmed first, so a blank value gives 422 and not an error in the command (#3167).
-        StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
-        Field(description="Required when source_missing_facts holds institution. Never replaces a source institution."),
-    ] = None
-
-
-class ReviewedStatementEnvelopeResponse(BaseModel):
-    id: UUID
-    source_result_digest: str
-    account_id: UUID
-    currency: str
-    period_start: date
-    period_end: date
-    opening_balance: Decimal
-    closing_balance: Decimal
-    rationale: str
-    institution: str | None = None
-    review_trace_record_id: UUID
-    created_at: datetime
-
-
-class CaliberObservationResponse(BaseModel):
-    caliber: ExtractionCaliber
-    run_id: UUID | None = None
-    page_numbers: list[int] = default_list()
-    currency: str | None = None
-    period_start: date | None = None
-    period_end: date | None = None
-    opening_balance: str | None = None
-    closing_balance: str | None = None
-    transaction_count: int = 0
-    content_digest: str
-    discrepancy_reason: str | None = None
-    created_at: datetime
-
-
-class CaliberCheckpointBreakResponse(BaseModel):
-    page_numbers: list[int] = default_list()
-    reason: str
-    expected_delta: str | None = None
-
-
-class CaliberReconciliationResponse(BaseModel):
-    agreed: bool
-    calibers_checked: list[str] = default_list()
-    header_closing_match: bool | None = None
-    header_vs_rows_meta_match: bool | None = None
-    chain_break_index: int | None = None
-    discrepancy_pages: list[int] = default_list()
-    review_reasons: list[str] = default_list()
-    checkpoint_breaks: list[CaliberCheckpointBreakResponse] = default_list()
-
-
-class StatementReviewResponse(BankStatementResponse):
-    stage1_status: Stage1Status | None = None
-    balance_validation_result: BalanceValidationResult | None = None
-    stage1_reviewed_at: datetime | None = None
-    manual_opening_balance: Decimal | None = None
-    source_result_digest: str | None = None
-    source_missing_facts: list[str] = default_list()
-    source_envelope_reviewable: bool = False
-    #: The type of the account that the statement is of: a liability for a card, else an asset.
-    custody_account_type: Literal["ASSET", "LIABILITY"] = "ASSET"
-    reviewed_envelope: ReviewedStatementEnvelopeResponse | None = None
-    caliber_observations: list[CaliberObservationResponse] = default_list()
-    caliber_reconciliation: CaliberReconciliationResponse | None = None
-    model_config = ConfigDict(from_attributes=True)
-
-
-class Stage1ApprovalRequest(BaseModel):
-    account_id: UUID | None = None
-    create_account_if_missing: bool = False
-    expected_source_result_digest: str | None = Field(
-        default=None,
-        min_length=64,
-        max_length=64,
-        description=(
-            "The source_result_digest of the review that the user saw. "
-            "Required when the statement has a current extraction result."
-        ),
-    )
-
-
-class Stage1ApprovalResponse(BaseModel):
-    """What the approval changed. The page refetches the statement, so this holds no transaction rows."""
-
-    id: UUID
-    account_id: UUID | None
-    status: BankStatementStatus
-    validation_error: str | None
-
-
-class OtherStatementMatchResponse(BaseModel):
-    """An approved statement of another account whose rows equal the rows of this statement (#2917)."""
-
-    statement_id: UUID
-    account_name: str
-    matched_rows: int
-    total_rows: int
-
-
-class ReviewConflictsResponse(BaseModel):
-    other_statement_matches: list[OtherStatementMatchResponse] = default_list()
-    resolved: bool = False
-
-
-class ResolveConflictsRequest(BaseModel):
-    """The reviewer confirms that the listed candidates are different transactions. The call links no rows."""
-
-    note: Annotated[str, Field(max_length=500)] | None = None
-    expected_source_result_digest: str | None = Field(
-        default=None,
-        min_length=64,
-        max_length=64,
-        description="Optional current source result digest (#2966) to guard against stale conflict resolution.",
-    )
-
-
-class ReviewConflictsResolveResponse(BaseModel):
-    resolved: bool
-    resolved_at: datetime | None = None

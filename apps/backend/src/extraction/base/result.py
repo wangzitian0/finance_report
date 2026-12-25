@@ -153,7 +153,7 @@ class StatementExtractionResult:
     source_content_digest: str
     source_type: StatementSourceType
     evidence_type: StatementEvidenceType
-    # None when the source states no institution. The reviewer states it in the envelope confirmation (#3167).
+    # None when the source states no institution (#3167).
     institution: str | None
     account_last4: str | None
     period_start: date | None
@@ -262,7 +262,7 @@ class StatementExtractionResult:
 
     @staticmethod
     def required_fact_labels(fact_kinds: tuple[str, ...]) -> tuple[str, ...]:
-        """Translate stable fact identifiers into one human review explanation."""
+        """Translate stable fact identifiers into one explanation for a person."""
         labels = {
             "institution": "institution",
             "statement_currency": "statement currency",

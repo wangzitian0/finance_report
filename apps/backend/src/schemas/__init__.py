@@ -12,7 +12,6 @@ if TYPE_CHECKING:
         AccountCoverageListResponse,
         BankStatementListResponse,
         BankStatementResponse,
-        StatementDecisionRequest,
         StatementRunListResponse,
         StatementRunRequest,
     )
@@ -64,7 +63,6 @@ _GROUPS: dict[str, tuple[str, ...]] = {
         "AccountCoverageListResponse",
         "BankStatementListResponse",
         "BankStatementResponse",
-        "StatementDecisionRequest",
         "StatementRunListResponse",
         "StatementRunRequest",
     ),
@@ -145,7 +143,6 @@ __all__ = [
     "PersonalReportPackageTraceabilityAnchorName",
     "PersonalReportPackageTraceabilityResponse",
     "PersonalReportingFrameworkId",
-    "StatementDecisionRequest",
     "StatementRunListResponse",
     "StatementRunRequest",
     "VoidJournalEntryRequest",

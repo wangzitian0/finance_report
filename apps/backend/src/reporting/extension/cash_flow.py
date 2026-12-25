@@ -57,17 +57,15 @@ CASH_FLOW_PROOF_REASON_TEXT: dict[str, str] = {
         "Your statements start after the first day of this period. "
         "Upload the earlier statements or choose a period that starts on or after your first statement."
     ),
-    "opening_position_unproven": (
-        "An opening balance has no confirmed source decision. Review and approve the statement that carries it."
-    ),
+    "opening_position_unproven": ("An opening balance has no current source. Set it again under Settings, Accounts."),
     "cash_identity_compatibility_fallback": (
-        "No bank account is marked as cash from a statement. Approve a bank statement so its account becomes cash."
+        "No bank account is marked as cash from a statement. Upload a bank statement so its account becomes cash."
     ),
     "cash_identity_missing": (
-        "No cash account matches a statement custody account. Confirm the account of your bank statement."
+        "No cash account matches the account of a statement. Say which account your bank statement is of on its page."
     ),
     "cash_event_decision_unproven": (
-        "A cash movement has no confirmed source decision. Review the pending statement rows."
+        "A cash movement of an entry has no current source. Void the entry on the Journal page and enter it again."
     ),
     "cash_event_classification_ambiguous": (
         "A cash movement is not classified as operating, investing, or financing. "
@@ -725,9 +723,7 @@ async def _build_cash_flow(
         if is_proven_empty is None:
             from src.extraction import list_statement_contributions
 
-            has_auth_stmt = any(
-                c.is_authoritative for c in await list_statement_contributions(db, user_id=user_id, as_of=end_date)
-            )
+            has_auth_stmt = bool(await list_statement_contributions(db, user_id=user_id, as_of=end_date))
             is_proven_empty = has_auth_stmt and not await _has_unbacked_asset_cash_lines(db, user_id, end_date=end_date)
         if not is_proven_empty:
             proof_reasons.add("cash_identity_missing")

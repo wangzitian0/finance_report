@@ -29,7 +29,7 @@ async def has_active_classify_run(
     return active, (classify_runs[-1] if classify_runs else None)
 
 
-async def wait_for_auto_approved_statement(
+async def wait_for_booked_statement(
     client: httpx.AsyncClient,
     *,
     api_url: Callable[[str], str],
@@ -44,7 +44,7 @@ async def wait_for_auto_approved_statement(
     timeout_message: Callable[[dict[str, Any], list[dict[str, Any]]], str]
     | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Poll until an auto-approve candidate reaches ``approved`` with expected entries, waiting through active classify runs."""
+    """Poll until the file is in the books with the expected entries, waiting through active classify runs."""
     deadline = time.monotonic() + timeout_ms / 1000
     statement: dict[str, Any] = {}
     entries: list[dict[str, Any]] = []

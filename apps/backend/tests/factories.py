@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import factory
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
+from src.extraction import BankStatementStatus, DocumentType, TransactionDirection
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
@@ -250,7 +250,6 @@ async def seed_parsed_statement(
         opening_balance=opening_balance,
         closing_balance=closing_balance,
         status=BankStatementStatus.PARSED,
-        stage1_status=Stage1Status.PENDING_REVIEW,
         confidence_score=95,
     )
     doc_marker = {"doc_id": str(document.id), "doc_type": DocumentType.BANK_STATEMENT.value}

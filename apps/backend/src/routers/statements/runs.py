@@ -51,14 +51,12 @@ async def _queue_statement_reparse(
     allowed_statuses: frozenset[BankStatementStatus],
     hints: RunHints | None = None,
     strict_hints: bool = False,
-    while_pending: Callable[[], Awaitable[Any]] | None = None,
     build_response: Callable[[UUID], Awaitable[Any]] | None = None,
 ) -> Any:
     """Start a user rerun of the statement, commit it, dispatch its job and return its run id or built response.
 
     `start_user_extract_run` owns the order of the steps and the rules: the CSV rule, the storage read, the row
     lock, the status check, the run insert. This function maps its errors to HTTP and dispatches the job.
-    The reject passes `while_pending`, so its writes and the run commit together.
     """
     uploaded_document = await _pkg._resolve_uploaded_document(db, statement, user_id)
     if uploaded_document is None:
@@ -67,8 +65,7 @@ async def _queue_statement_reparse(
     filename = uploaded_document.original_filename
     file_type = filename.rsplit(".", 1)[-1].lower() if "." in filename else "pdf"
     request_id = _pkg.ensure_request_id()
-    # The rerun gives the institution as a hint only when the current source result states it. An institution
-    # that only the reviewer stated is no source fact: the rerun reads the source again without it (#3167).
+    # The rerun gives the institution as a hint only when the current reading states it (#3167).
     source_result = await _pkg.get_current_statement_extraction_result(
         db, user_id=user_id, statement_id=statement.id, statement=statement
     )
@@ -87,7 +84,6 @@ async def _queue_statement_reparse(
         allowed_statuses=allowed_statuses,
         strict_hints=strict_hints,
         load_content=lambda: _pkg.run_in_threadpool(_pkg.StorageService().get_object, storage_key),
-        while_pending=while_pending,
     )
     stmt = started.statement
     stmt_id, account_id, file_hash = stmt.id, stmt.account_id, stmt.file_hash

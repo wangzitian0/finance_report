@@ -26,7 +26,6 @@ behind the composition root's :data:`MarketDataScopeProvider`).
 from __future__ import annotations
 
 from src.pricing.extension.fx import (
-    ExchangeRateLookup,
     FxWarning,
     PrefetchedFxRates,
     convert_amount,
@@ -85,7 +84,6 @@ from src.pricing.extension.valuation_contribution import (
 )
 
 __all__ = [
-    "ExchangeRateLookup",
     "FetchedFreshnessSync",
     "FetchedMarketSync",
     "FetchedScopeSync",

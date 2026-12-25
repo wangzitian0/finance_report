@@ -1,18 +1,11 @@
-// Make confidence a first-class, navigable concept.
-//
-// Today "what needs my attention" is scattered across statement confidence
-// scores, balance validation and payers that nobody has named — each with its
-// own page and vocabulary.
-// This module folds those existing read-API signals into one list ranked by
-// confidence (lower = more uncertain = higher in the queue), which is exactly
-// the low-confidence tail Axiom B says a human should look at.
+// What needs the person, as one list: files that are not in the books, payers that nobody
+// has named and blockers of the report package.
 
 import type { Schemas } from "@/lib/api-schema";
 import { NEEDS_YOU_HREF } from "@/lib/workflow/attentionNavigation";
-import { percentNumberFromPercentValue } from "@/lib/audit/ratio/format";
 
 export type AttentionKind =
-  | "statement_review"
+  | "waiting_file"
   | "payers_to_confirm"
   | "report_readiness_blocker";
 
@@ -22,13 +15,8 @@ export interface AttentionItem {
   kind: AttentionKind;
   title: string;
   detail: string;
-  /**
-   * — plain-language explanation of *why* the system flagged this,
-   * so the user understands the blocker rather than just seeing a low score.
-   */
+  /** Why the item is here, in plain words. */
   reason: string;
-  /** 0–100; lower means the system is less sure and the user should look. */
-  confidence: number;
   /** Deep-link to the surface where the user can act on this item. */
   href: string;
 }
@@ -40,6 +28,7 @@ export interface AttentionReadinessSource {
     label?: string | null;
     reason?: string | null;
     action_href?: string | null;
+    severity?: string | null;
   }> | null;
 }
 
@@ -47,8 +36,6 @@ export interface AttentionSources {
   statements?: Array<{
     id: string;
     status: string;
-    confidence_score?: number | null;
-    balance_validated?: boolean | null;
     original_filename: string;
   }> | null;
   /** The payers whose money nobody knows the purpose of, most money first. */
@@ -57,42 +44,20 @@ export interface AttentionSources {
   readiness?: AttentionReadinessSource | null;
 }
 
-function clampConfidence(value: number): number {
-  const percent =
-    percentNumberFromPercentValue(String(value), { dp: 0, fallback: 0 }) ?? 0;
-  return Math.max(0, Math.min(100, percent));
-}
-
-/**
- * Fold the available attention signals into a single list, sorted by ascending
- * confidence (the most uncertain items first). Ties break by id for a stable
- * order across re-syncs.
- */
+/** Files first: their rows are in no report yet. Then payers, then blockers. */
 export function buildAttentionItems(
   sources: AttentionSources,
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
 
-  // Stage 1 — parsed statements awaiting human review. A failed balance check
-  // means lower confidence than the raw extraction score alone.
   for (const statement of sources.statements ?? []) {
     if (statement.status !== "parsed") continue;
-    const score =
-      typeof statement.confidence_score === "number"
-        ? statement.confidence_score
-        : 0;
-    const balanceFailed = statement.balance_validated === false;
     items.push({
       id: `statement:${statement.id}`,
-      kind: "statement_review",
+      kind: "waiting_file",
       title: statement.original_filename,
-      detail: balanceFailed
-        ? "Balance needs review"
-        : "Parsed — ready to review",
-      reason: balanceFailed
-        ? "The statement's closing balance didn't reconcile against the parsed transactions, so the extraction may have missed or misread a line."
-        : "Parsed from your upload and waiting for you to confirm the entries before they post to the ledger.",
-      confidence: clampConfidence(balanceFailed ? Math.min(score, 40) : score),
+      detail: "Not in the books",
+      reason: "This file was read, but it is not in the books yet. Its page says why.",
       href: `/statements/${statement.id}`,
     });
   }
@@ -107,13 +72,14 @@ export function buildAttentionItems(
       title: payers.total > 1 ? `${first} and ${payers.total - 1} more` : first,
       detail: `${payers.total} payer${payers.total > 1 ? "s" : ""} to confirm`,
       reason: "The statement does not say what this money was. One answer covers every row of the payer.",
-      confidence: 0,
       href: NEEDS_YOU_HREF,
     });
   }
 
   if (sources.readiness?.state === "blocked") {
     for (const blocker of sources.readiness.blockers ?? []) {
+      // What a file leaves open holds no report back.
+      if (blocker.severity === "open") continue;
       const reason =
         blocker.reason?.trim() ||
         "An authoritative reporting invariant blocks package readiness.";
@@ -123,13 +89,10 @@ export function buildAttentionItems(
         title: blocker.label?.trim() || blocker.code,
         detail: "Report package blocker",
         reason,
-        confidence: 0,
-        href: blocker.action_href?.trim() || "/reports?tab=package",
+          href: blocker.action_href?.trim() || "/reports?tab=package",
       });
     }
   }
 
-  return items.sort(
-    (a, b) => a.confidence - b.confidence || a.id.localeCompare(b.id),
-  );
+  return items;
 }

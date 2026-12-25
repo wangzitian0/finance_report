@@ -23,7 +23,7 @@ from tests.e2e._journey_helpers import (
     upload_statement,
     wait_for_no_active_statement_runs,
 )
-from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
+from tests.e2e.booked_statement_poll import wait_for_booked_statement
 from tests.e2e.journey_checkpoint import checkpoint
 from tests.e2e.pdf_fixture_paths import committed_fixture_pdf
 
@@ -50,7 +50,7 @@ async def _wait_until_every_row_has_its_effect(
         entries = payload["items"]
         return sum(_live_entries_of_rows(entries, statement).values()) == rows, entries
 
-    return await wait_for_auto_approved_statement(
+    return await wait_for_booked_statement(
         client,
         api_url=api_url,
         statement_id=statement_id,
@@ -124,16 +124,8 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
         assert not [
             r
             for r in requests
-            if "/approvals" in r.path
-            or "/rejections" in r.path
-            or (
-                r.method != "GET"
-                and (
-                    "/review-envelopes" in r.path
-                    or "/book/judgements" in r.path
-                    or r.path.endswith("/users/me/settings")
-                )
-            )
+            if r.method != "GET"
+            and ("/book/judgements" in r.path or r.path.endswith("/users/me/settings"))
         ]
 
         currency, start, end = (

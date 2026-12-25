@@ -10,7 +10,7 @@ from common.testing import money_amount
 from playwright.async_api import Page, expect
 
 from tests.e2e._journey_helpers import (
-    approved_holdings,
+    booked_holdings,
     auth_headers,
     create_manual_valuation,
     e2e_tls_verify,
@@ -110,7 +110,7 @@ async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique:
             target_statuses=("parsed", "approved"),
             gate_name="brokerage PDF",
         )
-        holdings = await approved_holdings(client, parsed_brokerage["id"])
+        holdings = await booked_holdings(client, parsed_brokerage["id"])
         brokerage_value = money_amount(
             sum(
                 (money_amount(item["market_value"]) for item in holdings),

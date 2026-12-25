@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -13,7 +13,7 @@ from sqlalchemy import func, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import src.workflow.extension.events as workflow_events
-from src.extraction import BankStatementStatus, DocumentType, Stage1Status, StatementEventSource
+from src.extraction import BankStatementStatus, DocumentType
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
@@ -29,7 +29,6 @@ from src.workflow import (
     WorkflowReportReadinessState,
     WorkflowSessionStatus,
 )
-from src.workflow.extension.builders import build_review_rejected_event_payload
 from src.workflow.extension.events import (
     _apply_or_insert_event,
     _get_workflow_event_by_dedupe_key,
@@ -45,6 +44,7 @@ from src.workflow.extension.events import (
     update_workflow_event_status,
 )
 from src.workflow.orm.models import WorkflowEvent, WorkflowSession
+from tests.factories import AccountFactory
 from tests.query_budget import capture_sql
 
 
@@ -107,6 +107,14 @@ async def _fetch_event(
     return (await db.execute(stmt)).scalar_one()
 
 
+async def _put_in_the_books(db: AsyncSession, stmt: StatementSummary) -> None:
+    """What a file in the books has: an account, a currency and its days."""
+    account = await AccountFactory.create_async(db, user_id=stmt.user_id)
+    stmt.account_id, stmt.currency = account.id, "SGD"
+    stmt.period_start = stmt.period_end = date(2026, 1, 31)
+    stmt.status = BankStatementStatus.APPROVED
+
+
 async def _make_statement(
     db: AsyncSession,
     user_id,
@@ -115,8 +123,6 @@ async def _make_statement(
     file_hash: str,
     institution: str = "Demo Bank",
     status: BankStatementStatus = BankStatementStatus.UPLOADED,
-    stage1_status: Stage1Status | None = None,
-    stage1_reviewed_at: datetime | None = None,
 ) -> tuple[StatementSummary, UploadedDocument]:
     doc = UploadedDocument(
         user_id=user_id,
@@ -133,9 +139,9 @@ async def _make_statement(
         file_hash=file_hash,
         institution=institution,
         status=status,
-        stage1_status=stage1_status,
-        stage1_reviewed_at=stage1_reviewed_at,
     )
+    if status is BankStatementStatus.APPROVED:
+        await _put_in_the_books(db, stmt)
     db.add(stmt)
     await db.flush()
     return (stmt, doc)
@@ -267,28 +273,6 @@ def test_workflow_model_and_schema_contracts() -> None:
             fn()
 
 
-def test_statement_rejection_emits_warning_severity_and_rejected_title() -> None:
-    now = datetime.now(UTC)
-    stmt = StatementEventSource(
-        id=uuid4(),
-        user_id=uuid4(),
-        uploaded_document_id=uuid4(),
-        file_hash="dummyhash",
-        status="rejected",
-        stage1_status="_STAGE1_REJECTED",
-        created_at=now,
-        updated_at=now,
-        stage1_reviewed_at=now,
-    )
-    payload = build_review_rejected_event_payload(stmt, filename="margin_2025.csv")
-    assert (payload.severity, payload.title, "rejected" in payload.summary.lower(), payload.action_href) == (
-        WorkflowEventSeverity.WARNING,
-        "Source review rejected",
-        True,
-        f"/statements/{stmt.id}",
-    )
-
-
 async def test_active_workflow_session_concurrency_and_reactivation(db, db_engine, test_user) -> None:
     sm, first, second = await _run_concurrent(
         db_engine,
@@ -316,7 +300,7 @@ async def test_active_workflow_session_concurrency_and_reactivation(db, db_engin
     assert (reactivated.id, reactivated.status, reactivated.summary) == (
         rows[0].id,
         WorkflowSessionStatus.ACTIVE,
-        "Current upload, processing, review, and report-readiness work.",
+        "Current upload, processing and report-readiness work.",
     )
 
 
@@ -370,94 +354,29 @@ async def test_statement_upsert_refresh_and_user_isolation(db, test_user) -> Non
     )
 
 
-async def test_review_lifecycle_and_null_stage1_derivation(db, test_user) -> None:
-    stmt, _ = await _make_statement(
-        db,
-        test_user.id,
-        original_filename="review.csv",
-        file_hash="1" * 64,
-        institution="Review Bank",
-        status=BankStatementStatus.PARSED,
-        stage1_status=Stage1Status.PENDING_REVIEW,
+async def test_a_file_that_waits_asks_until_it_is_in_the_books(db, test_user) -> None:
+    waiting, _ = await _make_statement(
+        db, test_user.id, original_filename="waits.csv", file_hash="1" * 64, status=BankStatementStatus.PARSED
     )
-    review_ev = await _sync_fetch(db, test_user.id, family=WorkflowEventFamily.REVIEW_REQUIRED)
-    review_ev.status = WorkflowEventStatus.READ
-    await db.flush()
-    same_ev = await _sync_fetch(db, test_user.id, family=WorkflowEventFamily.REVIEW_REQUIRED)
-    assert (same_ev.id, same_ev.status, same_ev.severity, same_ev.action_href) == (
-        review_ev.id,
-        WorkflowEventStatus.READ,
+    broken, _ = await _make_statement(
+        db, test_user.id, original_filename="broken.csv", file_hash="8" * 64, status=BankStatementStatus.REJECTED
+    )
+    family = WorkflowEventFamily.SOURCE_PARSING_FAILED
+    asks = await _sync_fetch(db, test_user.id, family=family, source_id=waiting.id)
+    failed = await _fetch_event(db, test_user.id, family=family, source_id=broken.id)
+    assert (asks.title, asks.severity, asks.action_href, asks.report_impact) == (
+        "File not in the books",
         WorkflowEventSeverity.ACTION_REQUIRED,
-        f"/statements/{same_ev.source_id}",
+        f"/statements/{waiting.id}",
+        WorkflowReportImpact.NONE,
     )
+    assert (failed.title, failed.report_impact) == ("Statement parsing failed", WorkflowReportImpact.BLOCKED)
 
-    stmt.stage1_status, stmt.stage1_reviewed_at = Stage1Status.APPROVED, datetime.now(UTC)
+    await _put_in_the_books(db, waiting)
     await db.flush()
-    resolved = await _sync_fetch(db, test_user.id, family=WorkflowEventFamily.REVIEW_REQUIRED)
-    completed = await _fetch_event(db, test_user.id, family=WorkflowEventFamily.REVIEW_COMPLETED)
-    assert (resolved.status, completed.status, completed.severity, completed.action_href) == (
-        WorkflowEventStatus.ARCHIVED,
-        WorkflowEventStatus.UNREAD,
-        WorkflowEventSeverity.SUCCESS,
-        f"/statements/{stmt.id}",
-    )
-
-    pending_stmt, _ = await _make_statement(
-        db,
-        test_user.id,
-        original_filename="null-stage1.csv",
-        file_hash="6" * 64,
-        status=BankStatementStatus.PARSED,
-        stage1_status=None,
-    )
-    rej_rev, _ = await _make_statement(
-        db,
-        test_user.id,
-        original_filename="review-rejected.csv",
-        file_hash="7" * 64,
-        status=BankStatementStatus.REJECTED,
-        stage1_status=Stage1Status.REJECTED,
-        stage1_reviewed_at=datetime.now(UTC),
-    )
-    rej_parse, _ = await _make_statement(
-        db,
-        test_user.id,
-        original_filename="parser-rejected.csv",
-        file_hash="8" * 64,
-        status=BankStatementStatus.REJECTED,
-        stage1_status=None,
-    )
-    pending_ev = await _sync_fetch(
-        db, test_user.id, family=WorkflowEventFamily.REVIEW_REQUIRED, source_id=pending_stmt.id
-    )
-    rev_comp_ev = await _fetch_event(
-        db, test_user.id, family=WorkflowEventFamily.REVIEW_COMPLETED, source_id=rej_rev.id
-    )
-    parse_fail_ev = await _fetch_event(
-        db, test_user.id, family=WorkflowEventFamily.SOURCE_PARSING_FAILED, source_id=rej_parse.id
-    )
-    fail_cnt = await db.scalar(
-        select(func.count(WorkflowEvent.id)).where(
-            WorkflowEvent.user_id == test_user.id,
-            WorkflowEvent.family == WorkflowEventFamily.SOURCE_PARSING_FAILED,
-            WorkflowEvent.source_id == rej_rev.id,
-        )
-    )
-    assert (
-        pending_ev.status,
-        pending_ev.action_href,
-        rev_comp_ev.status,
-        fail_cnt,
-        parse_fail_ev.status,
-        parse_fail_ev.action_href,
-    ) == (
-        WorkflowEventStatus.UNREAD,
-        f"/statements/{pending_stmt.id}",
-        WorkflowEventStatus.UNREAD,
-        0,
-        WorkflowEventStatus.UNREAD,
-        f"/statements/{rej_parse.id}",
-    )
+    await sync_workflow_events_for_user(db, user_id=test_user.id, base_currency="SGD")
+    await db.refresh(asks)
+    assert asks.status == WorkflowEventStatus.ARCHIVED
 
 
 async def test_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
@@ -467,12 +386,21 @@ async def test_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
         "blocking_count": 2,
         "blockers": [
             {
-                "code": "pending_review",
-                "label": "Pending source review",
+                "code": "cash_identity_missing",
+                "label": "Cash account missing",
                 "count": 2,
-                "reason": "Review needed.",
+                "reason": "No account of a statement.",
                 "action_href": "/audit",
-            }
+                "severity": "blocking",
+            },
+            {
+                "code": "file_left_open",
+                "label": "Left open on a file",
+                "count": 1,
+                "reason": "may.csv prints no balance.",
+                "action_href": "/statements/1",
+                "severity": "open",
+            },
         ],
     }
     current = blocker_payload
@@ -573,9 +501,7 @@ async def test_readiness_transitions_and_blocker_scopes(db, test_user) -> None:
         original_filename="ready.csv",
         file_hash="2" * 64,
         institution="Ready Bank",
-        status=BankStatementStatus.PARSED,
-        stage1_status=Stage1Status.APPROVED,
-        stage1_reviewed_at=datetime.now(UTC),
+        status=BankStatementStatus.APPROVED,
     )
     current = {"state": "ready", "action_href": "/reports?tab=package", "blocking_count": 0, "blockers": []}
     status = await get_workflow_status(db, user_id=test_user.id, base_currency="SGD")
@@ -595,7 +521,7 @@ async def test_sync_uses_bounded_workflow_event_lookup(db, db_engine, test_user)
     assert len(stmts) <= 3 and "source_id in (" in stmts[0]
 
 
-async def test_badge_aggregate_and_stored_events_of_the_old_review(db, db_engine, test_user) -> None:
+async def test_badge_aggregate_and_stored_events_of_an_earlier_release(db, db_engine, test_user) -> None:
     await _seed_workflow_event(
         db,
         user_id=test_user.id,

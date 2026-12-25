@@ -278,10 +278,10 @@ export function PackageReadinessSection({ readiness }: { readiness: PersonalRepo
       {blockers.length ? (
         <div className="mt-5 grid lg:grid-cols-2 gap-4">
           {blockers.map((b) => (
-            <article key={b.code} className="border border-[var(--border)] rounded p-3">
+            <article key={`${b.code}:${b.action_href}`} className="border border-[var(--border)] rounded p-3">
               <div className="flex items-start justify-between gap-3">
                 <p className="font-medium">{b.label}</p>
-                <Link className="badge badge-muted" href={b.action_href}>{b.count}</Link>
+                <Link className="badge badge-muted" href={b.action_href}>{b.severity === "open" ? "Open the file" : b.count}</Link>
               </div>
               <p className="mt-3 text-sm text-muted">{b.reason}</p>
             </article>
@@ -297,7 +297,7 @@ export function PackageReadinessSection({ readiness }: { readiness: PersonalRepo
         {blockers.length ? (
           <div className="mt-4 grid gap-3 lg:grid-cols-2">
             {blockers.map((b) => (
-              <article key={b.code} className="min-w-0 rounded border border-[var(--border)] p-3">
+              <article key={`${b.code}:${b.action_href}`} className="min-w-0 rounded border border-[var(--border)] p-3">
                 <p className="break-all font-mono text-xs">{b.code}</p>
                 <dl className="mt-2 space-y-1 text-xs">
                   <div className="flex justify-between gap-3"><dt className="text-muted shrink-0">Blocker code</dt><dd className="min-w-0 break-all font-mono text-right">{b.code}</dd></div>

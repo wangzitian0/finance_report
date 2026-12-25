@@ -26,7 +26,7 @@ from tests.e2e._journey_helpers import (
     wait_for_no_active_statement_runs,
     wait_for_statement,
 )
-from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
+from tests.e2e.booked_statement_poll import wait_for_booked_statement
 from tests.e2e.journey_checkpoint import checkpoint
 
 POLL_SECONDS, AUTO_ACCEPT_CONFIDENCE = 3, 85
@@ -140,7 +140,7 @@ def _posted_entries_for(entries: list[dict], statement: dict) -> list[dict]:
     return [e for e in entries if e["source_type"] == "book" and e["memo"] in texts and e["status"] == "posted"]
 
 
-async def _wait_for_auto_accept(
+async def _wait_for_booked(
     client: httpx.AsyncClient, statement_id: str
 ) -> tuple[dict, list[dict]]:
     async def _fetch_posted(statement: dict) -> tuple[bool, list[dict]]:
@@ -149,7 +149,7 @@ async def _wait_for_auto_accept(
         posted = _posted_entries_for(payload["items"], statement)
         return len(posted) == len(FIXTURE_ROWS), posted
 
-    return await wait_for_auto_approved_statement(
+    return await wait_for_booked_statement(
         client,
         api_url=api_url,
         statement_id=statement_id,
@@ -157,7 +157,7 @@ async def _wait_for_auto_accept(
         poll_seconds=POLL_SECONDS,
         fetch_entries=_fetch_posted,
         terminal_fail_statuses=frozenset({"rejected", "uploaded"}),
-        failure_prefix="clean statement was not auto-accepted",
+        failure_prefix="the clean statement is not in the books",
         timeout_message=lambda st,
         entries: f"statement {statement_id} did not reach parsed within {PARSING_TIMEOUT_MS}ms: status={st.get('status')} posted_entries={len(entries)}",
     )
@@ -205,7 +205,7 @@ async def test_a_clean_and_a_broken_source_are_both_booked_and_the_broken_one_sa
             content_type="application/pdf",
             institution=INSTITUTION,
         )
-        clean, posted = await _wait_for_auto_accept(client, clean_id)
+        clean, posted = await _wait_for_booked(client, clean_id)
         assert (
             clean["status"] == "approved"
             and clean["balance_validated"] is True
@@ -242,16 +242,7 @@ async def test_a_clean_and_a_broken_source_are_both_booked_and_the_broken_one_sa
         assert len(_posted_entries_for(entries_after_clean, settled)) == len(
             FIXTURE_ROWS
         )
-        assert [
-            r
-            for r in sent_requests
-            if "/approvals" in r.path
-            or "/rejections" in r.path
-            or (
-                r.method != "GET"
-                and ("/review-envelopes" in r.path or "/book/judgements" in r.path)
-            )
-        ] == []
+        assert [r for r in sent_requests if r.method != "GET" and "/book/judgements" in r.path] == []
         assert [
             r
             for r in sent_requests
@@ -287,14 +278,10 @@ async def test_a_clean_and_a_broken_source_are_both_booked_and_the_broken_one_sa
             and BROKEN_SENTENCE in (broken["validation_error"] or "")
         )
         assert_statement_rows_equal(broken["transactions"], EXPECTED_EVENTS)
-        assert not [
-            r for r in sent_requests if "/approvals" in r.path or "/review-envelopes" in r.path
-        ]
 
         for k, v in {
             "clean_statement_id": clean_id,
             "clean_confidence_score": clean["confidence_score"],
-            "statement_approval_api_attempts": 0,
             "broken_statement_id": broken_id,
             "broken_confidence_score": broken["confidence_score"],
         }.items():
@@ -304,7 +291,6 @@ async def test_a_clean_and_a_broken_source_are_both_booked_and_the_broken_one_sa
         await expect(page.get_by_test_id("statement-validation-warning")).to_contain_text(
             BROKEN_SENTENCE, timeout=15000
         )
-        await expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
         # A person can take the file out again, and the books are those of the clean one.
         removed = await client.delete(api_url(f"/statements/{broken_id}"))
         assert removed.status_code == 204, removed.text

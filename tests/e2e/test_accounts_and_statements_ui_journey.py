@@ -57,9 +57,8 @@ async def test_statement_detail_shows_the_rows_of_a_file_in_the_books(page: Page
     await expect(
         page.get_by_role("region", name="Transactions").get_by_text("CONSULTING SERVICES REVENUE")
     ).to_be_visible(timeout=15000)
-    await expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
 
-    review = await (await page.request.get(get_url(f"/api/statements/{stmt_id}/review"))).json()
-    assert review["status"] == "approved"
+    statement = await (await page.request.get(get_url(f"/api/statements/{stmt_id}"))).json()
+    assert statement["status"] == "approved"
     je_resp = await page.request.get(get_url("/api/journal-entries?limit=10"))
     assert je_resp.status == 200 and (await je_resp.json())["total"] > 0

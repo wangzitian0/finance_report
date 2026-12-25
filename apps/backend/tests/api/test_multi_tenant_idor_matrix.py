@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 from src.extraction import BankStatementStatus
-from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import create_access_token
 from src.identity.extension.sql import User
@@ -193,38 +192,13 @@ async def _verify_statements(
     await db.commit()
     stmt_id = stmt.id
 
-    envelope_payload = {
-        "source_result_digest": "a" * 64,
-        "account_id": str(victim_bank_id),
-        "currency": "SGD",
-        "period_start": "2026-01-01",
-        "period_end": "2026-01-31",
-        "opening_balance": "0.00",
-        "closing_balance": "100.00",
-        "rationale": "Cross-tenant hijack attempt",
-    }
     for method, template, path, payload in (
         ("GET", "/statements/{statement_id}", f"/statements/{stmt_id}", None),
         ("GET", "/statements/{statement_id}/document", f"/statements/{stmt_id}/document", None),
         ("GET", "/statements/{statement_id}/runs", f"/statements/{stmt_id}/runs", None),
         ("POST", "/statements/{statement_id}/runs", f"/statements/{stmt_id}/runs", {"kind": "extract"}),
-        ("GET", "/statements/{statement_id}/review", f"/statements/{stmt_id}/review", None),
-        ("POST", "/statements/{statement_id}/approvals", f"/statements/{stmt_id}/approvals", {}),
-        ("POST", "/statements/{statement_id}/rejections", f"/statements/{stmt_id}/rejections", {"notes": "hijack"}),
         ("DELETE", "/statements/{statement_id}", f"/statements/{stmt_id}", None),
-        ("GET", "/statements/{statement_id}/conflicts", f"/statements/{stmt_id}/conflicts", None),
-        (
-            "POST",
-            "/statements/{statement_id}/conflict-resolutions",
-            f"/statements/{stmt_id}/conflict-resolutions",
-            {"note": "hijack"},
-        ),
-        (
-            "POST",
-            "/statements/{statement_id}/review-envelopes",
-            f"/statements/{stmt_id}/review-envelopes",
-            envelope_payload,
-        ),
+        ("PATCH", "/statements/{statement_id}", f"/statements/{stmt_id}", {"account_id": str(uuid4())}),
     ):
         resp = await _attack(tested_ops, attacker, method, template, path, json=payload)
         assert resp.status_code == 404, f"{method} {path} returned {resp.status_code}: {resp.text}"
@@ -232,9 +206,7 @@ async def _verify_statements(
     db.expire_all()
     stmt_row = await db.get(StatementSummary, stmt_id)
     assert stmt_row is not None and stmt_row.status == BankStatementStatus.PARSED
-    assert stmt_row.stage1_conflicts_resolved_at is None
-    env_count = await db.scalar(select(func.count(ReviewedStatementEnvelope.id)))
-    assert env_count == 0
+    assert stmt_row.account_id is None
 
 
 async def _verify_chat_snapshots_and_workflow(
@@ -421,7 +393,7 @@ async def test_openapi_parameterized_idor_matrix_covers_all_routes(
     openapi_param_ops = _parameterized_openapi_operations()
     missing = openapi_param_ops - EXEMPT_PARAMETERIZED_OPERATIONS - tested_ops
     assert not missing, f"Untested parameterized OpenAPI operations in IDOR matrix: {sorted(missing)}"
-    assert len(openapi_param_ops) >= 25
+    assert len(openapi_param_ops) >= 20
 
 
 async def test_foreign_body_id_mutations_denied_across_users(

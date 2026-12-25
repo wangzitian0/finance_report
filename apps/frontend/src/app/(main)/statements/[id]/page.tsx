@@ -1,53 +1,55 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/components/ui/Toast";
 import { LoadingState } from "@/components/ui";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
-import { FlowStepBanner } from "@/components/workflow/WorkflowNotifications";
+import { useApiQuery } from "@/hooks/useApiQuery";
 import { ApiError, apiOperation } from "@/lib/api";
 import { apiOperationAllPages } from "@/lib/apiPages";
-import { track, ANALYTICS_EVENTS } from "@/lib/observability/analytics";
-import { ATTENTION_RETURN_HREF, ATTENTION_RETURN_LABEL, isAttentionOrigin, withAttentionSource } from "@/lib/workflow/attentionNavigation";
+import { formatCurrencyLocale } from "@/lib/audit/money";
+import { ATTENTION_RETURN_HREF, ATTENTION_RETURN_LABEL, isAttentionOrigin } from "@/lib/workflow/attentionNavigation";
 import { BankStatement, StatementRunHints, StatementRunKind, normalizeBankStatement } from "@/lib/types";
 import { PARSING_POLL_MS, currencyCodeOrDash } from "@/lib/statusLabels";
 import { formatPeriod } from "@/lib/date";
 import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
-import { INVALID_HINTS_MESSAGE, ParsingAttempts, RunAgainPanel, activeRunConflictMessage, isRunActive, noteProblem, normalizeNote } from "@/components/statements/StatementRuns";
-import {
-  PdfPreviewPane,
-  hasInlinePreview,
-  RowCategoryModal,
-  BalanceIndicator,
-  ConflictResolutionDialog,
-  MultiCaliberWorksheet,
-  ReviewActionBar,
-  SourceEnvelopeConfirmation,
-  carriesAccountNumber,
-  StatementHeader,
-  TransactionTable,
-  type EnvelopeDraft,
-  type Transaction,
-} from "@/components/statements/StatementReview";
+import { INVALID_HINTS_MESSAGE, ParsingAttempts, RunAgainPanel, activeRunConflictMessage, isRunActive } from "@/components/statements/StatementRuns";
+import { PdfPreviewPane, ReadRowList, StatementHeader, hasInlinePreview } from "@/components/statements/StatementView";
 import { BookRowTable, useBookRows } from "@/components/statements/BookRows";
 
 const PARSING_TIMEOUT_MS = 7 * 60 * 1000;
-const MISSING_FACT_LABELS: Record<string, string> = { institution: "institution", statement_currency: "statement currency", period: "statement period", balances: "opening and closing balances", transaction_currency: "transaction currency" };
+
+/** What the file prints in each currency, and what its rows lead to. */
+function PrintedBalances({ balances }: { balances: NonNullable<BankStatement["balances"]> }) {
+  if (balances.length === 0) return null;
+  return (
+    <section aria-label="Balances" className="mb-4 space-y-2">
+      {balances.map((of) => (
+        <dl key={of.currency} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {([["Opening", of.opening_balance, "Not printed"], ["Closing", of.closing_balance, "Not printed"], ["The rows lead to", of.rows_lead_to, "—"]] as const).map(([label, amount, missing]) => (
+            <div key={label} className="card p-4">
+              <dt className="text-xs text-muted">{label} ({of.currency})</dt>
+              <dd className="mt-1 text-lg font-semibold">{amount == null ? missing : formatCurrencyLocale(amount, of.currency)}</dd>
+            </div>
+          ))}
+        </dl>
+      ))}
+    </section>
+  );
+}
 
 export default function StatementDetailPage() {
   const { showToast } = useToast();
   const params = useParams();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const statementId = params.id as string;
   const fromAttention = isAttentionOrigin(searchParams);
   const returnHref = fromAttention ? ATTENTION_RETURN_HREF : "/upload";
   const returnLabel = fromAttention ? ATTENTION_RETURN_LABEL : "Back to Upload";
-  const statementHref = (id: string) => (fromAttention ? withAttentionSource(`/statements/${id}`) : `/statements/${id}`);
 
   const [statement, setStatement] = useState<BankStatement | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,24 +60,12 @@ export default function StatementDetailPage() {
   const [polling, setPolling] = useState(false);
   const [pollingStoppedReason, setPollingStoppedReason] = useState<string | null>(null);
   const [parsingStartTime, setParsingStartTime] = useState<number | null>(null);
-  const [approvedHere, setApprovedHere] = useState(false);
-  const [approveDialogOpen, setApproveDialogOpen] = useState(false);
-  const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
-  const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
-  const [conflictsResolved, setConflictsResolved] = useState(false);
-  const [reviewingTxn, setReviewingTxn] = useState<Transaction | null>(null);
-  const [envelopeDraft, setEnvelopeDraft] = useState<EnvelopeDraft>({
-    accountId: "", currency: "", periodStart: "", periodEnd: "", openingBalance: "", closingBalance: "", rationale: "",
-  });
   const mountedRef = useRef(false);
   const pollingRef = useRef(false);
   const consecutiveErrorsRef = useRef(0);
   const requestSequenceRef = useRef(0);
   const activeRequestRef = useRef<{ controller: AbortController; requestId: number } | null>(null);
-  const approvedNow = approvedHere && statement?.status === "approved";
-  const isParsed = statement?.status === "parsed";
-  const isApproved = statement?.status === "approved";
-  const bookRows = useBookRows(statementId, isApproved).data?.items ?? [];
+  const bookRows = useBookRows(statementId, statement?.status === "approved").data?.items ?? [];
 
   const updatePolling = useCallback((enabled: boolean) => {
     pollingRef.current = enabled;
@@ -143,10 +133,6 @@ export default function StatementDetailPage() {
   useEffect(() => {
     mountedRef.current = true;
     setLoading(true);
-    setConflictsResolved(false);
-    setReviewingTxn(null);
-    setApprovedHere(false);
-    setEnvelopeDraft({ accountId: "", currency: "", periodStart: "", periodEnd: "", openingBalance: "", closingBalance: "", rationale: "" });
     void fetchStatement();
     return () => {
       mountedRef.current = false;
@@ -174,38 +160,6 @@ export default function StatementDetailPage() {
     return () => clearInterval(interval);
   }, [polling, fetchStatement, parsingStartTime, showToast, updatePolling]);
 
-  const reviewReady = Boolean(statement) && statement?.status !== "parsing";
-  const { data: review, isLoading: reviewLoading, isError: reviewError, refetch: refetchReview } = useQuery({
-    queryKey: ["statement-review", statementId],
-    queryFn: () => apiOperation("get_statement_for_review_statements__statement_id__review_get", { path: { statement_id: statementId } }),
-    enabled: reviewReady,
-  });
-  useEffect(() => {
-    if (!review) return;
-    setStatement((prev) => {
-      const normalizedReview = normalizeBankStatement(review);
-      if (!prev) return normalizedReview;
-      return {
-        ...prev,
-        ...normalizedReview,
-        transactions:
-          normalizedReview.transactions.length > 0 || prev.transactions.length === 0
-            ? normalizedReview.transactions
-            : prev.transactions,
-      };
-    });
-  }, [review]);
-  const { data: pendingStatementsData } = useQuery({
-    queryKey: ["pending-statements"],
-    queryFn: () => apiOperationAllPages("list_pending_review_statements_pending_review_get"),
-    enabled: isParsed,
-  });
-  const { data: conflicts } = useQuery({
-    queryKey: ["statement-conflicts", statementId],
-    queryFn: () => apiOperation("get_review_conflicts_statements__statement_id__conflicts_get", { path: { statement_id: statementId } }),
-    enabled: isParsed,
-  });
-
   // The attempts load as soon as the statement has loaded, also while it parses: a statement that stays in
   // parsing shows the attempt that explains it. They refresh while a run is requested or running.
   const runsEnabled = Boolean(statement);
@@ -221,201 +175,44 @@ export default function StatementDetailPage() {
   });
   const runs = runsData?.items;
   const hasActiveRun = Boolean(runs?.some(isRunActive));
-  // The classify run says what the payers are. The approve waits for its end (#2994).
   const classifyActive = Boolean(runs?.some((run) => run.kind === "classify" && isRunActive(run)));
   const extractActive = Boolean(runs?.some((run) => run.kind === "extract" && isRunActive(run)));
 
-  const pendingStatements = pendingStatementsData?.items || [];
-  const otherStatementMatches = conflicts?.other_statement_matches || [];
-  const conflictCount = otherStatementMatches.length;
-  const sourceMissingFacts = review?.source_missing_facts || [];
-  const sourceEnvelopeReviewable = Boolean(review?.source_envelope_reviewable);
-  const requiresEnvelopeConfirmation = isParsed && sourceEnvelopeReviewable && !review?.reviewed_envelope;
-  const requiresOtherSourceReview = isParsed && !sourceEnvelopeReviewable && sourceMissingFacts.length > 0 && !review?.reviewed_envelope;
-  const needsCustodyAccountSelection = isParsed && (requiresEnvelopeConfirmation || (review?.account_id === null && !requiresOtherSourceReview));
-  const { data: custodyAccountsData } = useQuery({
-    queryKey: ["statement-review-custody-accounts", statementId],
-    queryFn: async () => {
-      const result = await apiOperation("list_accounts_accounts_get", { query: { is_active: true } });
-      return {
-        ...result,
-        items: (result.items ?? []).filter((a) => !a.type || a.type === "ASSET" || a.type === "LIABILITY"),
-      };
-    },
-    enabled: needsCustodyAccountSelection,
-  });
+  const accounts = useApiQuery(["accounts", "of-a-file"], "list_accounts_accounts_get", { query: { is_active: true } });
+  const held = (accounts.data?.items ?? []).filter((account) => account.type === "ASSET" || account.type === "LIABILITY");
 
-  const refreshAfterReview = async () => {
+  const refresh = async () => {
     await fetchStatement({ supersede: true });
-    void queryClient.invalidateQueries({ queryKey: ["pending-statements"] });
-    void queryClient.invalidateQueries({ queryKey: ["statement-review", statementId] });
+    void invalidateLedgerDerivedQueries(queryClient);
     void queryClient.invalidateQueries({ queryKey: ["statement-runs", statementId] });
   };
 
   // The end of a classify run changes the answers of the rows, and the file then enters the books.
   const wasClassifyingRef = useRef(false);
   useEffect(() => {
-    if (wasClassifyingRef.current && !classifyActive) void refreshAfterReview();
+    if (wasClassifyingRef.current && !classifyActive) void refresh();
     wasClassifyingRef.current = classifyActive;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshAfterReview is new in each render; the run state is the trigger
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh is new in each render; the run state is the trigger
   }, [classifyActive]);
 
   const wasExtractActiveRef = useRef(false);
   useEffect(() => {
     // A file that is in the books keeps its status while it is read again.
     if (wasExtractActiveRef.current && !extractActive && (statement?.status === "parsing" || statement?.status === "approved")) {
-      void refreshAfterReview();
+      void refresh();
     }
     wasExtractActiveRef.current = extractActive;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshAfterReview is new in each render; extract run completion drives statement refresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh is new in each render; extract run completion drives statement refresh
   }, [extractActive, statement?.status]);
 
-  // A 409 can mean that a run began elsewhere, in another tab or in the worker: the notice and the polling follow the runs.
-  const refetchAfterConflict = (err: unknown) => {
-    if (!(err instanceof ApiError && err.status === 409)) return;
-    void queryClient.invalidateQueries({ queryKey: ["statement-runs", statementId] });
-    void queryClient.invalidateQueries({ queryKey: ["statement-review", statementId] });
-  };
-
-  const approveMutation = useMutation({
-    mutationFn: () => apiOperation(
-      "approve_statement_stage1_statements__statement_id__approvals_post",
-      {
-        path: { statement_id: statementId },
-        body: {
-          ...(envelopeDraft.accountId && !review?.account_id ? { account_id: envelopeDraft.accountId } : {}),
-          create_account_if_missing: !review?.account_id && !envelopeDraft.accountId,
-          ...(review?.source_result_digest ? { expected_source_result_digest: review.source_result_digest } : {}),
-        },
-      },
-    ),
+  const sayAccount = useMutation({
+    mutationFn: (accountId: string) => apiOperation("update_statement_statements__statement_id__patch", { path: { statement_id: statementId }, body: { account_id: accountId } }),
     onSuccess: () => {
-      track(ANALYTICS_EVENTS.REVIEW_APPROVED, { statement_id: statementId });
-      showToast("Statement approved.", "success");
-      setApproveDialogOpen(false);
-      setApprovedHere(true);
-      void refreshAfterReview();
-      if (fromAttention) router.push(ATTENTION_RETURN_HREF);
+      showToast("Saved. Your reports are up to date.", "success");
+      void refresh();
     },
-    onError: (err) => {
-      refetchAfterConflict(err);
-      showToast(err instanceof Error ? err.message : "Failed to approve", "error");
-    },
+    onError: (err) => showToast(err instanceof Error ? err.message : "Failed to set the account", "error"),
   });
-
-  const envelopeMutation = useMutation({
-    mutationFn: () => {
-      if (!review?.source_result_digest) return Promise.reject(new Error("The source result is unavailable. Re-parse the statement before confirming it."));
-      return apiOperation(
-        "confirm_statement_review_envelope_statements__statement_id__review_envelopes_post",
-        {
-          path: { statement_id: statementId },
-          body: {
-            source_result_digest: review.source_result_digest,
-            account_id: envelopeDraft.accountId,
-            currency: envelopeDraft.currency,
-            period_start: envelopeDraft.periodStart,
-            period_end: envelopeDraft.periodEnd,
-            opening_balance: envelopeDraft.openingBalance,
-            closing_balance: envelopeDraft.closingBalance,
-            rationale: envelopeDraft.rationale,
-            ...(sourceMissingFacts.includes("institution") ? { institution: envelopeDraft.institution?.trim() } : {}),
-          },
-        },
-      );
-    },
-    onSuccess: () => {
-      showToast("Statement details confirmed. You can now continue the review.", "success");
-      queryClient.invalidateQueries({ queryKey: ["statement-review", statementId] });
-    },
-    onError: (err) => {
-      refetchAfterConflict(err);
-      showToast(err instanceof Error ? err.message : "Failed to confirm source facts", "error");
-    },
-  });
-
-  const createCustodyAccountMutation = useMutation({
-    mutationFn: (name: string) =>
-      apiOperation("create_account_accounts_post", {
-        // Card or bank is a guess from the statement, so no nature is stated: a person confirms it (#3508).
-        body: { name, type: review?.custody_account_type ?? "ASSET", currency: envelopeDraft.currency },
-      }),
-    onSuccess: async (account) => {
-      await queryClient.invalidateQueries({ queryKey: ["statement-review-custody-accounts", statementId] });
-      setEnvelopeDraft((current) => ({ ...current, accountId: account.id }));
-      showToast(`Account "${account.name}" created and selected.`, "success");
-    },
-    onError: (err) => showToast(err instanceof Error ? err.message : "Failed to create account", "error"),
-  });
-
-  const rejectMutation = useMutation({
-    mutationFn: (notes?: string) => apiOperation("reject_statement_stage1_statements__statement_id__rejections_post", { path: { statement_id: statementId }, body: { notes: notes || null } }),
-    onSuccess: () => {
-      showToast("Statement rejected", "success");
-      setRejectDialogOpen(false);
-      void refreshAfterReview();
-      if (fromAttention) router.push(ATTENTION_RETURN_HREF);
-    },
-    // A 422 body echoes the note. The page shows one fixed sentence, never that body.
-    onError: (err) => {
-      refetchAfterConflict(err);
-      showToast(err instanceof ApiError && err.status === 422 ? INVALID_HINTS_MESSAGE : err instanceof Error ? err.message : "Failed to reject", "error");
-    },
-  });
-  const handleReject = (reason?: string) => {
-    const note = normalizeNote(reason ?? "");
-    const problem = noteProblem(note);
-    if (problem) {
-      showToast(problem, "error");
-      return;
-    }
-    rejectMutation.mutate(note);
-  };
-
-  const resolveConflictsMutation = useMutation({
-    mutationFn: () => apiOperation("resolve_review_conflicts_statements__statement_id__conflict_resolutions_post", { path: { statement_id: statementId }, body: {} }),
-    onSuccess: () => {
-      showToast("Confirmed as different transactions", "success");
-      setConflictsResolved(true);
-      setConflictDialogOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["statement-conflicts", statementId] });
-    },
-    onError: (err) => showToast(err instanceof Error ? err.message : "Failed to save the confirmation", "error"),
-  });
-
-  useEffect(() => {
-    if (!conflicts?.resolved && conflictCount) setConflictDialogOpen(true);
-  }, [conflictCount, conflicts?.resolved]);
-
-  useEffect(() => {
-    if (!review || !requiresEnvelopeConfirmation) return;
-    const targetCurrency = (review.currency || statement?.currency || "").toUpperCase();
-    const expectedType = review.custody_account_type;
-    const currencyMatches = targetCurrency
-      ? (custodyAccountsData?.items ?? []).filter((a) => a.currency?.toUpperCase() === targetCurrency)
-      : [];
-    const typedMatches = currencyMatches.filter((a) => !a.type || a.type === expectedType);
-    const matchingAccounts = typedMatches.length > 0 ? typedMatches : currencyMatches;
-    const institution = statement?.institution?.trim().toLowerCase() ?? "";
-    const number = review.account_last4;
-    // A statement that states its number gets only an account that shows it: a guess books into another account.
-    const autoAccount = review.account_id
-      ? undefined
-      : number
-        ? matchingAccounts.find((a) => carriesAccountNumber(a.name, number) && a.name.toLowerCase().includes(institution))
-        : (institution ? matchingAccounts.find((a) => a.name.toLowerCase().includes(institution)) : undefined) ??
-          (matchingAccounts.length === 1 ? matchingAccounts[0] : undefined);
-    setEnvelopeDraft((current) => ({
-      institution: current.institution,
-      accountId: review.account_id || current.accountId || autoAccount?.id || "",
-      currency: review.currency || current.currency || "",
-      periodStart: review.period_start || current.periodStart || "",
-      periodEnd: review.period_end || current.periodEnd || "",
-      openingBalance: review.opening_balance?.toString() || current.openingBalance || "",
-      closingBalance: review.closing_balance?.toString() || current.closingBalance || "",
-      rationale: current.rationale || "",
-    }));
-  }, [review, requiresEnvelopeConfirmation, custodyAccountsData?.items, statement?.currency, statement?.institution]);
 
   const runAgainMutation = useMutation({
     mutationFn: ({ kind, hints }: { kind: StatementRunKind; hints: StatementRunHints }) => apiOperation("create_statement_run_statements__statement_id__runs_post", { path: { statement_id: statementId }, body: { kind, hints } }),
@@ -496,37 +293,17 @@ export default function StatementDetailPage() {
   }
 
   const canRunAgain = statement.status === "parsed" || statement.status === "approved" || statement.status === "rejected" || (statement.status === "parsing" && Boolean(pollingStoppedReason));
-  const validationResult = review?.balance_validation_result ?? null;
-  // A file that lists holdings has no balance check.
-  const balanceValid = Boolean(review && (!validationResult || validationResult.closing_match));
-  const hasUnresolvedConflicts = !(conflictsResolved || conflicts?.resolved) && conflictCount > 0;
-  const approvalBlockedReason = hasActiveRun ? "Wait for the active run to end before approving this statement."
-    : requiresEnvelopeConfirmation ? "Confirm the source facts before approving this statement."
-    : requiresOtherSourceReview ? "This source has facts that a cash statement check cannot confirm."
-    : hasUnresolvedConflicts ? "Look at the same rows on another account before approval" : null;
-  const currentIndex = pendingStatements.findIndex((s) => s.id === statementId);
-  const prevId = currentIndex > 0 ? pendingStatements[currentIndex - 1].id : null;
-  const nextId = currentIndex >= 0 && currentIndex < pendingStatements.length - 1 ? pendingStatements[currentIndex + 1].id : null;
+  const read = statement.status === "parsed" || statement.status === "approved";
+  const quarantined = statement.quarantined_transactions ?? [];
   // A CSV source has no preview panel, and the table takes the full width (#2647).
   const showPreview = hasInlinePreview(statement.original_filename || statement.file_path);
   const hasDocument = Boolean(statement.file_path) && statement.status !== "parsing";
 
   return (
     <div className="p-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4">
         <Link href={returnHref} className="min-h-8 inline-flex items-center gap-1 py-1 text-sm text-muted hover:text-[var(--foreground)]">← {returnLabel}</Link>
-        {isParsed && pendingStatements.length > 0 && (
-          <div className="flex items-center gap-2">
-            <button onClick={() => prevId && router.push(statementHref(prevId))} disabled={!prevId} className="btn-ghost btn-sm disabled:opacity-30" title="Previous pending statement">← Prev</button>
-            <span className="text-xs text-muted">{currentIndex + 1} / {pendingStatements.length}</span>
-            <button onClick={() => nextId && router.push(statementHref(nextId))} disabled={!nextId} className="btn-ghost btn-sm disabled:opacity-30" title="Next pending statement">Next →</button>
-          </div>
-        )}
       </div>
-      <div className="mb-6"><FlowStepBanner
-        current={isApproved ? "reports" : "review"}
-        toConfirm={isApproved ? (bookRows.length > 0 ? bookRows : statement.transactions).filter((row) => row.to_confirm).length : 0}
-      /></div>
       {pollingStoppedReason && (
         <div className="mb-4 p-4 border border-[var(--error)]/30 bg-[var(--error-muted)] rounded-lg">
           <div className="font-medium text-[var(--error)] mb-1">Auto-refresh Stopped</div>
@@ -534,67 +311,11 @@ export default function StatementDetailPage() {
           <button onClick={resumePolling} className="btn-secondary text-sm">Resume Auto-Refresh</button>
         </div>
       )}
-      <StatementHeader statement={statement} canDelete={true} deleteLoading={deleteLoading} onDelete={() => setDeleteDialogOpen(true)} formatCode={currencyCodeOrDash} formatPeriod={formatPeriod} />
-      {isParsed && !review && reviewLoading && (
-        <div role="status" className="mb-4 text-xs text-muted text-right">
-          Loading balance verification...
-        </div>
-      )}
-      {isParsed && !review && reviewError && (
-        <div
-          role="alert"
-          className="mb-4 rounded-lg border border-[var(--error)]/40 bg-[var(--error-muted)] p-3 flex items-center justify-between gap-3 text-sm"
-        >
-          <span>Failed to load balance verification and review actions.</span>
-          <button
-            type="button"
-            onClick={() => void refetchReview()}
-            className="btn-secondary text-xs shrink-0"
-          >
-            Retry
-          </button>
-        </div>
-      )}
+      <StatementHeader statement={statement} accountName={held.find((account) => account.id === statement.account_id)?.name} deleteLoading={deleteLoading} onDelete={() => setDeleteDialogOpen(true)} formatCode={currencyCodeOrDash} formatPeriod={formatPeriod} />
       {classifyActive && (
         <div role="status" aria-live="polite" className="mb-4 card p-4 flex items-center gap-3">
           <div className="w-4 h-4 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
           <div className="text-sm text-muted">Classifying transactions…</div>
-        </div>
-      )}
-      {isParsed && review && (
-        <div className="mb-4 flex flex-wrap items-center justify-end gap-3">
-          {!requiresEnvelopeConfirmation && !requiresOtherSourceReview && review.account_id === null && (
-            <label htmlFor="custody-account" className="flex items-center gap-2 text-xs text-muted">
-              <span>Custody account</span>
-              <select
-                id="custody-account"
-                aria-label="Custody account"
-                value={envelopeDraft.accountId}
-                onChange={(e) => setEnvelopeDraft((current) => ({ ...current, accountId: e.target.value }))}
-                className="input py-1.5 text-sm min-w-[220px]"
-              >
-                <option value="">Auto-create ({statement.institution || "Statement Account"})</option>
-                {(custodyAccountsData?.items ?? [])
-                  .filter(
-                    (a) =>
-                      !statement.currency ||
-                      a.currency?.toUpperCase() === statement.currency.toUpperCase(),
-                  )
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({a.currency})
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          <ReviewActionBar onApprove={() => setApproveDialogOpen(true)} onReject={() => setRejectDialogOpen(true)} actionLoading={approveMutation.isPending || rejectMutation.isPending} balanceValid={balanceValid} statementStatus={statement.status} approvalBlockedReason={approvalBlockedReason} onResolveConflicts={hasUnresolvedConflicts ? () => setConflictDialogOpen(true) : undefined} onReparse={() => void runAgain("extract", { keywords: [], note: null })} reparsePending={runAgainMutation.isPending} />
-        </div>
-      )}
-      {approvedNow && (
-        <div className="mb-4 p-4 border border-[var(--success)]/30 bg-[var(--success-muted)] rounded-lg">
-          <p className="font-medium text-[var(--success)]">Statement approved. Its transactions are in your reports.</p>
-          <div className="mt-2 flex items-center gap-2"><Link href="/journal" className="btn-secondary text-sm">View in Journal</Link><Link href="/reports" className="btn-secondary text-sm">Go to Reports</Link></div>
         </div>
       )}
       {error && <div className="mb-4 alert-error">{error}</div>}
@@ -603,11 +324,11 @@ export default function StatementDetailPage() {
       )}
       {statement.status === "rejected" && (
         <div className="mb-4 p-4 border border-[var(--error)]/30 bg-[var(--error-muted)] rounded-lg">
-          <div className="font-medium text-[var(--error)] mb-1">Parsing Failed</div>
+          <div className="font-medium text-[var(--error)] mb-1">This file could not be read</div>
           {statement.validation_error && <div className="text-sm text-[var(--foreground-muted)] break-words">{statement.validation_error}</div>}
         </div>
       )}
-      {(statement.status === "parsed" || statement.status === "approved") && statement.validation_error && (
+      {read && statement.validation_error && (
         <div
           role="alert"
           data-testid="statement-validation-warning"
@@ -617,30 +338,29 @@ export default function StatementDetailPage() {
           <div className="text-sm text-[var(--foreground)] break-words">{statement.validation_error}</div>
         </div>
       )}
+      {read && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
+          <label htmlFor="file-account" className="text-muted">Account of this file</label>
+          <select
+            id="file-account"
+            className="input py-1.5 text-sm min-w-[220px]"
+            value={statement.account_id ?? ""}
+            disabled={sayAccount.isPending || hasActiveRun || accounts.isPending}
+            onChange={(event) => sayAccount.mutate(event.target.value)}
+          >
+            <option value="" disabled>Say which account</option>
+            {held.map((account) => <option key={account.id} value={account.id}>{account.name} ({account.currency})</option>)}
+          </select>
+          <Link href="/settings?tab=accounts" className="text-xs text-[var(--accent)] hover:underline">Add an account</Link>
+        </div>
+      )}
       {(canRunAgain || runs) && (
         <div className="mb-4 grid gap-4 lg:grid-cols-2">
           {runs && <ParsingAttempts runs={runs} />}
           {canRunAgain && <RunAgainPanel activeRun={hasActiveRun} pending={runAgainMutation.isPending} errorMessage={runAgainError} isCsv={/\.csv$/i.test(statement.original_filename || statement.file_path || "")} canClassify={statement.status === "parsed"} onRun={runAgain} />}
         </div>
       )}
-      {review && <BalanceIndicator openingBalance={review.opening_balance} closingBalance={review.closing_balance} validationResult={validationResult} currency={review.currency || "SGD"} />}
-      {review && (
-        <MultiCaliberWorksheet
-          caliberObservations={review.caliber_observations}
-          caliberReconciliation={review.caliber_reconciliation}
-          statementStatus={statement.status}
-          activeRun={hasActiveRun}
-          reparsePending={runAgainMutation.isPending}
-          onReextractPages={(pages) =>
-            void runAgain("extract", {
-              keywords: [],
-              note: `Re-extract discrepancy pages: ${pages.join(", ")}`,
-              target_pages: pages,
-            })
-          }
-        />
-      )}
-      <SourceEnvelopeConfirmation requiresEnvelopeConfirmation={requiresEnvelopeConfirmation} requiresOtherSourceReview={requiresOtherSourceReview} sourceMissingFacts={sourceMissingFacts} missingFactLabels={MISSING_FACT_LABELS} envelopeDraft={envelopeDraft} onDraftChange={setEnvelopeDraft} custodyAccounts={custodyAccountsData?.items || []} onConfirm={() => envelopeMutation.mutate()} isPending={envelopeMutation.isPending} reviewedEnvelope={review?.reviewed_envelope} onCreateAccount={(name) => createCustodyAccountMutation.mutate(name)} isCreatingAccount={createCustodyAccountMutation.isPending} defaultAccountName={statement.institution ? `${statement.institution} ${statement.account_last4 ? `••${statement.account_last4}` : "account"}` : ""} accountNumber={statement.account_last4 ?? ""} />
+      {read && <PrintedBalances balances={statement.balances ?? []} />}
       {/* Only the desktop table beside a preview has a fixed height. Without a preview, and on a phone, the
           rows grow with the page. On a phone the rows come before the preview (#2647). */}
       <div data-testid="statement-side-by-side-workbench" className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -684,14 +404,10 @@ export default function StatementDetailPage() {
               </div>
             </div>
           ) : (
-            <TransactionTable transactions={statement.transactions} currency={statement.currency || "SGD"} onSelectTransaction={setReviewingTxn} />
+            <ReadRowList rows={statement.transactions} currency={statement.currency || "SGD"} />
           )}
         </div>
       </div>
-      <RowCategoryModal isOpen={reviewingTxn !== null} onClose={() => setReviewingTxn(null)} statementId={statementId} transaction={reviewingTxn} currency={reviewingTxn?.currency || statement.currency || "SGD"} onSuccess={() => { void refreshAfterReview(); }} />
-      <ConflictResolutionDialog isOpen={conflictDialogOpen} onClose={() => setConflictDialogOpen(false)} otherStatementMatches={otherStatementMatches} onResolve={() => resolveConflictsMutation.mutate()} isResolving={resolveConflictsMutation.isPending} />
-      <ConfirmDialog isOpen={approveDialogOpen} onCancel={() => !approveMutation.isPending && setApproveDialogOpen(false)} onConfirm={() => approveMutation.mutate()} title="Approve Statement" message={review?.account_id || envelopeDraft.accountId ? "This will approve the statement with balance validation. Proceed?" : "This will create and map an asset account for this statement, then approve it with balance validation. Proceed?"} confirmLabel="Approve" loading={approveMutation.isPending} />
-      <ConfirmDialog isOpen={rejectDialogOpen} onCancel={() => !rejectMutation.isPending && setRejectDialogOpen(false)} onConfirm={handleReject} title="Reject Statement" message="Parsed transactions can't be edited. To fix a mis-parse, reject this statement with a reason. The reason guides the next parse, or run it again with hints on this page. This will mark the statement as rejected." confirmLabel="Reject" confirmVariant="danger" input={{ label: "Rejection Reason (optional)", placeholder: "Enter reason for rejection...", maxLength: 500 }} loading={rejectMutation.isPending} />
       <ConfirmDialog isOpen={deleteDialogOpen} title="Delete Statement" message="Are you sure you want to delete this statement? This action cannot be undone and will remove all associated parsed transactions and errors." confirmLabel="Delete" confirmVariant="danger" loading={deleteLoading} onConfirm={handleDeleteStatement} onCancel={() => setDeleteDialogOpen(false)} />
     </div>
   );

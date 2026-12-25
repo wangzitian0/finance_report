@@ -68,12 +68,14 @@ async def _get(client: AsyncClient, url: str) -> dict[str, Any]:
     return response.json()
 
 
-async def _approve(client: AsyncClient, statement_id: str, **options: Any):
-    review = await _get(client, f"/statements/{statement_id}/review")
-    return await client.post(
-        f"/statements/{statement_id}/approvals",
-        json={"expected_source_result_digest": review["source_result_digest"], **options},
-    )
+async def _in_the_books(client: AsyncClient, statement_id: str) -> dict[str, Any]:
+    shown = await _get(client, f"/statements/{statement_id}")
+    assert shown["status"] == "approved", shown["validation_error"]
+    return shown
+
+
+async def _say_account(client: AsyncClient, statement_id: str, account_id: str):
+    return await client.patch(f"/statements/{statement_id}", json={"account_id": account_id})
 
 
 async def _balances(client: AsyncClient) -> dict[str, Decimal]:
@@ -110,10 +112,7 @@ async def _cash_sections(client: AsyncClient, start: str, end: str) -> tuple[Dec
 async def test_a_file_with_a_wrong_balance_is_booked_and_removed_and_read_again(
     client: AsyncClient,
 ) -> None:
-    """A broken export is in the books with its difference on one line, a delete takes it out, a rejection reads it again.
-
-    Not covered, because the product does not do it: a rejection reason code.
-    """
+    """A broken export is in the books with its difference on one line, a delete takes it out, a run reads it again."""
     bank = await _account(client, "DBS Savings", "ASSET")
     april_rows = [("2026-04-02", "Salary", "", "5000.00"), ("2026-04-05", "Rent", "1500.00", "")]
     april = _bank_csv("2026-04-01", "2026-04-30", "1000.00", "4500.00", april_rows)
@@ -126,7 +125,7 @@ async def test_a_file_with_a_wrong_balance_is_booked_and_removed_and_read_again(
     may_rows = [("2026-05-07", "Freelance Fee", "", "800.00"), ("2026-05-12", "Groceries", "250.00", "")]
     content = _bank_csv("2026-05-01", "2026-05-31", "4500.00", "5150.00", may_rows)
     broken = await _upload(client, "may_broken.csv", content, "DBS", account_id=bank)
-    triage = await _get(client, f"/statements/{broken}/review")
+    triage = await _get(client, f"/statements/{broken}")
     assert (triage["status"], triage["balance_validated"]) == ("approved", False)
     assert "lead to 5050.00, but it prints 5150.00" in (await _get(client, f"/statements/{broken}"))["validation_error"]
     assert (await _balances(client))["DBS Savings"] == Decimal("5150.00")
@@ -139,9 +138,9 @@ async def test_a_file_with_a_wrong_balance_is_booked_and_removed_and_read_again(
     assert (await _balances(client))["DBS Savings"] == Decimal("5050.00")
     assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("800.00", "250.00", "550.00")
 
-    # A rejection with a note has it read again, and it is booked again.
-    again = await client.post(f"/statements/{fixed}/rejections", json={"notes": "Read the rows once more"})
-    assert again.status_code == 200, again.text
+    # Run again: the file is read again, and booked again.
+    again = await client.post(f"/statements/{fixed}/runs", json={"kind": "extract"})
+    assert again.status_code == 202, again.text
     await wait_for_parse_tasks()
     runs = (await _get(client, f"/statements/{fixed}/runs"))["items"]
     assert [run["trigger"] for run in runs if run["kind"] == "extract"] == ["upload", "rerun"]
@@ -162,7 +161,7 @@ async def test_a_row_is_booked_on_an_account_that_the_person_makes_for_it(client
         "DBS",
         account_id=bank,
     )
-    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    assert (await _get(client, f"/statements/{statement}"))["status"] == "approved"
     booked = _money("5000.00", "1500.00", "3500.00")
     assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == booked
     before = await _balances(client)
@@ -270,7 +269,7 @@ async def test_unfamiliar_column_names_are_mapped_and_the_amounts_and_dates_reac
 
     assert len(asked) == 1
     assert "Booked On | Narrative | Paid Out | Paid In | Ccy" in str(asked[0])
-    review = await _get(client, f"/statements/{statement}/review")
+    review = await _get(client, f"/statements/{statement}")
     assert len(review["transactions"]) == 3
     assert [
         (row["txn_date"], row["description"], row["direction"], Decimal(row["amount"]))
@@ -579,7 +578,7 @@ async def test_imported_mortgage_instalment_is_split_into_principal_and_interest
         "DBS",
         account_id=bank,
     )
-    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    assert (await _get(client, f"/statements/{statement}"))["status"] == "approved"
 
     async def split(day: str, principal: str, interest_part: str) -> str:
         # On the form the person says that what goes to the loan is principal.
@@ -663,7 +662,7 @@ async def test_photographed_receipt_is_read_and_booked(client: AsyncClient, fake
     assert len(asked) >= 1
     shown = [part.url for part in asked[0] if hasattr(part, "url")]
     assert shown == [f"data:image/png;base64,{base64.b64encode(photo).decode()}"]
-    review = await _get(client, f"/statements/{statement}/review")
+    review = await _get(client, f"/statements/{statement}")
     assert len(review["transactions"]) == 1
     row = review["transactions"][0]
     assert (row["txn_date"], row["description"], row["direction"], Decimal(row["amount"])) == (
@@ -707,8 +706,7 @@ async def test_balance_sheet_amount_drills_down_to_its_source_pdf(client: AsyncC
     )
     assert uploaded.status_code == 202, uploaded.text
     await wait_for_parse_tasks()
-    approved = await _approve(client, uploaded.json()["id"])
-    assert approved.status_code == 200, approved.text
+    await _in_the_books(client, uploaded.json()["id"])
     # A second statement of another account: the drill-down must not lead to it.
     other = await _account(client, "DBS Holiday Fund", "ASSET")
     fake_llm(
@@ -728,8 +726,7 @@ async def test_balance_sheet_amount_drills_down_to_its_source_pdf(client: AsyncC
     )
     assert second.status_code == 202, second.text
     await wait_for_parse_tasks()
-    approved = await _approve(client, second.json()["id"])
-    assert approved.status_code == 200, approved.text
+    await _in_the_books(client, second.json()["id"])
 
     sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-05-31")
     assert {item["name"]: Decimal(item["amount"]) for item in sheet["assets"]} == {

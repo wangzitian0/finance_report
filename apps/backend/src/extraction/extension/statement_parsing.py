@@ -27,7 +27,7 @@ from src.extraction.base.result import (
     StatementSourceType,
 )
 from src.extraction.base.run_vocabulary import ERROR_MESSAGE_MAX_LENGTH, RunActorKind, RunKind, RunTrigger
-from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentStatus, DocumentType, Stage1Status
+from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentStatus, DocumentType
 from src.extraction.base.types import (
     DocumentSource,
     ExtractedTransactionRow,
@@ -51,10 +51,6 @@ from src.extraction.extension.extraction_trace import (
     emit_extraction_traces,
 )
 from src.extraction.extension.result_contract import build_caliber_observation_result
-from src.extraction.extension.reviewed_statement_envelope import (
-    persist_caliber_observation_result,
-    persist_statement_extraction_result,
-)
 from src.extraction.extension.service import (
     ExtractionError,
     ExtractionService,
@@ -67,6 +63,10 @@ from src.extraction.extension.statement_classification_run import (
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     holds_something,
+)
+from src.extraction.extension.statement_results import (
+    persist_caliber_observation_result,
+    persist_statement_extraction_result,
 )
 from src.extraction.extension.statement_runs import (
     StaleRun,
@@ -313,7 +313,7 @@ async def route_brokerage_for_review_if_present(
     payload: dict[str, Any] | None,
     request_id: str | None = None,
 ) -> None:
-    """Route detected brokerage statement to Stage-1 review without importing positions (#1408)."""
+    """Route detected brokerage statement to the holdings of its file (#1408)."""
     if not looks_like_brokerage_payload(payload, filename=filename, institution=institution or summary.institution):
         return
 
@@ -351,8 +351,6 @@ async def route_brokerage_for_review_if_present(
                 summary.validation_error,
                 "No holdings were read from this brokerage file",
             )
-        if summary.status == BankStatementStatus.PARSED and summary.stage1_status != Stage1Status.APPROVED:
-            summary.stage1_status = Stage1Status.PENDING_REVIEW
         await db.flush()
         logger.info(
             "statement.brokerage_review_routing.completed",
@@ -478,7 +476,7 @@ async def handle_parse_failure(
     error_type: str | None = None,
     diagnostics: dict[str, Any] | None = None,
 ) -> None:
-    """Roll back failed parse session, fail the run of the job, and persist REJECTED or PENDING_REVIEW state.
+    """Roll back failed parse session, fail the run of the job, and persist the rejected state.
 
     A run that is no longer active, for example one that the reaper failed, changes nothing.
     """
@@ -539,7 +537,7 @@ async def handle_parse_failure(
                 logger.warning("statement.run.fail_stale", run_id=str(job.run_id), statement_id=str(statement_id))
                 return
         if refreshed.status is not BankStatementStatus.PARSING:
-            # The parse no longer owns the statement, for example after an approval. The run ends as failed, and
+            # The parse no longer owns the statement, for example after it went into the books. The run ends as failed, and
             # the status, the error and the ledger stay as they are.
             await db.commit()
             logger.warning(
@@ -549,9 +547,8 @@ async def handle_parse_failure(
                 error_type=error_type,
             )
             return
-        review_required = error_type == TransactionIdentityReviewRequired.__name__
-        refreshed.status = BankStatementStatus.PARSED if review_required else BankStatementStatus.REJECTED
-        refreshed.stage1_status = Stage1Status.PENDING_REVIEW if review_required else Stage1Status.REJECTED
+        rows_unclear = error_type == TransactionIdentityReviewRequired.__name__
+        refreshed.status = BankStatementStatus.PARSED if rows_unclear else BankStatementStatus.REJECTED
         refreshed.validation_error = _redacted(message)
         refreshed.confidence_score = 0
         refreshed.balance_validated = False
@@ -688,16 +685,18 @@ async def _materialize_non_split_results(
             target.currency = res.statement_currency or primary_bal.currency
             target.opening_balance = primary_bal.opening
             target.closing_balance = primary_bal.closing
-            if len(res.balances) > 1:
-                target.currency_balances = [
-                    {"currency": b.currency, "opening": str(b.opening), "closing": str(b.closing)} for b in res.balances
-                ]
-        elif res.statement_currency:
-            target.currency = res.statement_currency
+        else:
+            # A reading without balances leaves none of an earlier one.
+            target.opening_balance = target.closing_balance = None
+            target.currency = res.statement_currency or target.currency
+        target.currency_balances = (
+            [{"currency": b.currency, "opening": str(b.opening), "closing": str(b.closing)} for b in res.balances]
+            if len(res.balances) > 1
+            else None
+        )
 
         is_brokerage = res.source_type is StatementSourceType.BROKERAGE
         target.status = BankStatementStatus.PARSED
-        target.stage1_status = Stage1Status.PENDING_REVIEW
 
         extracted_rows = [
             ExtractedTransactionRow(

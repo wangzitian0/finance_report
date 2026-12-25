@@ -143,10 +143,7 @@ async def retire_statement(
         if document is not None and document.user_id == command.user_id:
             document.status = DocumentStatus.RETIRED
     await db.flush()
-    from src.extraction.extension.statement_posting import (
-        reconcile_statement_custody_chains,
-        release_statement_ledger_effects,
-    )
+    from src.extraction.extension.statement_posting import release_statement_ledger_effects
 
     # A retire releases the rows that only this statement owns, whatever its earlier status (#2888).
     # A statement that was not approved retires even when its rows cannot be resolved. An approved one fails closed.
@@ -160,14 +157,6 @@ async def retire_statement(
         dependencies=dependencies,
         tolerate_unresolved_rows=not was_approved,
     )
-    if was_approved:
-        await reconcile_statement_custody_chains(
-            db,
-            statement=statement,
-            user_id=command.user_id,
-            base_currency=base_currency,
-            dependencies=dependencies,
-        )
     await dependencies.rebuild_book(db, command.user_id)
     await db.flush()
     return statement
