@@ -38,7 +38,6 @@ from src.reporting.base.package_decision import PackageReadinessDecisionPolicy
 from src.reporting.extension.balance_sheet import generate_balance_sheet as real_generate_balance_sheet
 from src.reporting.extension.package_document import (
     PackageAssembler,
-    _cash_inputs_from_contributions,
     _section_invariant_blockers,
     _valuation_section_contribution,
     current_package_readiness,
@@ -296,7 +295,6 @@ def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None
         "balance_sheet_equation_failed",
         "cash_flow_bridge_failed",
         "cash_flow_rollforward_failed",
-        "investment_contribution_missing",
         "section_currency_mismatch",
         "statement_net_income_mismatch",
         "cash_balance_input_missing",
@@ -390,7 +388,6 @@ def test_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
             "reason_code": "m",
             "input_refs": (),
         },
-        {"section_ids": ("balance_sheet",), "state": "authoritative", "decision": None, "reason_code": None},
         {"section_ids": ("balance_sheet",), "state": "unproven", "decision": None, "reason_code": None},
         {"section_ids": ("balance_sheet",), "state": "unproven", "decision": dec, "reason_code": "m"},
     ):
@@ -412,22 +409,6 @@ def test_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
             reason_code="missing",
         )
     ).input_refs == ("valuation:security:ACME",)
-    ci = _cash_inputs_from_contributions(
-        (
-            PackageSectionContribution(
-                contribution_type="statement_source",
-                section_ids=("balance_sheet",),
-                payload=SimpleNamespace(
-                    source_result=SimpleNamespace(source_type=StatementSourceType.BANK), account_id=None
-                ),
-                state="unproven",
-                decision=None,
-                input_refs=("statement:bank-1",),
-                reason_code="missing",
-            ),
-        )
-    )
-    assert (ci.reason_code, ci.input_refs) == ("cash_balance_input_unproven", ("statement:bank-1",))
 
 
 async def test_reporting_package_document_9_requires_exact_decision_coordinates() -> None:

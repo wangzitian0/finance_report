@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.book import settle_accounts
+from src.composition import compose_statement_posting_dependencies
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
@@ -19,6 +20,7 @@ from src.extraction import (
     StatementExtractionResult,
     StatementSourceType,
     TransactionDirection,
+    book_read_statement,
     extraction_trace_policy_registry,
     parse_brokerage_csv_payload,
 )
@@ -32,7 +34,7 @@ from src.extraction.extension.brokerage_positions import (
     parse_brokerage_positions,
 )
 from src.extraction.extension.extraction_trace import build_extraction_trace_records
-from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
+from src.extraction.extension.statement_results import persist_statement_extraction_result
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
@@ -370,24 +372,18 @@ def test_brokerage_positions_keep_cost_basis_and_unit_cost_and_treat_na_as_none(
     assert (read["SPAXX"].cost_basis, read["SPAXX"].unit_cost) == (None, None)
 
 
-async def _approve(client, statement_id) -> None:
-    review = (await client.get(f"/statements/{statement_id}/review")).json()
-    approved = await client.post(
-        f"/statements/{statement_id}/approvals",
-        json={"expected_source_result_digest": review["source_result_digest"], "create_account_if_missing": True},
-    )
-    assert approved.status_code == 200, approved.text
+async def _book(db, statement_id, user_id) -> None:
+    await book_read_statement(db, statement_id, user_id, dependencies=compose_statement_posting_dependencies())
+    await db.commit()
 
 
-async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject_cleanup(
-    client, db: AsyncSession, test_user
+async def test_brokerage_cash_vs_securities_custody_separation_and_retire_cleanup(
+    db: AsyncSession, test_user
 ) -> None:
-    """#2962: Custody codes exclude securities from cash flow, and retire/reject clean the holdings of a file."""
-    from src.composition import compose_statement_posting_dependencies
+    """#2962: Custody codes exclude securities from cash flow, and retiring a file cleans its holdings."""
     from src.extraction import RetireStatementCommand
     from src.extraction.extension.source_lifecycle import retire_statement
-    from src.extraction.extension.statement_posting import create_statement_account_from_confirmation
-    from src.extraction.extension.statement_workflow import reject_statement_workflow
+    from src.extraction.extension.statement_posting import create_statement_account
     from src.ledger import NON_CASH_ASSET_CODES, cash_custody_account_ids_subquery
     from src.ledger.extension.reporting_reads import list_cash_eligible_asset_account_ids
     from src.portfolio import InvestmentAccountingService, TradeAccounts, TradeOrder
@@ -423,7 +419,7 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject
     )
     db.add(mixed_stmt)
     await db.flush()
-    confirmed_cash_acct = await create_statement_account_from_confirmation(
+    confirmed_cash_acct = await create_statement_account(
         db, mixed_stmt, test_user.id, settle_accounts=settle_accounts
     )
     assert confirmed_cash_acct.id != sec_acct.id and confirmed_cash_acct.code == "AUTO-BANK"
@@ -490,7 +486,7 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject
     )
     await db.commit()
 
-    await _approve(client, stmt_del.id)
+    await _book(db, stmt_del.id, test_user.id)
     assert await db.scalar(select(AtomicPosition.quantity).where(AtomicPosition.asset_identifier == "CSPX")) == 5
 
     await retire_statement(
@@ -513,7 +509,7 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject
         )
     ).all() == []
 
-    # Reject cleans AtomicPosition while preserving a trade-backed ManagedPosition and recomputing from trades
+    # Retiring cleans AtomicPosition while preserving a trade-backed ManagedPosition and recomputing from trades
     stmt_rej = await _seed_statement(
         db,
         test_user.id,
@@ -588,12 +584,11 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject
     )
     await db.commit()
 
-    await _approve(client, stmt_rej.id)
+    await _book(db, stmt_rej.id, test_user.id)
     assert await db.scalar(select(AtomicPosition.quantity).where(AtomicPosition.asset_identifier == "QQQ")) == 10
-    await reject_statement_workflow(
+    await retire_statement(
         db,
-        statement_id=stmt_rej.id,
-        user_id=test_user.id,
+        RetireStatementCommand(statement_id=stmt_rej.id, user_id=test_user.id),
         dependencies=compose_statement_posting_dependencies(),
     )
     assert (

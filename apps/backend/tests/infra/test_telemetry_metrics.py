@@ -262,10 +262,10 @@ async def test_async_parse_tracking_success_and_failure(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("error_type", "status", "stage1"),
-    [("ExtractionError", "rejected", "rejected"), ("TransactionIdentityReviewRequired", "parsed", "pending_review")],
+    ("error_type", "status"),
+    [("ExtractionError", "rejected"), ("TransactionIdentityReviewRequired", "parsed")],
 )
-async def test_parse_failure_state_and_log_contract_are_preserved(monkeypatch, error_type, status, stage1) -> None:
+async def test_parse_failure_state_and_log_contract_are_preserved(monkeypatch, error_type, status) -> None:
     from src.extraction import BankStatementStatus
     from src.extraction.extension import statement_parsing
     from src.extraction.orm.statement_summary import StatementSummary
@@ -282,9 +282,8 @@ async def test_parse_failure_state_and_log_contract_are_preserved(monkeypatch, e
         phase="extraction_started",
         error_type=error_type,
     )
-    assert (stmt.status.value, stmt.stage1_status.value, stmt.confidence_score, stmt.balance_validated) == (
+    assert (stmt.status.value, stmt.confidence_score, stmt.balance_validated) == (
         status,
-        stage1,
         0,
         False,
     )

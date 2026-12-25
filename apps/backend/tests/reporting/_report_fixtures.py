@@ -35,7 +35,7 @@ from src.schemas import (
     PersonalReportPackageNotesResponse,
 )
 from tests._support.portfolio_fixtures import _make_atomic_position, _make_managed_position
-from tests._support.statement_fixtures import ingest_reviewed_bank_statement as _ingest_reviewed_bank_statement
+from tests._support.statement_fixtures import ingest_bank_statement as _ingest_bank_statement
 from tests.query_budget import capture_sql
 
 STANDARD_CHART_SPEC: tuple[tuple[str, AccountType], ...] = (
@@ -312,50 +312,9 @@ async def seed_ready_package_state(
                 status=BankStatementStatus.APPROVED,
             )
         )
-    await _ingest_reviewed_bank_statement(db, user_id=user_id, bank=bank, securities_id=securities.id)
+    await _ingest_bank_statement(db, user_id=user_id, bank=bank, securities_id=securities.id)
     await db.commit()
     return bank, securities, income
-
-
-async def seed_reviewed_statement(db: AsyncSession, user_id: UUID, monkeypatch: Any) -> StockPrice:
-    await seed_ready_package_state(db, user_id, monkeypatch)
-    [brokerage] = await seed_accounts(db, user_id, ("Brokerage", AccountType.ASSET))
-    price = StockPrice(
-        symbol="AAPL", price=Decimal("125.05"), currency="SGD", price_date=date(2026, 6, 30), source="recorded-provider"
-    )
-    db.add_all(
-        [
-            ManualValuationSnapshot(
-                user_id=user_id,
-                component_type=ManualValuationComponentType.PROPERTY_VALUE,
-                liquidity_class=ManualValuationLiquidityClass.ILLIQUID,
-                value=Decimal("250000.00"),
-                currency="SGD",
-                as_of_date=date(2026, 6, 20),
-                source="Property appraisal",
-            ),
-            _make_managed_position(
-                user_id,
-                brokerage.id,
-                "AAPL",
-                quantity=Decimal("10"),
-                cost_basis=Decimal("1000.00"),
-                acquisition_date=date(2026, 6, 2),
-            ),
-            _make_atomic_position(
-                user_id,
-                "AAPL",
-                broker="Brokerage",
-                quantity=Decimal("10"),
-                market_value=Decimal("1200.00"),
-                snapshot_date=date(2026, 6, 30),
-                dedup_hash="s8-aapl-2026-06-30",
-            ),
-            price,
-        ]
-    )
-    await db.commit()
-    return price
 
 
 def _package_contract_fixture(

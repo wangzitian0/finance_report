@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.extraction import BankStatementStatus, DocumentSource, Stage1Status
+from src.extraction import BankStatementStatus, DocumentSource
 from src.extraction.base.validation import compute_confidence_breakdown, validate_balance_explicit
 from src.extraction.extension.service import ExtractionService
 from tests.statement_ingestion import parse_and_load_statement_projection
@@ -119,9 +119,8 @@ async def test_repeated_parse_determinism(db, test_user):
         assert statuses == {expected}
 
     stmt, txns = await _parse_once(db, test_user.id, _BANK_BALANCE_INVALID, "balance-invalid-draft-hold")
-    assert (stmt.status, stmt.stage1_status, stmt.balance_validated, len(txns)) == (
+    assert (stmt.status, stmt.balance_validated, len(txns)) == (
         BankStatementStatus.PARSED,
-        Stage1Status.PENDING_REVIEW,
         False,
         2,
     )

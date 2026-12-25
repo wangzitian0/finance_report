@@ -22,14 +22,10 @@ from src.database import create_session_maker_from_db
 from src.extraction import (
     BankStatementStatus,
     ParseJob,
-    ReviewedStatementEnvelopeCommand,
-    confirm_reviewed_statement_envelope,
     extraction_trace_policy_registry,
     wait_for_parse_tasks,
 )
 from src.extraction.extension.statement_validation import resolve_statement_transactions
-from src.extraction.extension.statement_workflow import approve_statement_workflow
-from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     Entry,
@@ -43,15 +39,13 @@ from tests.statement_ingestion import execute_statement_ingestion, run_for
 
 
 def _bank_csv() -> bytes:
-    return (
-        b"Statement Currency,Date,Description,Debit Amount,Credit Amount\n"
-        b"SGD,2026-06-05,Salary credit,,5000.00\n"
-        b"SGD,2026-06-10,Rent debit,1000.00,\n"
-        b"SGD,2026-06-15,Buy security,1000.00,\n"
-    )
+    of = f"SGD,{TRUSTED_YEAR_SCENARIO.opening_cash},{TRUSTED_YEAR_SCENARIO.expected.ending_cash}"
+    rows = ("2026-06-05,Salary credit,,5000.00", "2026-06-10,Rent debit,1000.00,", "2026-06-15,Buy security,1000.00,")
+    header = "Statement Currency,Statement Opening Balance,Statement Closing Balance,Date,Description,Debit Amount,Credit Amount"
+    return "".join(f"{line}\n" for line in (header, *(f"{of},{row}" for row in rows))).encode()
 
 
-async def ingest_reviewed_bank_statement(db, *, user_id, bank: Account, securities_id) -> None:
+async def ingest_bank_statement(db, *, user_id, bank: Account, securities_id) -> None:
     content = _bank_csv()
     digest = hashlib.sha256(content).hexdigest()
     statement = StatementSummary(
@@ -95,41 +89,10 @@ async def ingest_reviewed_bank_statement(db, *, user_id, bank: Account, securiti
         ),
         base_currency="SGD",
     )
-    source_record = await db.get(StatementExtractionResultRecord, statement.current_extraction_result_id)
-    (
-        statement.account_id,
-        statement.currency,
-        statement.period_start,
-        statement.period_end,
-        statement.opening_balance,
-        statement.closing_balance,
-    ) = (
-        bank.id,
-        "SGD",
-        min(t.txn_date for t in transactions),
-        max(t.txn_date for t in transactions),
-        TRUSTED_YEAR_SCENARIO.opening_cash,
-        TRUSTED_YEAR_SCENARIO.expected.ending_cash,
-    )
-    await db.flush()
-    await confirm_reviewed_statement_envelope(
-        db,
-        user_id=user_id,
-        statement_id=statement.id,
-        command=ReviewedStatementEnvelopeCommand(
-            source_result_digest=source_record.content_digest,
-            account_id=bank.id,
-            currency="SGD",
-            period_start=statement.period_start,
-            period_end=statement.period_end,
-            opening_balance=statement.opening_balance,
-            closing_balance=statement.closing_balance,
-            rationale="TrustedYearScenario v0 reviewed source envelope.",
-        ),
-        trace_emitter=TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())),
-    )
     await ask_payers(create_session_maker_from_db(db), user_id)
-    await approve_statement_workflow(db, statement.id, user_id, dependencies=compose_statement_posting_dependencies())
+    # The entry typed above is the same money as the row: the books follow.
+    await compose_statement_posting_dependencies().rebuild_book(db, user_id)
+    await db.commit()
 
 
 async def stream_body(response) -> str:

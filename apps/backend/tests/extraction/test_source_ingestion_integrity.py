@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import func, select
 
 from src.config import settings
-from src.extraction import BankStatementStatus, DocumentSource, DocumentType, ParseJob, Stage1Status, StartedRun
+from src.extraction import BankStatementStatus, DocumentSource, DocumentType, ParseJob, StartedRun
 from src.extraction.base.paged_extraction import merge_paged_extractions
 from src.extraction.base.result import StatementExtractionResult
 from src.extraction.base.validation import split_multi_account_extraction, validate_balance_per_currency
@@ -215,7 +215,7 @@ async def test_legacy_result_cannot_bypass_currency_identity(db, test_user):
     payload["transactions"][0]["fact_id"] = wrong.dedup_hash
     summary.extraction_metadata = {"statement_extraction_result": payload}
     await db.flush()
-    with pytest.raises(ValueError, match="identity|currency"):
+    with pytest.raises(ValueError, match="run it again"):
         await resolve_statement_transactions(db, summary)
 
 
@@ -259,10 +259,9 @@ async def test_failed_extraction_preserves_source_for_review(db, test_user):
     preserved = await db.get(StatementSummary, statement_id)
     assert (
         preserved.status,
-        preserved.stage1_status,
         preserved.uploaded_document_id,
         (await db.get(UploadedDocument, document_id)).file_path,
-    ) == (BankStatementStatus.PARSED, Stage1Status.PENDING_REVIEW, document_id, file_path)
+    ) == (BankStatementStatus.PARSED, document_id, file_path)
 
 
 async def test_generated_multicurrency_pdf_preserves_every_batch(db, test_user):

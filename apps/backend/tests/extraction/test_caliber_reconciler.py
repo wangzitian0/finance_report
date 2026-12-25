@@ -29,7 +29,6 @@ from src.extraction import (
     StatementSourceType,
     reconcile_caliber_observations,
     splice_targeted_page_rows,
-    supports_reviewed_statement_envelope,
 )
 from src.extraction.base.run_vocabulary import RunActorKind, RunKind, RunTrigger
 from src.extraction.base.types import ParseJob, RunHints
@@ -38,7 +37,7 @@ from src.extraction.extension.prompts.statement import (
     PARSING_PROMPT_TEMPLATE_VERSION,
     parsing_template_fingerprint,
 )
-from src.extraction.extension.reviewed_statement_envelope import StatementExtractionResultRecord
+from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_runs import create_run
 from src.extraction.orm.layer1 import UploadedDocument
@@ -657,7 +656,7 @@ def test_multi_caliber_trace_fold_is_strictly_monotonic() -> None:
 
 @pytest.mark.no_db
 def test_multi_caliber_trace_holds_review_when_review_reasons_present() -> None:
-    """Balanced results with non-empty review_reasons remain REVIEW and eligible for envelope review."""
+    """Balanced results with non-empty review_reasons remain REVIEW."""
     kwargs = dict(
         producer_version="extractor:glm-5.3-flash",
         source_content_digest="c" * 64,
@@ -699,7 +698,6 @@ def test_multi_caliber_trace_holds_review_when_review_reasons_present() -> None:
     )
     decision = records[-1]
     assert decision.result is TraceResult.REVIEW
-    assert supports_reviewed_statement_envelope(reconciled, promoted_authoritative=False) is True
 
 
 @pytest.mark.no_db

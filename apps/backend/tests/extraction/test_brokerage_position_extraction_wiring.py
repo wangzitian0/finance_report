@@ -16,7 +16,6 @@ from src.extraction import (
     DocumentType,
     ExtractionMethod,
     ParseJob,
-    Stage1Status,
     StatementEvidenceType,
 )
 from src.extraction.orm.layer1 import UploadedDocument
@@ -163,7 +162,6 @@ async def test_B5_zero_position_brokerage_doc_raises_visible_review_flag(db, tes
             id=statement_id,
             user_id=test_user.id,
             status=BankStatementStatus.PARSED,
-            stage1_status=None,
             file_hash="b5-empty-positions",
             institution="Futu",
         )
@@ -182,19 +180,10 @@ async def test_B5_zero_position_brokerage_doc_raises_visible_review_flag(db, tes
     refreshed = await db.get(StatementSummary, statement_id)
     assert (
         refreshed is not None
-        and refreshed.stage1_status == Stage1Status.PENDING_REVIEW
+        and refreshed.status == BankStatementStatus.PARSED
         and refreshed.validation_error
         and "No holdings were read" in refreshed.validation_error
     )
-
-
-async def _approve(client, statement_id) -> None:
-    review = (await client.get(f"/statements/{statement_id}/review")).json()
-    approved = await client.post(
-        f"/statements/{statement_id}/approvals",
-        json={"expected_source_result_digest": review["source_result_digest"], "create_account_if_missing": True},
-    )
-    assert approved.status_code == 200, approved.text
 
 
 async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, test_user, monkeypatch):
@@ -281,9 +270,8 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
     )
     db.expire_all()
     refreshed = await db.get(StatementSummary, statement_id)
-    assert refreshed is not None and (refreshed.status, refreshed.stage1_status, refreshed.validation_error) == (
+    assert refreshed is not None and (refreshed.status, refreshed.validation_error) == (
         BankStatementStatus.APPROVED,
-        Stage1Status.APPROVED,
         None,
     )
     by_id = {

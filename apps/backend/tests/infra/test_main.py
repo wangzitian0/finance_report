@@ -153,14 +153,12 @@ async def test_statement_routes_smoke_and_contracts(client: AsyncClient, monkeyp
     from src.extraction.orm.layer2 import AtomicTransaction
     from src.extraction.orm.statement_summary import StatementSummary
     from src.observability import ErrorIds
-    from src.schemas.extraction import StatementDecisionRequest
 
     assert (await client.get("/statements/00000000-0000-0000-0000-000000000000")).status_code == 404
-    pending = await client.get("/statements/pending-review")
-    assert pending.status_code == 200 and (pending.json()["items"], pending.json()["total"]) == ([], 0)
+    listed = await client.get("/statements")
+    assert listed.status_code == 200 and (listed.json()["items"], listed.json()["total"]) == ([], 0)
     assert (await client.post("/statements", data={"institution": "DBS"})).status_code == 422
 
-    assert StatementDecisionRequest().notes is None and StatementDecisionRequest(notes="x").notes == "x"
     assert (
         BankStatementStatus.UPLOADED.value,
         BankStatementStatus.PARSED.value,

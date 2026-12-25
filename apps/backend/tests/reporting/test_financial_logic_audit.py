@@ -46,6 +46,7 @@ async def test_package_doc_8_cash_flow_balances_signs_and_cash_inputs(db: AsyncS
             statement_id=uuid4(),
             source_result=SimpleNamespace(source_type=StatementSourceType.BANK),
             account_id=cash.id,
+            all_account_ids=(cash.id,),
         ),
         state="authoritative",
         decision=TraceDecisionRef(

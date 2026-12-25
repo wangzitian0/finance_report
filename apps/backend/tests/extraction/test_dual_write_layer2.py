@@ -12,7 +12,6 @@ from src.extraction import (
     DocumentSource,
     DocumentStatus,
     DocumentType,
-    Stage1Status,
     TransactionDirection,
     load_evidence_lineage,
     register_statement_source,
@@ -58,7 +57,6 @@ async def test_dual_write_creates_layer1_layer2_and_preserves_layer0(db, test_us
         institution="DBS",
         currency="SGD",
         status=BankStatementStatus.UPLOADED,
-        stage1_status=None,
     )
     db.add(pre)
     await db.flush()
@@ -102,7 +100,7 @@ async def test_dual_write_creates_layer1_layer2_and_preserves_layer0(db, test_us
         uploaded_doc.status,
         uploaded_doc.extraction_metadata,
     ) == (True, 2, file_hash, "test_statement.pdf", DocumentType.BANK_STATEMENT, DocumentStatus.COMPLETED, None)
-    assert (persisted.status, persisted.stage1_status) == (BankStatementStatus.PARSED, Stage1Status.PENDING_REVIEW)
+    assert persisted.status == BankStatementStatus.PARSED
     assert [(t.txn_date, t.description, t.amount, t.direction, t.currency, t.reference) for t in atomic_txns] == [
         (date(2024, 1, 15), "Salary Deposit", Decimal("3000.00"), TransactionDirection.IN, "SGD", "SAL001"),
         (date(2024, 1, 20), "Rent Payment", Decimal("2500.00"), TransactionDirection.OUT, "SGD", "RENT001"),

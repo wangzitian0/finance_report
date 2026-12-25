@@ -18,7 +18,6 @@ from src.extraction.base.validation import (
 )
 from src.extraction.extension.result_contract import statement_evidence_type
 from src.reporting.extension.package_document import _is_bank_statement_contribution
-from src.schemas.extraction import BalanceValidationResult
 
 pytestmark = pytest.mark.no_db
 
@@ -143,16 +142,6 @@ def test_running_balance_endpoints_evidence_type_and_chain_break_detector():
         {"amount": "100.00", "direction": "IN", "balance_after": "1100.00", "currency": "USD"},
         {"amount": "50.00", "direction": "OUT", "balance_after": "1050.00", "currency": "USD"},
     ]
-    model = BalanceValidationResult(
-        opening_balance=None,
-        closing_balance=None,
-        calculated_closing="100.00",
-        opening_delta="0",
-        closing_delta="100.00",
-        opening_match=False,
-        closing_match=False,
-        validated_at="2025-06-30T00:00:00Z",
-    )
     b_ledger = SimpleNamespace(
         contribution_type="statement_source",
         payload=SimpleNamespace(
@@ -165,7 +154,10 @@ def test_running_balance_endpoints_evidence_type_and_chain_break_detector():
         contribution_type="statement_source",
         payload=SimpleNamespace(
             source_result=SimpleNamespace(
-                source_type=StatementSourceType.BROKERAGE, evidence_type=StatementEvidenceType.POSITION_SNAPSHOT
+                source_type=StatementSourceType.BROKERAGE,
+                evidence_type=StatementEvidenceType.POSITION_SNAPSHOT,
+                balances=(),
+                transactions=(),
             )
         ),
     )
@@ -174,12 +166,11 @@ def test_running_balance_endpoints_evidence_type_and_chain_break_detector():
         _safe_parse_decimal("not-a-number"),
         _safe_parse_decimal(True),
         analyze_statement_balance_payload("not-a-dict").payload,
-        model.opening_balance,
         statement_evidence_type(is_brokerage=True, provider_payload={"transactions": valid}, positions=[]),
         _is_bank_statement_contribution(b_ledger),
         _is_bank_statement_contribution(b_pos),
         _is_bank_statement_contribution(SimpleNamespace(contribution_type="valuation")),
-    ) == (None, None, None, "not-a-dict", None, StatementEvidenceType.TRANSACTION_LEDGER, True, False, False)
+    ) == (None, None, None, "not-a-dict", StatementEvidenceType.TRANSACTION_LEDGER, True, False, False)
 
     clean = _running_balance_payload([("IN", "500.00"), ("OUT", "200.00"), ("IN", "300.00")], "1000.00")["transactions"]
     dropped = [

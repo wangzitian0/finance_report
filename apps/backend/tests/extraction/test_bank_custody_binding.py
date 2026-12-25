@@ -13,10 +13,9 @@ from src.extraction import (
     DocumentType,
     StatementEvidenceType,
     StatementSourceType,
-    create_statement_account_from_confirmation,
+    create_statement_account,
     is_bank_custody_source,
     resolve_cash_flow_custody_ids,
-    resolve_statement_posting_account,
 )
 from src.extraction.extension.custody_binding import resolve_bank_custody
 from src.extraction.extension.service import ExtractionError
@@ -142,37 +141,22 @@ async def test_explicit_selection_resolves_only_unique_legacy_history(db, test_u
         await parse(db, uid)
     await db.rollback()
     if ambiguous:
-        with pytest.raises(ExtractionError, match="Ambiguous historical"):
+        with pytest.raises(ExtractionError, match="more than one account"):
             await parse(db, uid, account_id=selected)
     else:
         assert (await parse(db, uid, account_id=selected)).account_id == selected
 
 
-async def test_confirmed_create_reuses_and_mapped_posting_rejects_contradictory_custody(db, test_user):
+async def test_a_new_file_of_a_known_number_reuses_its_custody_account(db, test_user):
     first = await parse(db, test_user.id)
-    pending_create, pending_map, other = (
-        await seed_parsed_statement(db, test_user.id),
-        await seed_parsed_statement(db, test_user.id),
-        await make_account(db, test_user.id, name="Other Bank"),
-    )
-    pending_create.statement.institution, pending_create.statement.account_last4 = "DBS", "2468"
-    pending_map.statement.institution, pending_map.statement.account_last4, pending_map.statement.account_id = (
-        "DBS",
-        "2468",
-        other.id,
-    )
+    pending = await seed_parsed_statement(db, test_user.id)
+    pending.statement.institution, pending.statement.account_last4 = "DBS", "2468"
     await db.commit()
-    assert (
-        await create_statement_account_from_confirmation(
-            db, pending_create.statement, test_user.id, settle_accounts=settle_accounts
-        )
-    ).id == first.account_id and pending_create.statement.account_id == first.account_id
-    with pytest.raises(ValueError, match="contradicts"):
-        await resolve_statement_posting_account(db, pending_map.statement, test_user.id)
+    account = await create_statement_account(db, pending.statement, test_user.id, settle_accounts=settle_accounts)
+    assert account.id == first.account_id and pending.statement.account_id == first.account_id
 
 
-@pytest.mark.parametrize("seam", ["create", "posting"])
-async def test_brokerage_sources_do_not_allocate_bank_binding(db, test_user, seam):
+async def test_brokerage_sources_do_not_allocate_bank_binding(db, test_user):
     account = await make_account(db, test_user.id, name="Broker Cash")
     doc = UploadedDocument(
         user_id=test_user.id,
@@ -196,11 +180,7 @@ async def test_brokerage_sources_do_not_allocate_bank_binding(db, test_user, sea
     db.add(stmt)
     await db.flush()
     assert (
-        await (
-            create_statement_account_from_confirmation(db, stmt, test_user.id, settle_accounts=settle_accounts)
-            if seam == "create"
-            else resolve_statement_posting_account(db, stmt, test_user.id)
-        )
+        await create_statement_account(db, stmt, test_user.id, settle_accounts=settle_accounts)
     ).id == account.id and await db.scalar(select(func.count()).select_from(BankCustodyBinding)) == 0
 
 

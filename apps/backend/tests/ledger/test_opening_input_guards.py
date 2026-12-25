@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from src.composition import compose_statement_posting_dependencies
+from src.composition import compose_financial_trace_emitter
 from src.ledger import (
     AccountType,
     ValidationError,
@@ -110,7 +110,7 @@ async def test_opening_rejects_missing_authority_or_historical_rewrite(db, test_
     kwargs = (
         {
             "source_decision_id": uuid4(),
-            "trace_emitter": compose_statement_posting_dependencies().trace_emitter_factory(db),
+            "trace_emitter": compose_financial_trace_emitter(db),
         }
         if case == "unknown_source"
         else {}

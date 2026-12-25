@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from src.extraction import resolve_statement_contribution
+from src.extraction import list_statement_contributions
 from src.extraction.base.result import ExtractedPositionFact
 from src.reporting.extension.package_document import PackageAssembler, _statement_section_contribution
 from src.reporting.extension.report_traceability import build_personal_report_package_traceability_payload
@@ -13,10 +13,8 @@ from tests._support.statement_fixtures import uploaded_pdf  # noqa: F401
 
 
 async def test_midperiod_source_lineage_preserves_cutoff(uploaded_pdf, client, db) -> None:
-    source = await resolve_statement_contribution(
-        db, user_id=uploaded_pdf.user_id, statement_id=uploaded_pdf.statement_id
-    )
-    assert source.is_authoritative and source.effective_period_end == date(2026, 1, 31)
+    [source] = await list_statement_contributions(db, user_id=uploaded_pdf.user_id, as_of=date.max)
+    assert source.statement_id == uploaded_pdf.statement_id and source.effective_period_end == date(2026, 1, 31)
     assembler = PackageAssembler()
     for day, ending, expense in ((7, "1500", "0"), (19, "1400", "100"), (31, "1400", "100")):
         cutoff = date(2026, 1, day)
@@ -80,9 +78,9 @@ async def test_empty_source_anchor_and_future_movements() -> None:
 
 @pytest.mark.no_db
 @pytest.mark.parametrize(
-    ("source_end", "stock_allowed"), [(None, False), (date(2026, 1, 31), False), (date(2026, 1, 7), True)]
+    ("source_end", "stock_allowed"), [(date(2026, 1, 31), False), (date(2026, 1, 7), True)]
 )
-def test_future_or_undated_positions_are_not_stock_evidence(source_end: date | None, stock_allowed: bool) -> None:
+def test_future_positions_are_not_stock_evidence(source_end: date, stock_allowed: bool) -> None:
     source = SimpleNamespace(
         source_result=SimpleNamespace(
             balances=(),
@@ -91,11 +89,8 @@ def test_future_or_undated_positions_are_not_stock_evidence(source_end: date | N
         ),
         effective_period_start=date(2026, 1, 1),
         effective_period_end=source_end,
-        input_refs=(),
-        statement_id=uuid4(),
-        state="unproven",
+        input_refs=("statement:future",),
         decision=None,
-        reason_code="source_decision_missing",
     )
     contrib = _statement_section_contribution(
         source, start_date=date(2026, 1, 1), end_date=date(2026, 1, 7), as_of_date=date(2026, 1, 7)
@@ -104,5 +99,4 @@ def test_future_or_undated_positions_are_not_stock_evidence(source_end: date | N
         ("balance_sheet" in contrib.section_ids),
         ("investment_performance" in contrib.section_ids),
         "income_statement" in contrib.section_ids,
-        contrib.is_authoritative,
-    ) == (stock_allowed, stock_allowed, False, False)
+    ) == (stock_allowed, stock_allowed, False)

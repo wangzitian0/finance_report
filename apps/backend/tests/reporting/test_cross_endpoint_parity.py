@@ -13,8 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.audit.money import Money
 from src.book import settle_accounts
+from src.composition import compose_statement_posting_dependencies
 from src.extraction import (
     BankStatementStatus,
+    book_read_statement,
     ExtractedTransactionFact,
     ExtractionMethod,
     SourceProvenance,
@@ -27,7 +29,7 @@ from src.extraction import (
 )
 from src.extraction.extension.custody_binding import resolve_bank_custody_account
 from src.extraction.extension.extraction_trace import build_extraction_trace_records
-from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
+from src.extraction.extension.custody_binding import resolve_secondary_currency_custody_account
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     AccountType,
@@ -36,7 +38,6 @@ from src.ledger import (
     post_entry,
 )
 from src.ledger.orm.account import Account
-from tests.api._statement_router_fixtures import approve_reviewed
 from tests.reporting._report_fixtures import seed_accounts, seed_fx_rates
 
 
@@ -367,12 +368,11 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
         ExtractedTransactionFact,
         ExtractionMethod,
         SourceProvenance,
-        Stage1Status,
         StatementBalanceFact,
         StatementEvidenceType,
         StatementExtractionResult,
         StatementSourceType,
-        create_statement_account_from_confirmation,
+        create_statement_account,
         extraction_trace_policy_registry,
         persist_statement_extraction_result,
     )
@@ -410,7 +410,6 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
         opening_balance=Decimal("-1000.00"),
         closing_balance=Decimal("-1450.00"),
         status=BankStatementStatus.PARSED,
-        stage1_status=Stage1Status.PENDING_REVIEW,
         confidence_score=95,
         balance_validated=True,
     )
@@ -494,13 +493,13 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
             status=ClassificationStatus.APPLIED,
         )
     )
-    card_account = await create_statement_account_from_confirmation(db, stmt, uid, settle_accounts=settle_accounts)
+    card_account = await create_statement_account(db, stmt, uid, settle_accounts=settle_accounts)
     assert card_account.type is AccountType.LIABILITY
     assert card_account.code == "AUTO-CARD"
     await db.commit()
 
-    approve_resp = await approve_reviewed(client, stmt.id)
-    assert approve_resp.status_code == 200, approve_resp.text
+    await book_read_statement(db, stmt.id, uid, dependencies=compose_statement_posting_dependencies())
+    await db.commit()
 
     bs = (await client.get("/reports/balance-sheet", params={"as_of_date": "2025-09-30", "currency": "SGD"})).json()
     assert bs["is_balanced"] is True

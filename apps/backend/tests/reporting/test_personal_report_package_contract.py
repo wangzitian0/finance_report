@@ -20,7 +20,6 @@ from src.extraction import (
     BankStatementStatus,
     DocumentType,
     ExtractedTransactionRow,
-    Stage1Status,
     StatementSourceType,
     TransactionDirection,
 )
@@ -409,6 +408,7 @@ async def _install_trace_anchored_package_fixture(
                     statement_id=uuid4(),
                     source_result=SimpleNamespace(source_type=StatementSourceType.BANK, statement_currency="SGD"),
                     account_id=asset.id,
+                    all_account_ids=(asset.id,),
                 ),
                 state="authoritative",
                 decision=TraceDecisionRef(
@@ -689,7 +689,6 @@ async def test_package_traceability_returns_dynamic_current_user_identifiers(db:
                 closing_balance=Decimal("100.00"),
                 status=BankStatementStatus.APPROVED,
                 balance_validated=True,
-                stage1_status=Stage1Status.APPROVED,
             ),
             AtomicTransaction(
                 id=stmt_txn_id,
@@ -908,7 +907,6 @@ async def test_ledger_decision_boundary(db: AsyncSession, test_user: User):
         closing_balance=Decimal("120.00"),
         status=BankStatementStatus.APPROVED,
         balance_validated=True,
-        stage1_status=Stage1Status.APPROVED,
     )
     txn = ExtractedTransactionRow(
         user_id=test_user.id,

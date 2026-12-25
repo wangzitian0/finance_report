@@ -51,11 +51,11 @@ def fake_workflow_status(blocking_count: int = 2) -> WorkflowStatusResponse:
     return WorkflowStatusResponse(
         primary_state=WorkflowPrimaryState.NEEDS_ACTION,
         next_action=WorkflowNextActionResponse(
-            type=WorkflowNextActionType.REVIEW_REQUIRED,
+            type=WorkflowNextActionType.OPEN_FILE,
             count=2,
             href="/audit",
-            label="Review required",
-            summary="Confirm pending source review items.",
+            label="Open the file",
+            summary="A file is not in the books yet.",
         ),
         report_readiness=WorkflowReportReadinessResponse(
             state=WorkflowReportReadinessState.BLOCKED, blocking_count=blocking_count, href="/reports?tab=package"

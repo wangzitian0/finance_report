@@ -13,7 +13,8 @@ from src.book import settle_accounts
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
-    create_statement_account_from_confirmation,
+    create_statement_account,
+    stated_balances,
     effective_statement_transaction_filter,
 )
 from src.extraction.extension import statement_parsing_supervisor as supervisor, statement_pipeline
@@ -113,8 +114,8 @@ async def test_create_statement_account_dedup_and_watchdog_removed(db, test_user
         s.account_id, s.institution, s.account_last4, s.currency = None, "Standard Chartered Bank", None, "SGD"
     db.add_all([s1, s2])
     await db.commit()
-    a1 = await create_statement_account_from_confirmation(db, s1, test_user.id, settle_accounts=settle_accounts)
-    a2 = await create_statement_account_from_confirmation(db, s2, test_user.id, settle_accounts=settle_accounts)
+    a1 = await create_statement_account(db, s1, test_user.id, settle_accounts=settle_accounts)
+    a2 = await create_statement_account(db, s2, test_user.id, settle_accounts=settle_accounts)
     assert (a1.name, a2.id, s2.account_id) == ("Standard Chartered Bank", a1.id, a1.id)
     assert "reset_for_retry" not in inspect.signature(statements_router._queue_statement_reparse).parameters
     assert not hasattr(supervisor, "reset_stale_parsing_jobs") and not hasattr(supervisor, "PARSING_STALE_THRESHOLD")
@@ -158,9 +159,8 @@ def test_llm_2953_a_queued_parse_with_a_legacy_model_key_still_loads() -> None:
     assert legacy.to_prefect_params() == ParseJob.from_prefect_params(_PARSE_JOB).to_prefect_params()
 
 
-async def test_validate_statement_balance_uses_quarantined_transactions_fallback(db, test_user) -> None:
-    """Quarantined statements with empty formal rows compute calculated_closing from quarantined draft rows."""
-    from src.extraction.extension.statement_validation import validate_balance_chain
+async def test_the_balances_of_a_file_without_stored_rows_are_led_to_from_its_quarantined_rows(db, test_user) -> None:
+    """A file whose rows are all quarantined still says what they lead to."""
 
     stmt = build_statement(test_user.id, "hash_quarantined_val", 35)
     stmt.currency = "USD"
@@ -189,11 +189,12 @@ async def test_validate_statement_balance_uses_quarantined_transactions_fallback
     }
     db.add(stmt)
     await db.flush()
-    res = await validate_balance_chain(db, statement_id=stmt.id, statement=stmt, transactions=[])
-    assert Decimal(res["calculated_closing"]) == Decimal("3948.75")
-    assert Decimal(res["closing_delta"]) == Decimal("2733.47")
-    assert res["closing_match"] is False
-    assert res["balance_valid"] is False
+    [of] = stated_balances(stmt, [])
+    assert (of["currency"], of["rows_lead_to"], of["closing_balance"]) == (
+        "USD",
+        Decimal("3948.75"),
+        Decimal("6682.22"),
+    )
 
 
 def test_compose_statement_list_item_preserves_is_brokerage_metadata():
