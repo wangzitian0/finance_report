@@ -37,6 +37,13 @@ _OTHER_SIDES: dict[Side, tuple[str, AccountType, AccountNature | None]] = {
 }
 
 
+# What the reports call these entries: a balance, and not money that moved.
+_BALANCES = {
+    Side.OPENING: "opening_balance",
+    Side.UNEXPLAINED: account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
+}
+
+
 async def _rates(db: AsyncSession, base: str, days: dict[str, set[date]]) -> dict[tuple[str, date], Decimal]:
     """The rate of each day. A day without one takes the nearest."""
     rates = {(base, day): Decimal("1") for day in days.get(base, ())}
@@ -78,17 +85,22 @@ async def _account(db: AsyncSession, user_id: UUID, base: str, of: Side | Catego
 async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Entry]) -> list[DerivedEntry]:
     accounts: dict[tuple[Side | Category, str], UUID] = {}
 
-    async def line(of: Line) -> DerivedLine:
+    async def line(of: Line, event_type: str | None) -> DerivedLine:
         if isinstance(of.account, UUID):
-            return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate)
+            return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, event_type=event_type)
         key = (of.account, of.currency)
         if key not in accounts:
             accounts[key] = await _account(db, user_id, base, *key)
         category = of.account.value if isinstance(of.account, Category) else None
-        return DerivedLine(accounts[key], of.direction, of.amount, of.currency, of.rate, category)
+        return DerivedLine(accounts[key], of.direction, of.amount, of.currency, of.rate, category, event_type)
 
     return [
-        DerivedEntry(entry.id, entry.on, fit_journal_memo(entry.memo), tuple([await line(of) for of in entry.lines]))
+        DerivedEntry(
+            entry.id,
+            entry.on,
+            fit_journal_memo(entry.memo),
+            tuple([await line(of, _BALANCES.get(entry.lines[-1].account)) for of in entry.lines]),
+        )
         for entry in entries
     ]
 

@@ -200,7 +200,9 @@ def build(transactions: Sequence[Transaction], start: date, end: date) -> Public
             raise _refuse(transaction.line, "a transaction of two bank accounts and a third account")
         # One line of a statement has one category: that of the largest part.
         counterpart = max(other, key=lambda posting: abs(posting[1]))[0]
-        token = tokens.setdefault(transaction.payee, f"PAYEE {len(tokens) + 1:03d}")
+        # Letters: a statement's digits are references, and the product reads two such payees as one.
+        first, second = divmod(len(tokens), 26)
+        token = tokens.setdefault(transaction.payee, f"PAYEE {chr(65 + first // 26)}{chr(65 + first % 26)}{chr(65 + second)}")
         for position, (account, amount) in enumerate(bank):
             rows.append(
                 truth.Row(

@@ -44,7 +44,7 @@ from src.reporting.extension._core import (
     _require_prefetched_rate,
 )
 from src.reporting.extension.category_nature import category_nature
-from src.reporting.extension.reporting_calc import ReportError, _normalize_currency, _quantize_money
+from src.reporting.extension.reporting_calc import ReportError, _normalize_currency, _quantize_money, is_proven
 from src.reporting.extension.reporting_standard import get_effective_reporting_standard
 
 _PROCESSING_ACCOUNT = ProcessingAccount()
@@ -175,10 +175,7 @@ class _CashEvent:
 
     @property
     def has_authoritative_decision(self) -> bool:
-        return (
-            self.entry.decision_authority_state == JournalEntryAuthorityState.ANCHORED
-            and self.entry.decision_anchor_id is not None
-        )
+        return is_proven(self.entry)
 
     def _producer_activity(self) -> CashActivity | None:
         """Activity of a whole system event whose producer names it, e.g. a sale with its realized gain."""
@@ -668,7 +665,7 @@ async def _build_cash_flow(
     proven_openings = {
         (position.journal_entry_id, position.account_id): position
         for position in opening_positions
-        if position.state == "authoritative" and position.decision is not None
+        if position.state == "authoritative"
     }
 
     prior_date = start_date - timedelta(days=1) if start_date > date.min else start_date
@@ -735,7 +732,7 @@ async def _build_cash_flow(
         if not is_proven_empty:
             proof_reasons.add("cash_identity_missing")
 
-    if any(position.state != "authoritative" or position.decision is None for position in opening_positions):
+    if any(position.state != "authoritative" for position in opening_positions):
         proof_reasons.add("opening_position_unproven")
     earliest_opening = earliest_opening_start(opening_positions)
     earliest_by_account: dict[UUID, date] = {}
@@ -781,7 +778,7 @@ async def _build_cash_flow(
             for line, account in event.cash_lines
             if (
                 line.event_type in (account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE, TRANSFER_OPENING_EVENT_TYPE)
-                and event.entry.source_type == JournalEntrySourceType.SYSTEM
+                and event.entry.source_type in (JournalEntrySourceType.SYSTEM, JournalEntrySourceType.BOOK)
                 and event.has_authoritative_decision
             )
         )

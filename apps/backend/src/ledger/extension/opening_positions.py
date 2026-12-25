@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.audit import (
+    JournalEntrySourceType,
     DeclarativeTracePolicy,
     TraceAuthorityProfile,
     TraceCausality,
@@ -31,7 +32,7 @@ from src.audit import (
 )
 from src.audit.extension.trace_repository import SqlTraceRecordRepository
 from src.ledger.base.opening import OpeningPosition
-from src.ledger.orm.account import AccountType
+from src.ledger.orm.account import Account, AccountType
 from src.ledger.orm.journal import (
     Direction,
     JournalEntry,
@@ -376,6 +377,25 @@ async def list_opening_positions(db: AsyncSession, *, user_id: UUID, as_of: date
                 )
             )
             seen.add(acct.id)
+    of_book = await db.execute(
+        select(JournalLine, JournalEntry.entry_date, Account.type)
+        .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
+        .join(Account, Account.id == JournalLine.account_id)
+        .where(
+            JournalEntry.user_id == user_id,
+            JournalEntry.source_type == JournalEntrySourceType.BOOK,
+            JournalEntry.entry_date <= as_of,
+            JournalLine.event_type == "opening_balance",
+            Account.is_system.is_(False),
+            Account.type.in_((AccountType.ASSET, AccountType.LIABILITY)),
+        )
+    )
+    for line, on, account_type in of_book:
+        normal = Direction.DEBIT if account_type is AccountType.ASSET else Direction.CREDIT
+        amount = line.amount if line.direction is normal else -line.amount
+        positions.append(
+            OpeningPosition(line.account_id, on, amount, line.currency, line.fx_rate, line.journal_entry_id, None)
+        )
     return tuple(positions)
 
 

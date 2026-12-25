@@ -26,6 +26,7 @@ class DerivedLine:
     currency: str
     rate: Decimal | None = None
     category: str | None = None
+    event_type: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +78,7 @@ def _stored(entry: JournalEntry) -> DerivedEntry:
                 line.currency,
                 line.fx_rate,
                 (line.tags or {}).get("economic_category"),
+                line.event_type,
             )
             for line in entry.lines
         ),
@@ -132,6 +134,7 @@ async def replace_derived_entries(db: AsyncSession, user_id: UUID, base: str, en
                 "amount": line.amount,
                 "currency": line.currency,
                 "fx_rate": line.rate,
+                "event_type": line.event_type,
                 "tags": {"economic_category": line.category} if line.category else None,
             }
             for entry in wanted.values()
