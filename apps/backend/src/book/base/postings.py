@@ -14,12 +14,12 @@ from uuid import UUID, uuid5
 
 from src.audit.money import to_money
 from src.book.base.categories import CATEGORIES, OWN_MOVE, Category
-from src.book.base.resolution import NAMESPACE, Event
+from src.book.base.resolution import EARLIEST, LATEST, NAMESPACE, Event
 from src.extraction import PrintedBalance
 from src.ledger import Direction, HandLine
 
-# A transfer whose other side is not in the books yet is still on its way for so long.
-ON_ITS_WAY_DAYS = 7
+# A transfer can wait so long for its other side: the next monthly statement of another account shows it.
+WAITS = timedelta(days=45)
 
 
 class Side(StrEnum):
@@ -73,10 +73,13 @@ class Book:
         rate = None if currency == self.base else self.rates(currency, on)
         return Line(account, Direction.DEBIT if money_in else Direction.CREDIT, amount, currency, rate)
 
-    def _other_side(self, event: Event, last_day: date) -> UUID | Side | Category:
+    def _other_side(self, event: Event, read_until: Mapping[UUID, date]) -> UUID | Side | Category:
         row = event.first
         if event.category in OWN_MOVE:
-            if row.on > last_day - timedelta(days=ON_ITS_WAY_DAYS):
+            shows_by = row.on + timedelta(days=-EARLIEST if row.money_in else LATEST)
+            if row.on > max(read_until.values()) - WAITS and any(
+                last < shows_by for account, last in read_until.items() if account != row.account_id
+            ):
                 return Side.IN_TRANSIT
             # The card is not in the books, so its bill is all that is known of what was bought with it.
             return Side.CARD_BILL if event.category is Category.CARD_REPAYMENT and not row.money_in else Side.OUTSIDE
@@ -84,10 +87,10 @@ class Book:
             return Side.CONFIRM_INCOME if row.money_in else Side.CONFIRM_EXPENSE
         return event.category
 
-    def _entry(self, event: Event, last_day: date) -> Entry:
+    def _entry(self, event: Event, read_until: Mapping[UUID, date]) -> Entry:
         row, other = event.first, event.other
         if other is None:
-            side = self._other_side(event, last_day)
+            side = self._other_side(event, read_until)
             on = row.on
             if side is Side.IN_TRANSIT:
                 value = self.value(event)
@@ -167,8 +170,8 @@ class Book:
             by_hand[line.account_id].append(line)
         for balance in printed:
             balances[balance.account_id].append(balance)
-        last_day = max((balance.end for balance in printed), default=date.min)
-        entries = [self._entry(event, last_day) for event in events]
+        read_until = {account: max(balance.end for balance in own) for account, own in balances.items()}
+        entries = [self._entry(event, read_until) for event in events]
         for account, own in balances.items():
             entries += self._balances(own, by_account[account], by_hand[account])
         return entries
