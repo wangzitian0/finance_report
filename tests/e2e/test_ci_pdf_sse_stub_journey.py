@@ -262,7 +262,7 @@ async def test_question_about_a_statement_row_survives_a_broken_assistant_stream
 
     await expect(page).to_have_url(re.compile("/chat$"), timeout=15000)
     composer = page.get_by_placeholder(
-        "Ask about spending trends, reports, or reconciliation..."
+        "Ask about spending trends or reports..."
     )
     await expect(composer).to_have_value(question, timeout=15000)
     assert asked == [], "the question must wait for the user to send it"

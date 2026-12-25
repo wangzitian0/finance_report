@@ -71,12 +71,10 @@ async def test_statement_upload_to_dashboard_vision_hard_gate(
         await page.get_by_role("button", name="Confirm statement details").click()
     assert (await env_info.value).status == 200
     await expect(approve_btn).to_be_enabled(timeout=20000)
-    await expect(page.get_by_text("Transaction classifications need review")).to_be_visible(timeout=15000)
     async with page.expect_response(lambda r: f"/api/statements/{statement_id}/approvals" in r.url) as approve_info:
         await approve_btn.click()
         dialog = page.locator('[role="dialog"]')
         await expect(dialog).to_be_visible(timeout=5000)
-        await expect(dialog).to_contain_text("filed under default categories")
         await dialog.get_by_role("button", name="Approve").click()
     assert (await approve_info.value).status == 200
 

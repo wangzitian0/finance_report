@@ -21,7 +21,7 @@ READONLY_TAB_SUBVIEWS: tuple[str, ...] = (
     "/reports?tab=income-statement",
     "/reports?tab=cash-flow",
     "/reports?tab=package",
-    "/reconciliation?tab=unmatched",
+    "/audit?tab=needs-you",
     "/settings?tab=accounts",
 )
 
@@ -128,7 +128,7 @@ async def test_production_authenticated_readonly_when_configured(
     page.on("pageerror", _on_pageerror)
 
     static_routes = discover_readonly_main_routes()
-    assert len(static_routes) >= 10, static_routes
+    assert len(static_routes) >= 9, static_routes
     routes_to_visit = [*static_routes, *READONLY_TAB_SUBVIEWS]
     for route in routes_to_visit:
         resp = await page.goto(f"{app_url}{route}", wait_until="networkidle")

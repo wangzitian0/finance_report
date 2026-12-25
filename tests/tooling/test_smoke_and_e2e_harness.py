@@ -1823,7 +1823,7 @@ def test_resolve_test_env_maps_infra2_environment_and_prod_readonly_gate() -> No
 
     routes = discover_readonly_main_routes()
     assert len(routes) >= 8
-    assert "/" in routes and "/reports" in routes and "/reconciliation" in routes
+    assert "/" in routes and "/reports" in routes and "/audit" in routes
     assert "/statements" not in routes
 
     hooks = RuntimeHooksManifest.from_file(ROOT / "runtime-hooks.manifest.json")

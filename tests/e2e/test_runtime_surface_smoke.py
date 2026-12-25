@@ -23,7 +23,7 @@ SURFACE_SSR_ROUTES: tuple[str, ...] = (
     "/upload",
     "/reports",
     "/api/docs",
-    "/reconciliation",
+    "/audit",
     "/login",
 )
 
