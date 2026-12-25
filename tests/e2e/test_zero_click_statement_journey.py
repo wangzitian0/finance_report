@@ -21,6 +21,7 @@ from tests.e2e._journey_helpers import (
     get_json,
     recording_hook,
     upload_statement,
+    wait_for_no_active_statement_runs,
 )
 from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
 from tests.e2e.journey_checkpoint import checkpoint
@@ -113,6 +114,10 @@ async def test_upload_alone_produces_the_base_tables_and_the_three_statements(
         )
         checkpoint(record_property, "UC-05")
 
+        # The rows are posted before the model has said what the payers are. The books and the reports below are
+        # read once its answers are in.
+        await wait_for_no_active_statement_runs(client, statement_id, timeout_seconds=240)
+        entries = (await get_json(client, "/journal-entries", limit=100))["items"]
         texts = Counter(t["description"] for t in statement["transactions"])
         assert _live_entries_of_rows(entries, statement) == texts
         checkpoint(record_property, "UC-13", "UC-21", "UC-26")

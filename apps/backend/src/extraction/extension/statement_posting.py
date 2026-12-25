@@ -1547,8 +1547,8 @@ async def auto_approve_parsed_candidate(
 
     The parse leaves it PARSED, so a statement is APPROVED only when its entries are posted. The row is locked first
     (FOR NO KEY UPDATE), and a statement that is no longer PARSED stays as it is. The candidate mark that
-    `try_auto_approve_high_confidence_statement` consumes is set here. `ignore_run_id` is the classify run that the
-    caller ends in the same transaction. The caller commits.
+    `try_auto_approve_high_confidence_statement` consumes is set here. `ignore_run_id` is the classify run of the
+    caller, which is still active. The caller commits.
     """
     await acquire_user_statement_approval_lock(db, user_id)
     statement = await lock_statement_for_run(db, statement_id, user_id, allowed=frozenset({BankStatementStatus.PARSED}))

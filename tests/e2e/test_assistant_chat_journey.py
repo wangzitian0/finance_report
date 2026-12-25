@@ -24,6 +24,7 @@ from tests.e2e._journey_helpers import (
     get_json,
     get_url,
     upload_parse_and_approve_csv,
+    wait_for_no_active_statement_runs,
 )
 from tests.e2e.assistant_answer import (
     ANSWER_TIMEOUT_SECONDS,
@@ -132,7 +133,7 @@ async def test_assistant_answers_from_the_data_of_the_user(
                 "",
             ]
         )
-        await upload_parse_and_approve_csv(
+        statement_id, _ = await upload_parse_and_approve_csv(
             client,
             filename=f"assistant_{uuid.uuid4().hex[:6]}.csv",
             csv_bytes=csv_text.encode("utf-8"),
@@ -149,6 +150,8 @@ async def test_assistant_answers_from_the_data_of_the_user(
                 rationale="The generated CSV declares these source facts.",
             ),
         )
+        # The totals and the answer are read once the model has said what the payers are.
+        await wait_for_no_active_statement_runs(client, statement_id, timeout_seconds=240)
 
         bs = await get_json(
             client,

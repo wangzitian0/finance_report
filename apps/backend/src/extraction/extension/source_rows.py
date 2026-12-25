@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid5
 
-from sqlalchemy import exists, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -238,14 +238,20 @@ async def list_source_rows(db: AsyncSession, user_id: UUID) -> list[StatementRow
 
 
 async def is_reading_statements(db: AsyncSession, user_id: UUID) -> bool:
-    """Whether another file of the user is still being read, so that its rows are not here yet."""
+    """Whether a run of the user is still to come that asks for the payers itself, so that this one need not.
+
+    A file that is still being read, whose rows are not here yet, or a classify run that nobody claimed yet. A running
+    classify run does not count: two that run at the same time would each leave it to the other, and nobody would ask.
+    """
     return bool(
         await db.scalar(
             select(
                 exists().where(
                     StatementRun.user_id == user_id,
-                    StatementRun.kind == RunKind.EXTRACT,
-                    StatementRun.state.in_((RunState.REQUESTED, RunState.RUNNING)),
+                    or_(
+                        StatementRun.state == RunState.REQUESTED,
+                        and_(StatementRun.kind == RunKind.EXTRACT, StatementRun.state == RunState.RUNNING),
+                    ),
                 )
             )
         )

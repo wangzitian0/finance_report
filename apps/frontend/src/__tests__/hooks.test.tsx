@@ -6,7 +6,9 @@ import { useBodyScrollLock, useFocusTrap } from "@/components/ui/Overlay";
 import { useApiQuery } from "@/hooks/useApiQuery";
 import { useBaseCurrency } from "@/hooks/useBaseCurrency";
 import { useCurrencies } from "@/hooks/useCurrencies";
+import { useRefreshWhenStatementsFinish } from "@/hooks/useRefreshWhenStatementsFinish";
 import { apiOperation } from "@/lib/api";
+import { PARSING_POLL_MS } from "@/lib/statusLabels";
 
 vi.mock("@/lib/api", () => ({ apiOperation: vi.fn() }));
 const api = vi.mocked(apiOperation);
@@ -184,5 +186,36 @@ describe("useFocusTrap", () => {
     act(() => container.dispatchEvent(ev));
     expect(document.activeElement).toBe(btn1);
     container.remove();
+  });
+});
+
+describe("useRefreshWhenStatementsFinish", () => {
+  beforeEach(() => {
+    api.mockReset();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads the books again when the model has been asked about a file that is already in them", async () => {
+    const statement = { id: "s1", status: "approved" };
+    api
+      .mockResolvedValueOnce({ items: [{ ...statement, active_run_kind: "classify" }], total: 1 })
+      .mockResolvedValue({ items: [statement], total: 1 });
+    const client = new QueryClient();
+    const report = ["reports", "income-statement"];
+    client.setQueryData(report, {});
+    renderHook(() => useRefreshWhenStatementsFinish(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => E(api).toHaveBeenCalledTimes(1));
+    E(client.getQueryState(report)?.isInvalidated).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PARSING_POLL_MS);
+    });
+    await waitFor(() => E(client.getQueryState(report)?.isInvalidated).toBe(true));
   });
 });

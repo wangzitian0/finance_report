@@ -11,6 +11,7 @@ import {
 } from "@/components/statements/StatementRuns";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { ApiError, apiOperation } from "@/lib/api";
+import { PARSING_POLL_MS } from "@/lib/statusLabels";
 import * as F from "./helpers/statementTestFixtures";
 
 const showToastMock = vi.fn();
@@ -73,6 +74,16 @@ describe("Classify again on statement page", () => {
     reply = F.err422(ApiError, R.errMsg.unproc, { detail: [{ input: "SECRET-NOTE-TEXT" }] });
     clk(RA); await F.wFor(() => txtIs(alrt(), R.invalidMsg));
     F.isNull(screen.queryByText(/SECRET-NOTE-TEXT/, { selector: "[role=alert]" }));
+  });
+
+  it("reads a proven file again until its approval shows, while the model is still asked", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The approval comes just after the classify run starts, and the run goes on while the model is asked.
+    m({ status: () => (callsOf(api, OP.STMT).length > 1 ? "approved" : "parsed"), active_run_kind: "classify", runs: () => R.clsRunning });
+    await see(/Classifying transactions/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(PARSING_POLL_MS); });
+    await see("approved");
+    await see(/Classifying transactions/);
   });
 
   it("renders collapsible debug diagnostics summary when run diagnostics exist", async () => {
