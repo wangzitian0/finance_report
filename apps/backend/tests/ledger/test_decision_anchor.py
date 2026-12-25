@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -18,9 +18,6 @@ from sqlalchemy.orm import ORMExecuteState, Session
 
 from src.audit import (
     JournalEntrySourceType,
-    TraceAuthorityProfile,
-    TraceCausality,
-    TraceDecisionOutcome,
     TraceDecisionPolicyRegistry,
     TraceDecisionRef,
     TraceEmitter,
@@ -38,7 +35,6 @@ from src.ledger import (
     AccountType,
     DecisionAnchor,
     DecisionAnchorError,
-    Direction,
     JournalEntryAuthorityState,
     ResolvedJournalContribution,
     current_anchored_journal_entries,
@@ -47,7 +43,6 @@ from src.ledger import (
     submit_anchored_journal_entry,
     worst_confidence_tier,
 )
-from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.base.decision_anchor import journal_command_target
 from src.ledger.base.validators import ValidationError
 from src.ledger.extension import anchored_posting
@@ -58,10 +53,10 @@ from src.ledger.extension.anchored_posting import (
     validate_decision_anchor,
 )
 from src.ledger.extension.opening_positions import OpeningPositionPolicy
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.platform import BASE_CURRENCY_KEY
 from src.platform.orm.app_config import AppConfig
-from src.reconciliation.extension.reviewed_disposition import _find_existing_entry
-from tests.ledger._ledger_helpers import _Policy, _TraceRepository, _decision_records, lines_pair, make_account
+from tests.ledger._ledger_helpers import _decision_records, _Policy, _TraceRepository, lines_pair, make_account
 
 
 async def _seed_anchored(
@@ -287,7 +282,6 @@ async def test_manual_journal_api_attestation_and_legacy_rows(client: AsyncClien
         legacy.decision_authority_state is JournalEntryAuthorityState.LEGACY_UNPROVEN
         and legacy.decision_anchor_id is None
     )
-    assert await _find_existing_entry(db, user_id=test_user.id, transaction_id=legacy.source_id) is None
 
 
 async def test_anchored_sink_failure_rollback_and_single_persistence_boundary(

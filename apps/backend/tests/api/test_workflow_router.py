@@ -12,13 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import BankStatementStatus, DocumentType, Stage1Status
 from src.extraction.orm.layer1 import UploadedDocument
-from src.reconciliation import RuleType
-from src.reconciliation.orm.classification import ClassificationRule
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import create_access_token
 from src.identity.extension.sql import User
 from src.ledger import AccountType
 from src.main import app
+from src.old_tables import ClassificationRule, RuleType
 from src.reporting import ReportType, current_package_readiness
 from src.reporting.orm.snapshot import ReportSnapshot
 from src.workflow import (
@@ -33,13 +32,13 @@ from src.workflow import (
     WorkflowReportReadinessState,
     WorkflowStatusResponse,
 )
-from src.workflow.orm.models import WorkflowEvent, WorkflowSession
 from src.workflow.extension.events import (
     _apply_or_insert_event,
     _get_workflow_event_by_dedupe_key,
     get_or_create_active_workflow_session,
     refresh_workflow_session_summary,
 )
+from src.workflow.orm.models import WorkflowEvent, WorkflowSession
 from tests.api._statement_router_fixtures import add_statement
 from tests.factories import AccountFactory, UserFactory
 from tests.ledger._ledger_helpers import create_valid_posted_entry

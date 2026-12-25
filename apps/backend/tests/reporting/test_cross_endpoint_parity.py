@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.audit.money import Money
+from src.book import settle_accounts
 from src.extraction import (
     BankStatementStatus,
     ExtractedTransactionFact,
@@ -24,10 +25,10 @@ from src.extraction import (
     extraction_trace_policy_registry,
     persist_statement_extraction_result,
 )
-from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.custody_binding import resolve_bank_custody_account
 from src.extraction.extension.extraction_trace import build_extraction_trace_records
 from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
+from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     AccountType,
     Entry,
@@ -363,26 +364,24 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
     from src.audit import SqlTraceRecordRepository, TraceEmitter
     from src.extraction import (
         BankStatementStatus,
-        DocumentSource,
         ExtractedTransactionFact,
         ExtractionMethod,
         SourceProvenance,
+        Stage1Status,
         StatementBalanceFact,
         StatementEvidenceType,
         StatementExtractionResult,
         StatementSourceType,
-        Stage1Status,
         create_statement_account_from_confirmation,
         extraction_trace_policy_registry,
         persist_statement_extraction_result,
     )
-    from src.extraction.orm.statement_summary import StatementSummary
-    from src.extraction.orm.layer1 import UploadedDocument
-    from src.reconciliation import ClassificationStatus, RuleType
     from src.extraction.extension.extraction_trace import build_extraction_trace_records
+    from src.extraction.orm.layer1 import UploadedDocument
     from src.extraction.orm.layer2 import AtomicTransaction
-    from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
+    from src.extraction.orm.statement_summary import StatementSummary
     from src.ledger import AccountType
+    from src.old_tables import ClassificationRule, ClassificationStatus, RuleType, TransactionClassification
 
     uid = test_user.id
     expense = Account(user_id=uid, name="Dining", code="5000", type=AccountType.EXPENSE, currency="SGD")
@@ -495,7 +494,7 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
             status=ClassificationStatus.APPLIED,
         )
     )
-    card_account = await create_statement_account_from_confirmation(db, stmt, uid)
+    card_account = await create_statement_account_from_confirmation(db, stmt, uid, settle_accounts=settle_accounts)
     assert card_account.type is AccountType.LIABILITY
     assert card_account.code == "AUTO-CARD"
     await db.commit()

@@ -14,11 +14,11 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src import reconciliation
 from src.book.extension import payers
 from src.config import settings
 from src.extraction import wait_for_parse_tasks
 from src.extraction.base.validation import split_multi_account_extraction
+from src.extraction.extension import statement_classification_run
 from src.extraction.extension.service import ExtractionService
 from src.extraction.orm.statement_run import StatementRun
 from src.llm import ModelCallFailed, ModelFailureKind
@@ -26,8 +26,12 @@ from src.pricing.orm.market_data import FxRate
 from tests.api._statement_router_fixtures import approve_reviewed
 from tests.integration.test_a_deleted_file_comes_back import _pdf_of_two_accounts
 from tests.integration.test_core_journeys_books import _flows
-from tests.integration.test_files_without_an_account_number import FILES as FILES_OF_TWO_ACCOUNTS
-from tests.integration.test_files_without_an_account_number import MIXED, _assert_two_accounts, _file
+from tests.integration.test_files_without_an_account_number import (
+    FILES as FILES_OF_TWO_ACCOUNTS,
+    MIXED,
+    _assert_two_accounts,
+    _file,
+)
 from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _say, _upload
 
 pytestmark = [pytest.mark.integration, pytest.mark.uc("UC-11")]
@@ -91,7 +95,6 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         texts.extend(row["text"] for row in rows)
         return json.dumps([{"index": row["index"], "category": SAYS.get(row["text"], "TO_CONFIRM")} for row in rows])
 
-    monkeypatch.setattr(settings, "book_from_rows", True)
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     monkeypatch.setattr(payers, "complete_text", answer)
     return texts
@@ -335,7 +338,9 @@ async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
     # One payer in each question, so that three calls are made.
     monkeypatch.setattr(payers, "AT_ONCE", 1)
     monkeypatch.setattr(settings, "enable_ai_classification", True)
-    monkeypatch.setattr(reconciliation, "CLASSIFICATION_PHASE_DEADLINE_SECONDS", 0.5 if fault == "no_answer" else 30.0)
+    monkeypatch.setattr(
+        statement_classification_run, "CLASSIFY_DEADLINE_SECONDS", 0.5 if fault == "no_answer" else 30.0
+    )
 
     statement = await _upload(client, "january.csv", FILES["january"][1], "DBS")
 
@@ -430,9 +435,8 @@ async def test_a_category_given_while_the_statement_waits_is_in_the_reports(clie
     statement = await _upload(client, "jan.csv", content, "DBS", account_id=savings)
     review = await _get(client, f"/statements/{statement}/review")
     assert review["status"] == "parsed"
-    row = next(txn["id"] for txn in review["transactions"] if txn["description"] == "SUPERMARKET")
-    said = await client.post("/statements/corrections", json={"transaction_id": row, "corrected_category": "DINING"})
-    assert said.status_code == 201, said.text
+    said = await client.put("/book/judgements", json={"about": "out SUPERMARKET", "category": "DINING"})
+    assert said.status_code == 204, said.text
 
     confirmed = await client.post(
         f"/statements/{statement}/review-envelopes",

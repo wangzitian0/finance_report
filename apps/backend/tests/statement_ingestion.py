@@ -28,21 +28,11 @@ from src.extraction import (
     StatementPostingDependencies,
     StatementTransaction,
 )
-from src.extraction.orm.statement_summary import StatementSummary
-from src.reconciliation.extension import transaction_classification
 from src.extraction.extension.disposition_trace import emit_disposition_trace_records
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_validation import resolve_statement_transactions
-from src.reconciliation.extension.transaction_classification import (
-    ClassificationOutcome,
-    ClassificationPolicy,
-    ask_model,
-    plan_classification,
-    policy_buckets,
-    settle_drafts,
-    write_answers,
-)
 from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
 from src.ledger.orm.account import Account
 from src.llm import ModelCallFailed
@@ -212,51 +202,3 @@ async def classify_statement(db: AsyncSession, statement_id, **options) -> UUID:
         **options,
     )
     return run_id
-
-
-async def classify_transactions(
-    db: AsyncSession, user_id, transactions, *, policy, proposer=None
-) -> list[ClassificationOutcome]:
-    """The phases of a classify run on the one session of a test: plan, rule answers, model call, answers, settle.
-
-    The product has no such entry: a run gives each phase a session. A test uses this to put answers in place.
-    A `proposer` replaces the model for the call.
-    """
-    if not transactions:
-        return []
-    plan = await plan_classification(db, user_id, transactions, policy)
-    answered: list[ClassificationOutcome] = []
-    if plan.prior_answers and plan.policy is not None:
-        answered.extend(
-            await write_answers(
-                db,
-                plan,
-                [txn for txn, _ in plan.prior_answers],
-                [prop for _, prop in plan.prior_answers],
-            )
-        )
-    if plan.to_propose:
-        with patch.object(transaction_classification, "propose_categories", proposer) if proposer else nullcontext():
-            try:
-                proposals = await ask_model(plan.to_propose, plan.policy)
-            except ModelCallFailed:
-                # The classify run leaves the rows of a failed batch without an answer (and counts the batch).
-                proposals = [None] * len(plan.to_propose)
-        answered.extend(await write_answers(db, plan, plan.to_propose, proposals))
-    await settle_drafts(db, plan)
-    by_txn = {outcome.atomic_txn_id: outcome for outcome in [*plan.base_outcomes(), *answered]}
-    return [by_txn[txn.id] for txn in transactions]
-
-
-async def classify_rows(db: AsyncSession, user_id, transactions) -> None:
-    """Apply the stored rules and ask the model for the rows, as the classify run does before a test posts (#2994)."""
-    for policy, rows in await policy_buckets(db, user_id, list(transactions)):
-        await classify_transactions(db, user_id, rows, policy=policy)
-    await db.flush()
-
-
-async def classify_statement_rows(db: AsyncSession, statement) -> None:
-    """Classify the rows of a statement before a test approves it: the approve no longer asks the model (#2994)."""
-    from src.extraction import resolve_statement_transactions
-
-    await classify_rows(db, statement.user_id, await resolve_statement_transactions(db, statement))

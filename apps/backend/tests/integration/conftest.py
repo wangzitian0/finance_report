@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
-
 from common.testing import journey_books
+
 from tests._support.journey_invariants import count_posted_entries, journey_violations
 
 

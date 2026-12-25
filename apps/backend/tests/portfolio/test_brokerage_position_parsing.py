@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import SqlTraceRecordRepository, TraceEmitter
+from src.book import settle_accounts
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
@@ -21,9 +22,6 @@ from src.extraction import (
     extraction_trace_policy_registry,
     parse_brokerage_csv_payload,
 )
-from src.extraction.extension.extraction_trace import build_extraction_trace_records
-from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.brokerage_positions import (
     _asset_type,
     _clean_decimal,
@@ -33,13 +31,15 @@ from src.extraction.extension.brokerage_positions import (
     detect_broker,
     parse_brokerage_positions,
 )
-from src.portfolio import BrokeragePositionImportService
 from src.extraction.extension.brokerage_statement_payload import _brokerage_payload_from_statement
+from src.extraction.extension.extraction_trace import build_extraction_trace_records
+from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
 from src.ledger.orm.account import Account
-from src.portfolio import PositionService
+from src.portfolio import BrokeragePositionImportService, PositionService
 from src.portfolio.orm.portfolio import ManagedPosition
 from src.schemas.portfolio import BrokerageImportRequest, BrokerageImportResponse
 
@@ -1064,7 +1064,9 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_reject
     )
     db.add(mixed_stmt)
     await db.flush()
-    confirmed_cash_acct = await create_statement_account_from_confirmation(db, mixed_stmt, test_user.id)
+    confirmed_cash_acct = await create_statement_account_from_confirmation(
+        db, mixed_stmt, test_user.id, settle_accounts=settle_accounts
+    )
     assert confirmed_cash_acct.id != sec_acct.id and confirmed_cash_acct.code == "AUTO-BANK"
 
     # Snapshot import idempotency + DELETE/retire cleans AtomicPosition & orphaned snapshot-only ManagedPosition

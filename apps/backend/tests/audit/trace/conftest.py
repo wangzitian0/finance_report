@@ -7,8 +7,6 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from tests.query_budget import capture_sql
-
 from src.audit import (
     Ratio,
     TraceAuthorityProfile,
@@ -20,6 +18,7 @@ from src.audit import (
     TraceTargetClass,
     VersionedTraceRef,
 )
+from tests.query_budget import capture_sql
 
 
 def authority(

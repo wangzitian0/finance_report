@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select, text
 
+from src.book import settle_accounts
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
@@ -162,7 +163,9 @@ async def test_confirmed_create_reuses_and_mapped_posting_rejects_contradictory_
     )
     await db.commit()
     assert (
-        await create_statement_account_from_confirmation(db, pending_create.statement, test_user.id)
+        await create_statement_account_from_confirmation(
+            db, pending_create.statement, test_user.id, settle_accounts=settle_accounts
+        )
     ).id == first.account_id and pending_create.statement.account_id == first.account_id
     with pytest.raises(ValueError, match="contradicts"):
         await resolve_statement_posting_account(db, pending_map.statement, test_user.id)
@@ -193,8 +196,10 @@ async def test_brokerage_sources_do_not_allocate_bank_binding(db, test_user, sea
     db.add(stmt)
     await db.flush()
     assert (
-        await (create_statement_account_from_confirmation if seam == "create" else resolve_statement_posting_account)(
-            db, stmt, test_user.id
+        await (
+            create_statement_account_from_confirmation(db, stmt, test_user.id, settle_accounts=settle_accounts)
+            if seam == "create"
+            else resolve_statement_posting_account(db, stmt, test_user.id)
         )
     ).id == account.id and await db.scalar(select(func.count()).select_from(BankCustodyBinding)) == 0
 
@@ -230,25 +235,6 @@ def test_bank_source_classification_is_shared(typed, document_kind):
 )
 async def test_historical_custody_rejects_invalid_evidence(db, test_user, failure):
     await verify_invalid_custody_evidence_case(db, test_user, failure)
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize(("active", "last4"), [(True, "9999"), (False, "8888")])
-async def test_parse_fallback_custody_when_last4_is_missing(db, test_user, active, last4):
-    account = await make_account(db, test_user.id, name=f"Fallback {last4}")
-    account.is_active = active
-    db.add(
-        BankCustodyBinding(
-            user_id=test_user.id, account_id=account.id, institution="DBS", account_last4=last4, currency="SGD"
-        )
-    )
-    await db.commit()
-    if active:
-        stmt = await parse(db, test_user.id, account_id=None, account_last4=None)
-        assert (stmt.account_id, stmt.account_last4) == (account.id, last4)
-    else:
-        with pytest.raises(ExtractionError, match="Custody account is archived"):
-            await parse(db, test_user.id, account_id=None, account_last4=None)
 
 
 async def test_credit_card_statement_allocates_liability_custody_and_validates_explicit_liability(db, test_user):

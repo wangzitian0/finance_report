@@ -1,10 +1,12 @@
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.audit import JournalEntrySourceType
 from src.audit.money import Currency
 from src.config import settings
@@ -16,8 +18,6 @@ from src.identity import (
     set_base_currency,
 )
 from src.identity.extension.sql import User
-from src.platform import BASE_CURRENCY_KEY, ResourceNotFoundError
-from src.platform.orm.app_config import AppConfig
 from src.ledger import (
     AccountType,
     Direction,
@@ -26,6 +26,8 @@ from src.ledger import (
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
+from src.platform import BASE_CURRENCY_KEY, ResourceNotFoundError
+from src.platform.orm.app_config import AppConfig
 from src.pricing.orm.market_data import FxRate
 from src.reporting import generate_balance_sheet, generate_income_statement
 

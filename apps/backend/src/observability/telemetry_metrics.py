@@ -24,12 +24,6 @@ logger = get_logger(__name__)
 
 _COUNTER_SPECS: tuple[tuple[str, str, str], ...] = (
     ("statement_parse_outcome", "finance.statement_parse.outcome", "Statement parse outcomes."),
-    (
-        "statement_classification_outcome",
-        "finance.statement_classification.outcome",
-        "Outcomes of the classification pass that runs after a statement is parsed.",
-    ),
-    ("reconciliation_match_outcome", "finance.reconciliation.match.outcome", "Reconciliation match outcomes."),
     ("rate_limit_rejected", "finance.rate_limit.rejected", "Rate-limit rejections by low-cardinality scope."),
     (
         "llm_call_failed",
@@ -45,7 +39,7 @@ _COUNTER_SPECS: tuple[tuple[str, str, str], ...] = (
     (
         "confidence_tier_count",
         "finance.extraction.confidence_tier",
-        "Non-retired statements and classification runs counted by confidence tier.",
+        "Non-retired statements counted by confidence tier.",
     ),
     (
         "market_data_sync_failure",
@@ -68,7 +62,7 @@ _HISTOGRAM_SPECS: tuple[tuple[str, str, str], ...] = (
     (
         "low_confidence_proportion",
         "finance.correction_loop.low_confidence_proportion",
-        "Fraction of low-confidence items observed in extraction, classification, and correction-loop replay.",
+        "Fraction of low-confidence items observed in extraction.",
     ),
 )
 _HISTOGRAM_UNITS: dict[str, str] = {
@@ -81,12 +75,11 @@ CORE_LOOP_DEGRADED_STAGES = (
     "advisor_market_data_status",
     "advisor_portfolio_summary",
     "chat_suggestions",
-    "reconciliation_transfer_pairing",
 )
 
 CONFIDENCE_TIERS = ("high", "medium", "low")
-CONFIDENCE_STAGES = ("extraction", "classification", "replay")
-LOW_CONFIDENCE_SOURCES = ("replay", "extraction", "classification")
+CONFIDENCE_STAGES = ("extraction",)
+LOW_CONFIDENCE_SOURCES = ("extraction",)
 
 INVARIANT_VIOLATION_KINDS = (
     "balance_mismatch",
@@ -313,14 +306,14 @@ def record_financial_invariant_violation(*, kind: str, institution_class: str = 
 
 
 def record_confidence_tier(*, tier: str, stage: str, count: int = 1) -> None:
-    """Emit bounded-cardinality confidence tier counts for extraction, classification, and replay."""
+    """Emit bounded-cardinality confidence tier counts for extraction."""
     if tier not in CONFIDENCE_TIERS or stage not in CONFIDENCE_STAGES or count <= 0:
         return
     if (counter := _instruments.get("confidence_tier_count")) is not None:
         _add_counter("confidence_tier_count", counter, {"tier": tier, "stage": stage}, value=count)
 
 
-def record_low_confidence_proportion(*, proportion: float, source: str = "replay") -> None:
+def record_low_confidence_proportion(*, proportion: float, source: str) -> None:
     """Record the bounded [0, 1] low-confidence proportion into OTEL histogram telemetry."""
     if source not in LOW_CONFIDENCE_SOURCES:
         return

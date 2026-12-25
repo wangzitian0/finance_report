@@ -30,7 +30,6 @@ from src.extraction.extension.extraction_trace import build_extraction_trace_rec
 from src.extraction.extension.reviewed_statement_envelope import (
     ReviewedStatementEnvelopeCommand,
     ReviewedStatementEnvelopeConflict,
-    confirm_reviewed_statement_envelope,
     current_reviewed_statement_envelope,
     persist_statement_extraction_result,
 )

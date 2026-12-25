@@ -38,7 +38,6 @@ from src.advisor.extension.cache import _CACHE
 from src.advisor.extension.tools import AdvisorToolDeps, build_advisor_tools
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 from src.audit import to_money
-from src.audit.ratio import Ratio
 from src.ledger import (
     AccountType,
     latest_income_expense_entry_date_before,
@@ -69,7 +68,7 @@ from src.reporting import (
     generate_income_statement,
     get_category_breakdown,
 )
-from src.advisor.base.types import AdvisorSuggestion, ChatActionChip, ChatCitation, ChatResponseMetadata
+from src.advisor.base.types import AdvisorSuggestion, ChatCitation, ChatResponseMetadata
 from src.workflow import get_workflow_status, read_or_compute_package_readiness, stored_package_readiness
 
 settings = src.config.settings
@@ -367,8 +366,7 @@ class AIAdvisorService:
 
     async def _get_book_summary(self, db: AsyncSession, user_id: UUID) -> dict[str, str]:
         stats = await read_stats(db, user_id)
-        categorized = Ratio.fraction_or_zero(stats.movements - stats.to_confirm, stats.movements)
-        return {"to_confirm_count": str(stats.to_confirm), "categorized_share": f"{categorized.to_percent()}%"}
+        return {"movements_count": str(stats.movements), "to_confirm_count": str(stats.to_confirm)}
 
     async def get_advisor_context(
         self,
@@ -702,9 +700,7 @@ class AIAdvisorService:
 
     def build_chat_grounding_metadata(self, context: dict[str, str], message: str) -> ChatResponseMetadata:
         citations: list[ChatCitation] = []
-        actions: list[ChatActionChip] = []
         seen_citations: set[str] = set()
-        seen_actions: set[tuple[str, str]] = set()
 
         def add_citation(label: str, source_ref: str, confidence_tier: str | None, href: str) -> None:
             safe_href = self._safe_chat_href(href)
@@ -719,14 +715,8 @@ class AIAdvisorService:
                     )
                 )
 
-        def add_action(kind: str, label: str, href: str, count: int | None = None) -> None:
-            safe_href = self._safe_chat_href(href)
-            if safe_href != "/" and (kind, safe_href) not in seen_actions:
-                seen_actions.add((kind, safe_href))
-                actions.append(ChatActionChip(kind=kind, label=label, href=safe_href, count=count))
-
         if not _asks_for_user_financial_data(message):
-            return ChatResponseMetadata(citations=[], actions=[])
+            return ChatResponseMetadata(citations=[])
 
         lower_message = message.lower()
         if any(t in lower_message for t in _BALANCE_TOKENS):
@@ -762,7 +752,7 @@ class AIAdvisorService:
 
         if "financial_summary" not in seen_citations and len(citations) < 4:
             add_citation("Financial Summary", "financial_summary", "DETERMINISTIC", "/reports")
-        return ChatResponseMetadata(citations=citations[:4], actions=actions[:3])
+        return ChatResponseMetadata(citations=citations[:4])
 
     def _display_confidence_tier(self, value: str | None) -> str:
         return str(value).upper() if value else "DETERMINISTIC"

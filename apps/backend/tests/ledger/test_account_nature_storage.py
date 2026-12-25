@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import ast
+import inspect
 from datetime import date
 from decimal import Decimal
-import inspect
 from pathlib import Path
-from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.extraction import TransactionDirection
+from src.book import settle_accounts
+from src.book.base.categories import CATEGORIES, Category
+from src.extraction import create_statement_account_from_confirmation
 from src.extraction.extension import custody_binding, review_queue
 from src.ledger import (
     ACCOUNT_TYPE_BY_NATURE,
@@ -24,16 +26,14 @@ from src.ledger import (
     get_or_create_processing_account,
 )
 from src.ledger.orm.account import Account
-from src.ledger.orm.journal import JournalLine
 from src.portfolio import InvestmentAccountingService, PositionService
 from src.portfolio.extension.accounting import InvestmentAccountingService as AccountingService
 from src.portfolio.orm.portfolio import ManagedPosition
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.extension.manual import record_manual_valuation
-from src.reconciliation.extension import auto_fill, transaction_classification as classification
-from src.reconciliation.extension.adjustment import apply_reconciliation_adjustment
 from tests._support.portfolio_fixtures import _make_atomic_position
 from tests.api._statement_router_fixtures import add_statement, add_txn
+from tests.integration.test_user_case_journeys import _bank_csv, _get, _upload
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 DAY = date(2026, 5, 1)
@@ -104,8 +104,6 @@ def test_every_account_row_built_in_the_backend_states_its_nature():
         account_service.get_or_create_named_account,
         account_service._get_or_create_system_equity_account,
         review_queue.get_or_create_account,
-        classification._get_default_account,
-        auto_fill._get_or_create_default_counter_account,
         AccountingService._resolve_default_account,
     ],
     ids=lambda function: function.__qualname__,
@@ -120,12 +118,13 @@ async def _natures(db: AsyncSession, user_id) -> dict[tuple[str, str], str | Non
     return {(a.name, a.currency): None if a.nature is None else a.nature.value for a in rows}
 
 
-async def _statement_custody(db: AsyncSession, user_id, institution: str, last4: str) -> None:
+async def _statement_custody(db: AsyncSession, user_id, institution: str, last4: str) -> UUID:
     statement = await add_statement(
         db, user_id, f"nature-{institution}", institution=institution, account_last4=last4, currency="SGD"
     )
     await add_txn(db, statement, txn_date=DAY, description="Coffee", amount=Decimal("5.00"), direction="OUT")
-    assert await auto_fill.auto_fill_default_statement_dispositions(db, statement, user_id) == 1
+    await create_statement_account_from_confirmation(db, statement, user_id, settle_accounts=settle_accounts)
+    return statement.account_id
 
 
 async def test_every_automation_path_states_what_it_creates(db: AsyncSession, test_user):
@@ -189,21 +188,6 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
         base_currency="SGD",
     )
 
-    for currency, bank_balance in (("SGD", Decimal("100.02")), ("USD", Decimal("99.98"))):
-        bank = Account(user_id=uid, name=f"Rounding Bank {currency}", type=AccountType.ASSET, currency=currency)
-        db.add(bank)
-        await db.flush()
-        await apply_reconciliation_adjustment(
-            db,
-            account=bank,
-            base_currency="SGD",
-            bank_balance=bank_balance,
-            book_balance=Decimal("100.00"),
-            threshold=Decimal("0.05"),
-            fx_rate=None if currency == "SGD" else Decimal("1.35"),
-            entry_date=DAY,
-        )
-
     assert await _natures(db, uid) == {
         ("Opening Balance Equity", "SGD"): "opening_balance",
         ("Unexplained Statement Gap Equity", "SGD"): "unexplained_gap",
@@ -221,13 +205,8 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
         ("UOB ••1111", "SGD"): None,  # a heuristic picked bank or card, so a person confirms
         ("Citi Card ••2222", "SGD"): None,  # a heuristic picked bank or card, so a person confirms
         ("Statement Account (USD)", "USD"): None,  # a heuristic picked bank or card, so a person confirms
-        ("General Expense (SGD)", "SGD"): None,  # a fallback: code does not know what it holds
         ("Home", "SGD"): None,  # typed by the user
         ("Valuation Adjustment Reserve", "SGD"): "valuation_reserve",
-        ("Rounding Bank SGD", "SGD"): None,
-        ("Rounding Bank USD", "USD"): None,
-        ("BankRoundingDifference", "SGD"): "operating_income",
-        ("BankRoundingDifference", "USD"): "operating_expense",
     }
     # What the statement heuristic picked is only a suggestion.
     suggestions = {
@@ -249,24 +228,32 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
     assert (nameless_account.nature, nameless_account.suggested_nature) == (None, AccountNature.CASH)
 
 
-async def test_category_accounts_take_the_nature_of_their_category(db: AsyncSession, test_user):
-    uid = test_user.id
-    for category in classification.CATEGORY_ACCOUNTS:
-        await classification._resolve_category_account(db, uid, category, "SGD")
-    for category in classification.BALANCE_SHEET_ACCOUNTS:
-        await classification._balance_sheet_account(db, uid, category, "SGD")
-    for direction in TransactionDirection:
-        await classification._general_account(db, uid, SimpleNamespace(direction=direction, currency="SGD"))
-    # Auto-fill books a balance-sheet category on its own path.
-    for category, currency in (("LOAN_PRINCIPAL", "EUR"), ("INVESTMENT_TRADE", "GBP")):
-        suggestion = classification.ClassificationSuggestion(
-            atomic_txn_id=uid, category=category, confidence=90, account_id=None, applied=True
-        )
-        txn = SimpleNamespace(direction=TransactionDirection.OUT, currency=currency, txn_date=DAY, amount=Decimal("1"))
-        assert await auto_fill._balance_sheet_disposition_for(db, uid, txn, suggestion) is not None
+async def test_category_accounts_take_the_nature_of_their_category(client, db: AsyncSession, test_user):
+    """A person names each category that has an account of its own, one row each."""
+    spoken = [category for category in Category if CATEGORIES[category].account]
+    rows = [
+        ("2026-01-05", f"ROW {number}", "", "1.00")
+        if CATEGORIES[category].type is AccountType.INCOME
+        else ("2026-01-05", f"ROW {number}", "1.00", "")
+        for number, category in enumerate(spoken)
+    ]
+    closing = Decimal("1000.00") + sum(Decimal(row[3] or "0") - Decimal(row[2] or "0") for row in rows)
+    content = _bank_csv("2026-01-01", "2026-01-31", "1000.00", f"{closing:.2f}", rows)
+    statement = await _upload(client, "categories.csv", content, "DBS")
+    listed = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+    events = {row["text"]: row["event_id"] for row in listed}
+    for number, category in enumerate(spoken):
+        about = f"event {events[f'ROW {number}']}"
+        said = await client.put("/book/judgements", json={"about": about, "category": category.value})
+        assert said.status_code == 204, said.text
 
-    assert {name: nature for (name, _currency), nature in (await _natures(db, uid)).items()} == {
+    natures = {name: nature for (name, _currency), nature in (await _natures(db, test_user.id)).items()}
+    assert {
+        name: nature for name, nature in natures.items() if name.startswith(("Income", "Expense", "Loans", "Inv"))
+    } == {
         "Income - Salary": "operating_income",
+        "Income - Sales": "operating_income",
+        "Income - Grants and Donations": "operating_income",
         "Income - Interest": "interest_income",
         "Income - Investment": "investment_gain",
         "Income - Refunds": "operating_income",
@@ -283,15 +270,17 @@ async def test_category_accounts_take_the_nature_of_their_category(db: AsyncSess
         "Expense - Education": "operating_expense",
         "Expense - Insurance": "operating_expense",
         "Expense - Fees": "operating_expense",
+        "Expense - Memberships": "operating_expense",
+        "Expense - Office and Services": "operating_expense",
+        "Expense - Customer Returns": "operating_expense",
         "Expense - Interest": "interest_expense",
         "Expense - Income Tax": "operating_expense",
         "Expense - Other": "operating_expense",
         "Loans Payable (SGD)": "loan",
         "Investments (SGD)": "listed_security",
-        "Loans Payable (EUR)": "loan",
-        "Investments (GBP)": "listed_security",
-        "General Income (SGD)": None,
-        "General Expense (SGD)": None,
+        # What the rows were before the person named them.
+        "Expense - To Confirm": "operating_expense",
+        "Income - To Confirm": "operating_income",
     }
 
 
@@ -319,7 +308,7 @@ async def test_automation_never_classifies_an_account_it_reuses(db: AsyncSession
     await db.commit()
 
     await _statement_custody(db, uid, "DBS", "1234")
-    dining = await classification._resolve_category_account(db, uid, classification.TransactionCategory.DINING, "SGD")
+    dining = await _dining(db, uid)
     opening = await account_service.get_or_create_opening_balance_equity_account(db, uid, "SGD")
 
     assert (dining.id, opening.id) == (mine[1].id, mine[2].id)
@@ -328,7 +317,6 @@ async def test_automation_never_classifies_an_account_it_reuses(db: AsyncSession
         ("DBS ••1234", "SGD"): None,
         ("Expense - Dining", "SGD"): None,
         ("Opening Balance Equity", "SGD"): None,
-        ("General Expense (SGD)", "SGD"): None,
     }
 
 
@@ -348,13 +336,6 @@ async def test_a_child_never_takes_the_nature_of_its_parent(db: AsyncSession, te
     assert (parent.nature, child.nature) == (AccountNature.CASH, None)
 
 
-async def _posted(db: AsyncSession, account_id) -> list[tuple[str, Decimal]]:
-    rows = await db.execute(
-        select(JournalLine.direction, JournalLine.amount).where(JournalLine.account_id == account_id)
-    )
-    return [(direction.value, amount) for direction, amount in rows]
-
-
 async def test_the_next_statement_cash_skips_an_account_that_a_person_relabelled(db: AsyncSession, test_user):
     relabelled = Account(
         user_id=test_user.id,
@@ -367,13 +348,12 @@ async def test_the_next_statement_cash_skips_an_account_that_a_person_relabelled
     db.add(relabelled)
     await db.commit()
 
-    await _statement_custody(db, test_user.id, "DBS", "1234")
+    received = await _statement_custody(db, test_user.id, "DBS", "1234")
 
     named = (await db.execute(select(Account).where(Account.name == "DBS ••1234"))).scalars().all()
-    received = {(a.id == relabelled.id, a.nature, a.suggested_nature): await _posted(db, a.id) for a in named}
-    assert received == {
-        (True, AccountNature.FUND, None): [],
-        (False, None, AccountNature.CASH): [("CREDIT", Decimal("5.00"))],
+    assert {(a.id == relabelled.id, a.id == received, a.nature, a.suggested_nature) for a in named} == {
+        (True, False, AccountNature.FUND, None),
+        (False, True, None, AccountNature.CASH),
     }
 
 
@@ -398,7 +378,16 @@ async def test_a_broker_account_confirmed_as_a_fund_still_receives_the_import(db
 
 
 async def _dining(db, user_id):
-    return await classification._resolve_category_account(db, user_id, classification.TransactionCategory.DINING, "SGD")
+    """The account that the book takes for a movement of dining."""
+    definition = CATEGORIES[Category.DINING]
+    return await account_service.get_or_create_default_account(
+        db,
+        user_id=user_id,
+        account_type=definition.type,
+        currency="SGD",
+        name=definition.account,
+        nature=definition.nature,
+    )
 
 
 async def _brokerage_investments(db, user_id):
@@ -520,39 +509,3 @@ async def test_a_secondary_currency_preview_skips_the_account_that_creation_woul
     )
 
     assert preview is None
-
-
-@pytest.mark.parametrize(
-    ("confirmed", "accounts"),
-    [
-        (None, [("INCOME", "operating_income")]),
-        ("investment_gain", [("INCOME", "investment_gain"), ("EXPENSE", "operating_expense")]),
-    ],
-)
-async def test_one_rounding_account_takes_both_directions_unless_a_person_relabelled_it(
-    db: AsyncSession, test_user, confirmed, accounts
-):
-    bank = Account(user_id=test_user.id, name="Rounding Bank", type=AccountType.ASSET, currency="SGD")
-    db.add(bank)
-    await db.commit()
-
-    async def adjust(bank_balance: str):
-        return await apply_reconciliation_adjustment(
-            db,
-            account=bank,
-            base_currency="SGD",
-            bank_balance=Decimal(bank_balance),
-            book_balance=Decimal("100.00"),
-            threshold=Decimal("0.05"),
-            entry_date=DAY,
-        )
-
-    await adjust("100.02")  # a gain creates the account
-    if confirmed is not None:
-        created = (await db.execute(select(Account).where(Account.name == "BankRoundingDifference"))).scalar_one()
-        created.nature = AccountNature(confirmed)
-        await db.commit()
-    await adjust("99.98")  # then a loss
-
-    found = await db.execute(select(Account).where(Account.name == "BankRoundingDifference").order_by(Account.type))
-    assert sorted((a.type.value, a.nature.value) for a in found.scalars()) == sorted(accounts)

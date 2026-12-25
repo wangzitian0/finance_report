@@ -611,6 +611,7 @@ async def test_extraction_brokerage_retries_preserves_best_verdict_and_wall_cloc
 async def test_extraction_high_thinking_escalation_budget_media_jpeg_and_csv_mapping():
     """#2964: High thinking omits temperature/do_sample, respects 6-page cap, uses JPEG fallback, and maps CSV."""
     import json
+
     import fitz
 
     from src.extraction.extension.service import MAX_ESCALATED_PAGES_PER_STATEMENT
@@ -643,7 +644,7 @@ async def test_extraction_high_thinking_escalation_budget_media_jpeg_and_csv_map
 
     # Budget caps thinking="high" at MAX_ESCALATED_PAGES_PER_STATEMENT across batches
     recorded_escalations: list[bool | None] = []
-    from src.extraction.extension.service import _RETRY_ESCALATE_CV, _ESCALATED_PAGE_BUDGET_CV, _ESCALATE_THINKING_CV
+    from src.extraction.extension.service import _ESCALATE_THINKING_CV, _ESCALATED_PAGE_BUDGET_CV, _RETRY_ESCALATE_CV
 
     async def capture_escalate(*, messages, model, seed_override, user_id):
         recorded_escalations.append(_ESCALATE_THINKING_CV.get())

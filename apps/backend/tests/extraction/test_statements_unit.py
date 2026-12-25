@@ -4,23 +4,21 @@ import dataclasses
 import inspect
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
+from src.book import settle_accounts
 from src.extraction import (
     BankStatementStatus,
     DocumentType,
     create_statement_account_from_confirmation,
     effective_statement_transaction_filter,
 )
-from src.extraction.orm.layer1 import UploadedDocument
-from src.extraction.extension import statement_parsing_supervisor as supervisor
-from src.extraction.extension import statement_pipeline
-from src.extraction.extension.statement_parsing import handle_parse_failure
+from src.extraction.extension import statement_parsing_supervisor as supervisor, statement_pipeline
 from src.extraction.extension.statement_posting import is_high_confidence_auto_approve_candidate
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.identity.extension.sql import User
 from src.routers import statements as statements_router
@@ -127,8 +125,8 @@ async def test_create_statement_account_dedup_and_watchdog_removed(db, test_user
         s.account_id, s.institution, s.account_last4, s.currency = None, "Standard Chartered Bank", None, "SGD"
     db.add_all([s1, s2])
     await db.commit()
-    a1 = await create_statement_account_from_confirmation(db, s1, test_user.id)
-    a2 = await create_statement_account_from_confirmation(db, s2, test_user.id)
+    a1 = await create_statement_account_from_confirmation(db, s1, test_user.id, settle_accounts=settle_accounts)
+    a2 = await create_statement_account_from_confirmation(db, s2, test_user.id, settle_accounts=settle_accounts)
     assert (a1.name, a2.id, s2.account_id) == ("Standard Chartered Bank", a1.id, a1.id)
     assert "reset_for_retry" not in inspect.signature(statements_router._queue_statement_reparse).parameters
     assert not hasattr(supervisor, "reset_stale_parsing_jobs") and not hasattr(supervisor, "PARSING_STALE_THRESHOLD")

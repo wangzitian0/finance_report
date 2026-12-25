@@ -31,10 +31,10 @@ def test_no_route_or_tag_collisions() -> None:
             untagged.append(route.path) if not tags else multi_tagged.append(route.path) if len(tags) > 1 else None
     tags_under = lambda p: {t for r in routes if r.path.startswith(p) for t in (r.tags or [])}
     assert not collisions and not untagged and not multi_tagged, (collisions, untagged, multi_tagged)
-    assert (tags_under("/statements"), tags_under("/ai"), tags_under("/reconciliation"), tags_under("/pricing")) == (
+    assert (tags_under("/statements"), tags_under("/ai"), tags_under("/book"), tags_under("/pricing")) == (
         {"statements"},
         set(),
-        {"reconciliation"},
+        {"book"},
         {"pricing"},
     )
 
@@ -62,13 +62,12 @@ FINITE_COLLECTION_GET_PATHS = frozenset(
 def test_platform_29_7_bounded_limits(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
     schemas = openapi_schema.get("components", {}).get("schemas", {})
-    for path in ("/reconciliation/transactions/{txn_id}/anomalies", "/reports/package/snapshots"):
-        params = {p["name"]: p for p in paths[path]["get"].get("parameters", [])}
-        assert (
-            params["limit"]["schema"].get("maximum"),
-            params["limit"]["schema"].get("minimum"),
-            params["offset"]["schema"].get("minimum"),
-        ) == (MAX_PAGE_LIMIT, 1, 0)
+    params = {p["name"]: p for p in paths["/reports/package/snapshots"]["get"].get("parameters", [])}
+    assert (
+        params["limit"]["schema"].get("maximum"),
+        params["limit"]["schema"].get("minimum"),
+        params["offset"]["schema"].get("minimum"),
+    ) == (MAX_PAGE_LIMIT, 1, 0)
 
     unbounded: list[str] = []
     for path, item in sorted(paths.items()):
@@ -105,9 +104,6 @@ async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncCl
         "/journal-entries?limit=2&offset=1",
         "/statements?limit=2&offset=1",
         "/statements/pending-review?limit=2&offset=1",
-        "/reconciliation/matches?limit=2&offset=1",
-        "/reconciliation/unmatched?limit=2&offset=1",
-        "/reconciliation/consistency-checks?limit=2&offset=1",
         "/reports/package/snapshots?limit=2&offset=1",
         "/pricing/manual-valuations?limit=2&offset=1",
         "/chat/history?limit=2&offset=1",
@@ -153,8 +149,8 @@ def test_platform_29_9_report_wire_shape_and_policy_are_single(openapi_schema: d
 
 
 async def test_pagination_convention_is_enforced(client: AsyncClient) -> None:
-    checks = await client.get("/reconciliation/consistency-checks")
-    assert checks.status_code == status.HTTP_200_OK and "items" in checks.json()
+    entries = await client.get("/journal-entries")
+    assert entries.status_code == status.HTTP_200_OK and "items" in entries.json()
     assert (
         1 <= DEFAULT_PAGE_LIMIT <= MAX_PAGE_LIMIT
         and (await client.get("/reports/package/snapshots", params={"limit": 5, "offset": 0})).status_code
@@ -167,7 +163,6 @@ async def test_pagination_convention_is_enforced(client: AsyncClient) -> None:
 def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -> None:
     paths = openapi_schema["paths"]
     renamed = {
-        "/reconciliation/run": "/reconciliation/runs",
         "/market-data/sync/fx": "/pricing/fx/syncs",
         "/market-data/sync/stocks": "/pricing/stocks/syncs",
         "/journal-entries/{entry_id}/post": "/journal-entries/{entry_id}/postings",
@@ -182,14 +177,8 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
         "/reports/package/generate": "/reports/package/snapshots",
         "/reports/export": "/reports/exports",
         "/reports/package/snapshots/{snapshot_id}/export": "/reports/package/snapshots/{snapshot_id}/exports",
-        "/reconciliation/matches/{match_id}/accept": "/reconciliation/matches/{match_id}",
-        "/reconciliation/matches/{match_id}/reject": "/reconciliation/matches/{match_id}",
-        "/reconciliation/unmatched/{txn_id}/reviewed-disposition": "/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
-        "/reconciliation/adjustment": "/reconciliation/adjustments",
         "/chat/session/{session_id}": "/chat/sessions/{session_id}",
         "/statements/{statement_id}/conflicts/resolve": "/statements/{statement_id}/conflict-resolutions",
-        "/statements/{statement_id}/stage2/run-checks": "/reconciliation/consistency-checks/runs",
-        "/statements/consistency-checks/{check_id}/resolve": "/reconciliation/consistency-checks/{check_id}/resolutions",
     }
     mock_only = (
         "/reports/trend",
@@ -225,13 +214,11 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
     required = (
         ("get", "/statements/{statement_id}/conflicts"),
         ("post", "/statements/{statement_id}/conflict-resolutions"),
-        ("get", "/reconciliation/consistency-checks"),
-        ("post", "/reconciliation/matches"),
     )
     assert all(old not in paths and new in paths for old, new in renamed.items())
     assert (
         not any(p in paths for p in mock_only)
-        and not any(p.startswith("/classifications") for p in paths)
+        and not any(p.startswith(("/classifications", "/reconciliation", "/statements/corrections")) for p in paths)
         and {"/statements/{statement_id}/approvals", "/statements/{statement_id}/rejections"} <= set(paths)
     )
     assert not [f"{m} {p}" for m, p in retired_ops if m in paths.get(p, {})] and all(
@@ -298,7 +285,7 @@ def test_issue3014_routes_have_docstrings_and_app_version_reads_env(
 
 
 async def test_http_error_has_structured_error_id(client: AsyncClient) -> None:
-    resp = await client.patch("/reconciliation/matches/00000000-0000-0000-0000-000000000000", json={"action": "accept"})
+    resp = await client.get("/journal-entries/00000000-0000-0000-0000-000000000000")
     body = resp.json()
     assert resp.status_code == status.HTTP_404_NOT_FOUND and body["error_id"] == "not_found"
     assert isinstance(body["detail"], str) and body["detail"] and body["request_id"] == resp.headers["X-Request-ID"]
@@ -318,25 +305,6 @@ def test_openapi_declares_error_response_contract(openapi_schema: dict[str, Any]
 @pytest.mark.parametrize(
     ("method", "url", "payload", "expected_status", "expected_body"),
     [
-        (
-            "PATCH",
-            "/reconciliation/matches/not-a-uuid",
-            {"action": "accept"},
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            None,
-        ),
-        (
-            "POST",
-            "/reconciliation/unmatched/not-a-uuid/reviewed-dispositions",
-            {
-                "intent": "expense",
-                "counter_account_id": "00000000-0000-0000-0000-000000000001",
-                "category": "DINING",
-                "rationale": "Reviewed.",
-            },
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            None,
-        ),
         ("POST", "/pricing/price-overrides", {"updates": []}, status.HTTP_200_OK, {"updated_count": 0, "results": []}),
         (
             "PATCH",
@@ -344,13 +312,6 @@ def test_openapi_declares_error_response_contract(openapi_schema: dict[str, Any]
             {"cost_basis_method": "FIFO"},
             status.HTTP_404_NOT_FOUND,
             {"error_id": "not_found"},
-        ),
-        (
-            "POST",
-            "/reconciliation/matches",
-            {"action": "accept", "match_ids": []},
-            status.HTTP_200_OK,
-            {"approved_count": 0, "rejected_count": 0, "journal_entries_reconciled": 0},
         ),
     ],
 )

@@ -162,11 +162,11 @@ async def _wait_for_beat(maker, run_id, since: datetime, timeout: float = 20.0) 
 
 
 async def test_extraction_2960_5_7_8_heartbeat_interval_protects_live_and_stops(db, test_user):
-    from src.extraction.orm.statement_summary import StatementSummary
     from src.extraction.extension.statement_parsing_supervisor import (
         PARSING_HEARTBEAT_INTERVAL_SECONDS,
         parsing_heartbeat,
     )
+    from src.extraction.orm.statement_summary import StatementSummary
 
     assert PARSING_HEARTBEAT_INTERVAL_SECONDS * 3 <= DEFAULT_STALE_AFTER.total_seconds()
     statement, run_id = await _heartbeat_row(db, test_user)

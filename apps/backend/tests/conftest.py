@@ -1,14 +1,15 @@
 import asyncio
-from contextvars import ContextVar
 import logging
 import os
 import re
 import sys
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
 from weakref import WeakSet
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -20,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
+
 from src.config import settings
 from src.observability import get_logger
 
@@ -157,17 +159,6 @@ def reset_rate_limiters():
 @pytest.fixture(autouse=True)
 def disable_external_market_data_fetch(monkeypatch):
     monkeypatch.setattr(settings, "market_data_lazy_fetch_enabled", False, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def posting_path(request, monkeypatch):
-    if request.node.get_closest_marker("old_path"):
-        monkeypatch.setattr(settings, "book_from_rows", False)
-
-
-@pytest.fixture
-def review_path(monkeypatch):
-    monkeypatch.setattr(settings, "auto_accept_ai_suggestions", False, raising=False)
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -390,6 +381,7 @@ def patch_database_connection(request):
         yield
         return
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
     from src import database
 
     test_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

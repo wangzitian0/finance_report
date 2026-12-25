@@ -1,25 +1,31 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from pathlib import Path
 from uuid import uuid4
+
 import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.extraction import BankStatementStatus, TransactionDirection
-from src.reconciliation import RuleType
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
-from src.reconciliation.orm.classification import ClassificationRule
-from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
 from src.ledger.orm.account import Account
+from src.old_tables import ClassificationRule, RuleType
 from src.portfolio import DividendType, InvestmentTransactionType
-from src.portfolio.orm.portfolio import DividendIncome, InvestmentLot, InvestmentTransaction
+from src.portfolio.orm.portfolio import (
+    CostBasisMethod,
+    DividendIncome,
+    InvestmentLot,
+    InvestmentTransaction,
+    ManagedPosition,
+    PositionStatus,
+)
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource
-from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.extension.market_data import _load_stored_stock_price
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data import FxRate, StockPrice
+from src.pricing.orm.market_data_override import MarketDataOverride
 from src.reporting import ReportType
 from src.reporting.orm.snapshot import ReportSnapshot
 

@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.composition import compose_statement_posting_dependencies
 from src.extraction import BankStatementStatus, DocumentStatus, DocumentType, TransactionDirection
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.deduplication import dual_write_layer2
 from src.extraction.extension.source_lifecycle import (
     RetireStatementCommand,
@@ -18,6 +18,7 @@ from src.extraction.extension.source_lifecycle import (
     retire_statement,
 )
 from src.extraction.extension.statement_validation import _raise_if_balance_chain_invalid, validate_balance_chain
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
@@ -112,10 +113,16 @@ async def test_extraction_source_lifecycle_4_5_retire_history_and_storage(
         for m in (StatementExtractionResultRecord, ReviewedStatementEnvelope, AtomicTransaction, UploadedDocument)
     }
     retired = await retire_statement(
-        db, RetireStatementCommand(statement_id=statement.id, user_id=test_user.id), base_currency="SGD"
+        db,
+        RetireStatementCommand(statement_id=statement.id, user_id=test_user.id),
+        base_currency="SGD",
+        dependencies=compose_statement_posting_dependencies(),
     )
     repeated = await retire_statement(
-        db, RetireStatementCommand(statement_id=statement.id, user_id=test_user.id), base_currency="SGD"
+        db,
+        RetireStatementCommand(statement_id=statement.id, user_id=test_user.id),
+        base_currency="SGD",
+        dependencies=compose_statement_posting_dependencies(),
     )
     await db.commit()
     await db.refresh(document)

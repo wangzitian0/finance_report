@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from src.config import Settings
 from src.extraction.base.decoding import JSON_MAX_TOKENS
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from tests._support.fake_llm import install_fake_model

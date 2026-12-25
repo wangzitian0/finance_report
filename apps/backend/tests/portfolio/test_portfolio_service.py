@@ -7,7 +7,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from tests.query_budget import capture_sql
 
 from src.extraction.orm.layer2 import AtomicPosition
 from src.ledger import AccountType
@@ -21,10 +20,10 @@ from src.portfolio import (
 )
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.pricing import PriceSource
-from src.pricing.orm.market_data import StockPrice
+from src.pricing.orm.market_data import FxRate, StockPrice
 from src.pricing.orm.market_data_override import MarketDataOverride
-from src.pricing.orm.market_data import FxRate
 from tests.factories import UserFactory
+from tests.query_budget import capture_sql
 
 
 def _pos(

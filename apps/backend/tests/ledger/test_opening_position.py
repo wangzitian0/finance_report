@@ -1,18 +1,15 @@
 import asyncio
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from pathlib import Path
-from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.audit import (
     SqlTraceRecordRepository,
-    TraceDecisionPolicyRegistry,
     TraceEmitter,
     TraceRecord,
     TraceResult,
@@ -20,18 +17,7 @@ from src.audit import (
     TraceTargetClass,
     VersionedTraceRef,
 )
-from src.extraction import (
-    DocumentSource,
-    TransactionDirection,
-    extraction_trace_policy_registry,
-    resolve_statement_contribution,
-)
-from src.extraction.extension.extraction_trace import build_extraction_trace_records
-from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
-from src.extraction.extension.service import ExtractionService
-from src.extraction.extension.statement_posting import try_auto_approve_high_confidence_statement
 from src.ledger import (
-    AccountType,
     JournalEntryStatus,
     ValidationError,
     get_opening_balance_readiness,
@@ -41,59 +27,10 @@ from src.ledger import (
     validate_journal_balance,
     void_journal_entry,
 )
-from src.ledger.orm.account import Account
-from src.ledger.orm.journal import JournalLine
 from src.ledger.extension.anchored_posting import SystemJournalCommandPolicy, submit_system_journal_entry
 from src.ledger.extension.opening_positions import record_opening_position
-from src.request_context import RequestContext
-from src.routers import statements
-from src.schemas.extraction import Stage1ApprovalRequest
-from tests.api._statement_router_fixtures import add_reviewed_disposition_rule
-from tests.api.conftest import DummyStorage
-from tests.factories import UserFactory, seed_parsed_statement
-from tests._support.statement_fixtures import attach_dispositions as _attach_dispositions
+from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import make_account
-from tests.statement_ingestion import parse_and_load_statement_projection, posting_dependencies
-
-
-@pytest.mark.old_path
-async def test_manual_approval_posts_opening_and_pins_category(db, test_user) -> None:
-    bank = await make_account(db, test_user.id, "Starting account")
-    seeded = await seed_parsed_statement(
-        db,
-        test_user.id,
-        original_filename="generated-opening.pdf",
-        transactions=[
-            {"description": "Synthetic expense", "amount": Decimal("100"), "direction": TransactionDirection.OUT}
-        ],
-    )
-    await add_reviewed_disposition_rule(
-        db, user_id=test_user.id, keyword="synthetic expense", account_type=AccountType.EXPENSE, category="AUDIT"
-    )
-    seeded.statement.account_id = bank.id
-    await db.commit()
-    with patch.object(statements, "StorageService", DummyStorage):
-        response = await statements.approve_statement_stage1(
-            statement_id=seeded.statement.id,
-            request=Stage1ApprovalRequest(create_account_if_missing=False),
-            ctx=RequestContext(db, test_user.id),
-        )
-    lines = (await db.execute(select(JournalLine).where(JournalLine.account_id == bank.id))).scalars().all()
-    exp_rows = (
-        (
-            await db.execute(
-                select(JournalLine)
-                .join(Account, Account.id == JournalLine.account_id)
-                .where(Account.user_id == test_user.id, Account.type == AccountType.EXPENSE)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert response.status.value == "approved" and exp_rows[0].tags["economic_category"] == "AUDIT"
-    assert sum((ln.amount if ln.direction.value == "DEBIT" else -ln.amount for ln in lines), Decimal("0")) == Decimal(
-        "900"
-    )
 
 
 async def test_concurrent_opening_initialization(db_engine) -> None:
@@ -261,79 +198,3 @@ async def test_stale_authority_and_void_opening_behavior(db, test_user) -> None:
     await TraceEmitter(repo).emit_many((obs, revoked))
     pos = await list_opening_positions(db, user_id=test_user.id, as_of=date(2026, 1, 31))
     assert len(pos) == 1 and pos[0].state == "unproven" and pos[0].decision is None
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("opening", ["1000", "0"])
-async def test_source_opening_retains_pdf_ancestor(db, test_user, opening: str) -> None:
-    payload = {
-        "institution": "GXS",
-        "account_last4": "1234",
-        "currency": "SGD",
-        "period_start": "2026-01-01",
-        "period_end": "2026-01-31",
-        "opening_balance": opening,
-        "closing_balance": str(Decimal(opening) + Decimal("100")),
-        "transactions": [
-            {
-                "date": "2026-01-10",
-                "description": "Salary credit",
-                "amount": "100",
-                "direction": "IN",
-                "currency": "SGD",
-                "balance_after": str(Decimal(opening) + Decimal("100")),
-            }
-        ],
-    }
-    import fitz
-
-    doc = fitz.open()
-    page = doc.new_page()
-    for idx, line in enumerate(
-        (f"Opening Balance {opening}", "Salary credit 100.00", f"Closing Balance {payload['closing_balance']}")
-    ):
-        page.insert_text((72, 72 + 16 * idx), line)
-    pdf_bytes = doc.tobytes()
-    doc.close()
-    service = ExtractionService()
-    service.extract_financial_data = AsyncMock(return_value=payload)
-    result, statement, transactions = await parse_and_load_statement_projection(
-        service,
-        db=db,
-        source=DocumentSource.resolve(path=Path("synthetic-opening.pdf"), content=pdf_bytes),
-        institution="GXS",
-        user_id=test_user.id,
-    )
-    traces = build_extraction_trace_records(
-        result, user_id=test_user.id, execution_id="synthetic-source-opening", occurred_at=datetime.now(UTC)
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
-    await persist_statement_extraction_result(
-        db, statement=statement, result=result, source_trace_record_id=traces[0].record_id
-    )
-    await _attach_dispositions(db, test_user.id, transactions)
-    assert (
-        await try_auto_approve_high_confidence_statement(
-            db, statement.id, test_user.id, dependencies=posting_dependencies()
-        )
-        > 0
-    )
-    source = await resolve_statement_contribution(db, user_id=test_user.id, statement_id=statement.id)
-    position = (await list_opening_positions(db, user_id=test_user.id, as_of=date(2026, 1, 31)))[0]
-    repo = SqlTraceRecordRepository(
-        db,
-        TraceDecisionPolicyRegistry(
-            (*extraction_trace_policy_registry().policies, *ledger_trace_policy_registry().policies)
-        ),
-    )
-    pending, visited = [position.decision.decision_id], set()
-    while pending:
-        rid = pending.pop()
-        if rid not in visited:
-            visited.add(rid)
-            pending.extend((await repo.get(TraceScope.tenant(test_user.id), rid)).parent_ids)
-    assert (
-        source.decision.decision_id in visited
-        and position.source_decision == source.decision
-        and (position.journal_entry_id is None) == (opening == "0")
-    )

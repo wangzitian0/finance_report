@@ -1,6 +1,5 @@
 from datetime import date
 from decimal import Decimal
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -10,7 +9,6 @@ from src.ledger import (
     AccountType,
     Direction,
 )
-from src.ledger.orm.account import Account
 from src.pricing.orm.market_data import FxRate
 from src.reporting import (
     ReportError,

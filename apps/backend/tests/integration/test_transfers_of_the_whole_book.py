@@ -8,21 +8,19 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import permutations
-from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import settings
 from src.pricing.orm.market_data import FxRate
-from src.reconciliation import CategoryProposal
-from src.reconciliation.extension import transaction_classification
-from src.reconciliation.orm.classification import TransactionClassification
-from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows, _post, _say
-from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
+from tests.integration.test_core_journeys_books import (
+    _approve_if_waiting,
+    _flows,
+    _post,
+    model_names_rows as model_names_rows,
+    model_places_nothing as model_places_nothing,
+)
 from tests.integration.test_user_case_journeys import (
     _account,
     _balances,
@@ -30,6 +28,7 @@ from tests.integration.test_user_case_journeys import (
     _cash_sections,
     _get,
     _money,
+    _say,
     _upload,
 )
 
@@ -49,7 +48,8 @@ RECEIVED = ("2026-03-06", "INWARD CREDIT", "", "500.00")
 
 
 async def _in_transit(client: AsyncClient) -> Decimal:
-    return Decimal((await _get(client, "/reconciliation/transfers/summary"))["current_balance"])
+    """What has left one own account and not yet reached the other: the balance of the Processing account."""
+    return (await _balances(client)).get("Processing", Decimal("0"))
 
 
 async def _upload_dbs(client: AsyncClient) -> None:
@@ -241,72 +241,6 @@ async def test_two_guessed_sides_meet_in_any_currency(
     assert await _in_transit(client) == Decimal("0.00")
 
 
-@pytest.mark.old_path
-@pytest.mark.parametrize("a_person", ["accepts-the-suggestion", "confirms-the-booked-row", "does-nothing"])
-async def test_only_a_person_who_accepts_a_guess_makes_it_a_transfer(
-    client: AsyncClient, db: AsyncSession, monkeypatch, a_person: str
-) -> None:
-    """The model is not sure of the wire. A person who decides before anything posts has turned the setting off."""
-    if a_person == "accepts-the-suggestion":
-        waits = await client.patch("/users/me/settings", json={"auto_accept_ai_suggestions": False})
-        assert waits.status_code == 200, waits.text
-    answers = {
-        "WIRE": ("TRANSFER", 60),
-        "CHEQUE": ("OTHER_EXPENSE", 30),
-        "HAWKER": ("DINING", 95),
-        "INWARD WIRE": ("TRANSFER", 95),
-    }
-
-    async def proposals(rows, _policy):
-        return [
-            CategoryProposal(category=answers[r.description][0], confidence=answers[r.description][1]) for r in rows
-        ]
-
-    monkeypatch.setattr(settings, "enable_ai_classification", True)
-    monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
-    lunch = [("2026-02-10", "HAWKER", "2.00", "")]
-    ocbc = await _account(client, "OCBC Savings", "ASSET")
-    february = _bank_csv("2026-02-01", "2026-02-28", "10.00", "8.00", lunch)
-    await _post(client, "ocbc.csv", february, "OCBC", ocbc)
-
-    dbs = await _account(client, "DBS Savings", "ASSET")
-    rows = [("2026-03-20", "WIRE", "70.00", ""), ("2026-03-21", "CHEQUE", "1.00", "")]
-    export = _bank_csv(*MARCH, "1000.00", "929.00", rows)
-    statement = await _upload(client, "dbs.csv", export, "DBS", account_id=dbs)
-    review = await _get(client, f"/statements/{statement}/review")
-    [wire] = [row for row in review["transactions"] if row["description"] == "WIRE"]
-    if a_person == "accepts-the-suggestion":
-        suggestion = await db.scalar(
-            select(TransactionClassification.id).where(TransactionClassification.atomic_txn_id == UUID(wire["id"]))
-        )
-        accepted = await client.post(
-            "/statements/classification-feedback", json={"suggestion_id": str(suggestion), "action": "accept"}
-        )
-        assert accepted.status_code == 201, accepted.text
-    await _approve_if_waiting(client, statement)
-    if a_person == "confirms-the-booked-row":
-        assert review["status"] == "approved"
-        confirmed = await client.post(
-            "/statements/corrections", json={"transaction_id": wire["id"], "corrected_category": "TRANSFER"}
-        )
-        assert confirmed.status_code == 201, confirmed.text
-    spent, on_its_way = ("73.00", "0.00") if a_person == "does-nothing" else ("3.00", "70.00")
-    assert await _flows(client) == _money("0.00", spent, f"-{spent}")
-    assert await _in_transit(client) == Decimal(on_its_way)
-
-    # The same rows in a new export: what Auto-Fill took is still nobody's choice.
-    assert (await client.delete(f"/statements/{statement}")).status_code == 204
-    again = await _upload(client, "again.csv", export.replace(b"\n", b"\r\n"), "DBS", account_id=dbs)
-    await _approve_if_waiting(client, again)
-    assert await _flows(client) == _money("0.00", spent, f"-{spent}")
-    assert await _in_transit(client) == Decimal(on_its_way)
-
-    arrived = _bank_csv(*MARCH, "8.00", "78.00", [("2026-03-23", "INWARD WIRE", "", "70.00")])
-    await _post(client, "ocbc-march.csv", arrived, "OCBC", ocbc)
-    assert await _flows(client) == _money("0.00", "3.00", "-3.00")
-    assert await _in_transit(client) == Decimal("0.00")
-
-
 async def test_a_person_who_says_it_is_a_transfer_keeps_it_out_of_spending(
     client: AsyncClient, model_names_rows
 ) -> None:
@@ -328,36 +262,6 @@ async def test_a_person_who_says_it_is_a_transfer_keeps_it_out_of_spending(
     await _post(client, "wallet.csv", arrived, "Citi", wallet)
     assert await _flows(client) == _money("500.00", "0.00", "500.00")
     assert await _in_transit(client) == Decimal("0.00")
-
-
-@pytest.mark.old_path
-async def test_a_settlement_that_a_person_voided_stays_void_until_the_other_side_shows(
-    client: AsyncClient, model_names_rows
-) -> None:
-    model_names_rows(CATEGORIES)
-    dbs = await _account(client, "DBS Savings", "ASSET")
-    await _post(client, "dbs.csv", _bank_csv(*MARCH, "1000.00", "500.00", [SENT]), "DBS", dbs)
-    settlement = await _entry(client, "No other side in the books")
-    voided = await client.post(f"/journal-entries/{settlement['id']}/voidings", json={"reason": "It is on its way"})
-    assert voided.status_code == 200, voided.text
-
-    await _upload_card(client)
-
-    assert await _flows(client) == _money("0.00", "30.00", "-30.00")
-    assert await _in_transit(client) == Decimal("500.00")
-
-    await _upload_ocbc(client)
-    assert await _flows(client) == _money("0.00", "30.00", "-30.00")
-    assert await _in_transit(client) == Decimal("0.00")
-
-
-async def _correct(client: AsyncClient, statement: str, category: str) -> str:
-    [row] = (await _get(client, f"/statements/{statement}/review"))["transactions"]
-    corrected = await client.post(
-        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": category}
-    )
-    assert corrected.status_code == 201, corrected.text
-    return row["id"]
 
 
 async def test_a_person_who_calls_a_row_other_spending_keeps_it_spent(client: AsyncClient, model_names_rows) -> None:
@@ -382,8 +286,8 @@ async def test_other_spending_that_a_person_booked_by_hand_stays_spent(client: A
     cheques = await _account(client, "Cheques", "EXPENSE")
     cheque = ("2026-03-05", "CHEQUE 000123", "500.00", "")
     export = _bank_csv(*MARCH, "1000.00", "500.00", [cheque])
-    statement = await _upload(client, "dbs.csv", export, "DBS", account_id=dbs)
-    await _name(client, statement, intent="expense", counter_account_id=cheques, category="OTHER_EXPENSE")
+    await _upload(client, "dbs.csv", export, "DBS", account_id=dbs)
+    await _by_hand(client, "2026-03-05", (cheques, "DEBIT", "500.00"), (dbs, "CREDIT", "500.00"))
 
     await _upload_ocbc(client)
 
@@ -436,14 +340,30 @@ async def test_another_base_currency_does_not_keep_what_a_deleted_statement_said
     assert await _in_transit(client) == Decimal("0.00")
 
 
-async def _name(client: AsyncClient, statement: str, **decision) -> None:
-    [row] = (await _get(client, f"/statements/{statement}/review"))["transactions"]
-    named = await client.post(
-        f"/reconciliation/unmatched/{row['id']}/reviewed-dispositions",
-        json={"rationale": "The person knows"} | decision,
+async def _card(client: AsyncClient) -> str:
+    """A card that the person says is one: the cash flow reads a payment into it as paying back a debt."""
+    card = await _account(client, "Citi Card", "LIABILITY")
+    confirmed = await client.put(f"/accounts/{card}", json={"nature": "credit_card"})
+    assert confirmed.status_code == 200, confirmed.text
+    return card
+
+
+async def _by_hand(client: AsyncClient, day: str, *lines: tuple[str, str, str]) -> None:
+    """The person types the entry. Each line is (account, side, amount). It stands for the rows of the same money."""
+    draft = await client.post(
+        "/journal-entries",
+        json={
+            "entry_date": day,
+            "memo": "The person knows",
+            "lines": [
+                {"account_id": account, "direction": side, "amount": amount, "currency": "SGD"}
+                for account, side, amount in lines
+            ],
+        },
     )
-    assert named.status_code == 200, named.text
-    await _approve_if_waiting(client, statement)
+    assert draft.status_code == 201, draft.text
+    posted = await client.post(f"/journal-entries/{draft.json()['id']}/postings")
+    assert posted.status_code == 200, posted.text
 
 
 @pytest.mark.uc("UC-29")
@@ -453,7 +373,7 @@ async def test_a_named_payment_between_two_bills_is_not_taken_for_a_gap(
 ) -> None:
     """The bank shows the payment on a day that no bill covers, and the next bill lists it two days later."""
     dbs = await _account(client, "DBS Savings", "ASSET")
-    card = await _account(client, "Citi Card", "LIABILITY")
+    card = await _card(client)
     march = _bank_csv(*MARCH, "100.00", "200.00", [("2026-03-10", "SHOP", "100.00", "")])
     await _post(client, "march.csv", march, "Citi", card)
 
@@ -464,8 +384,8 @@ async def test_a_named_payment_between_two_bills_is_not_taken_for_a_gap(
     async def payment() -> None:
         paid = [("2026-04-01", "CITI BILL", "200.00", "")]
         export = _bank_csv("2026-04-01", "2026-04-30", "1000.00", "800.00", paid)
-        statement = await _upload(client, "bank.csv", export, "DBS", account_id=dbs)
-        await _name(client, statement, intent="card_repayment", counter_account_id=card)
+        await _upload(client, "bank.csv", export, "DBS", account_id=dbs)
+        await _by_hand(client, "2026-04-01", (card, "DEBIT", "200.00"), (dbs, "CREDIT", "200.00"))
 
     for step in (payment, next_bill) if payment_first else (next_bill, payment):
         await step()
@@ -474,50 +394,6 @@ async def test_a_named_payment_between_two_bills_is_not_taken_for_a_gap(
     assert (balances["DBS Savings"], balances["Citi Card"]) == (Decimal("800.00"), Decimal("0.00"))
     assert await _flows(client) == _money("0.00", "100.00", "-100.00")
     assert await _in_transit(client) == Decimal("0.00")
-
-
-@pytest.mark.old_path
-@pytest.mark.uc("UC-29")
-@pytest.mark.parametrize(
-    "voids_the_pair",
-    [
-        False,
-        pytest.param(
-            True,
-            marks=pytest.mark.known_invariant_gap(
-                "processing_not_cleared: -200.00 SGD is still in transit",
-                reason="The person says that the two rows are not one payment, so the money stays open until they name it.",
-            ),
-        ),
-    ],
-)
-async def test_the_card_owes_what_its_bill_says_after_a_person_changed_how_the_payment_is_booked(
-    client: AsyncClient, model_names_rows, voids_the_pair: bool
-) -> None:
-    """The bank paid on a day between two bills. The model first took the row on the second bill for a refund."""
-    model_names_rows({"SHOP": "SHOPPING", "PAYMENT RECEIVED": "REFUND"})
-    dbs = await _account(client, "DBS Savings", "ASSET")
-    card = await _account(client, "Citi Card", "LIABILITY")
-    march = _bank_csv(*MARCH, "100.00", "300.00", [("2026-03-10", "SHOP", "200.00", "")])
-    await _post(client, "march.csv", march, "Citi", card)
-    export = _bank_csv("2026-04-01", "2026-04-30", "1000.00", "800.00", [("2026-04-02", "MY CARD", "200.00", "")])
-    bank = await _upload(client, "bank.csv", export, "DBS", account_id=dbs)
-    await _name(client, bank, intent="card_repayment", counter_account_id=card)
-    listed = [("2026-04-05", "PAYMENT RECEIVED", "", "200.00")]
-    april = _bank_csv("2026-04-05", "2026-04-30", "300.00", "100.00", listed)
-    bill = await _upload(client, "april.csv", april, "Citi", account_id=card)
-    await _approve_if_waiting(client, bill)
-
-    await _correct(client, bill, "CARD_REPAYMENT")
-    assert (await _balances(client))["Citi Card"] == Decimal("100.00")
-    assert await _flows(client) == _money("0.00", "200.00", "-200.00")
-
-    if not voids_the_pair:
-        return
-    settlement = await _entry(client, "Between own accounts")
-    voided = await client.post(f"/journal-entries/{settlement['id']}/voidings", json={"reason": "Not the same money"})
-    assert voided.status_code == 200, voided.text
-    assert (await _balances(client))["Citi Card"] == Decimal("100.00")
 
 
 @pytest.mark.uc("UC-29")
@@ -547,20 +423,15 @@ async def test_a_payment_with_a_fee_meets_only_the_part_that_reached_the_card(
 ) -> None:
     model_names_rows({"PAYMENT": "OTHER_INCOME", "REFUND": "OTHER_INCOME"})
     dbs = await _account(client, "DBS Savings", "ASSET")
-    card = await _account(client, "Citi Card", "LIABILITY")
+    card = await _card(client)
     fees = await _account(client, "Bank Fees", "EXPENSE")
     listed = [("2026-04-06", "PAYMENT", "", "200.00"), ("2026-04-08", "REFUND", "", "300.00")]
     await _post(client, "card.csv", _bank_csv("2026-04-01", "2026-04-30", "500.00", "0.00", listed), "Citi", card)
     paid = [("2026-04-05", "PAY CARD PLUS FEE", "300.00", "")]
     export = _bank_csv("2026-04-01", "2026-04-30", "1000.00", "700.00", paid)
-    statement = await _upload(client, "bank.csv", export, "DBS", account_id=dbs)
-    await _name(
-        client,
-        statement,
-        legs=[
-            {"account_id": card, "intent": "card_repayment", "amount": "200.00"},
-            {"account_id": fees, "intent": "expense", "amount": "100.00", "category": "FEES"},
-        ],
+    await _upload(client, "bank.csv", export, "DBS", account_id=dbs)
+    await _by_hand(
+        client, "2026-04-05", (card, "DEBIT", "200.00"), (fees, "DEBIT", "100.00"), (dbs, "CREDIT", "300.00")
     )
 
     balances = await _balances(client)
@@ -575,7 +446,7 @@ async def test_a_payment_on_a_card_that_the_person_named_is_booked_once(
 ) -> None:
     """The person says which card the bank row paid, and the bill of that card lists the payment two days later."""
     dbs = await _account(client, "DBS Savings", "ASSET")
-    card = await _account(client, "Citi Card", "LIABILITY")
+    card = await _card(client)
 
     async def upload_bill(text: str) -> str:
         bill = _bank_csv("2026-04-01", "2026-04-30", "200.00", "0.00", [("2026-04-07", text, "", "200.00")])
@@ -586,8 +457,8 @@ async def test_a_payment_on_a_card_that_the_person_named_is_booked_once(
     async def pay_the_named_card() -> None:
         paid = [("2026-04-05", "CITI CARD BILL", "200.00", "")]
         export = _bank_csv("2026-04-01", "2026-04-30", "1000.00", "800.00", paid)
-        statement = await _upload(client, "bank.csv", export, "DBS", account_id=dbs)
-        await _name(client, statement, intent="card_repayment", counter_account_id=card)
+        await _upload(client, "bank.csv", export, "DBS", account_id=dbs)
+        await _by_hand(client, "2026-04-05", (card, "DEBIT", "200.00"), (dbs, "CREDIT", "200.00"))
 
     async def books() -> tuple:
         balances = await _balances(client)

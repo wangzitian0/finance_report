@@ -11,16 +11,19 @@ from sqlalchemy.orm import selectinload
 
 from src.audit import JournalEntrySourceType
 from src.extraction import TransactionDirection
-from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
+from src.extraction.orm.layer2 import AtomicTransaction
 from src.ledger import AccountType
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import Direction, JournalEntry, JournalEntryStatus
 from src.portfolio import AssetNotFoundError, InvestmentTransactionType
-from src.portfolio.orm.portfolio import DividendIncome, InvestmentTransaction
-from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
+from src.portfolio.orm.portfolio import (
+    CostBasisMethod,
+    DividendIncome,
+    InvestmentTransaction,
+    ManagedPosition,
+)
 from src.pricing.orm.market_data import FxRate, StockPrice
 from src.routers import portfolio as portfolio_router
-from src.schemas.portfolio import HoldingResponse
 from tests._support.portfolio_fixtures import _make_atomic_position, _make_managed_position
 from tests.ledger._ledger_helpers import create_valid_posted_entry
 

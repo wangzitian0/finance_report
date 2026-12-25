@@ -13,8 +13,8 @@ from src.ledger import (
     initialize_opening_positions,
     list_opening_positions,
 )
-from src.ledger.orm.journal import JournalEntry
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
+from src.ledger.orm.journal import JournalEntry
 from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import make_account
 from tests.query_budget import capture_sql

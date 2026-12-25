@@ -25,11 +25,10 @@ from src.extraction import (
     StatementSourceType,
     TransactionDirection,
 )
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.deduplication import DeduplicationService, dual_write_layer2
 from src.extraction.extension.review_queue import create_entry_from_txn
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
-from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.ledger import (
@@ -40,16 +39,14 @@ from src.ledger import (
     JournalLineContribution,
     ResolvedJournalContribution,
 )
-from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.ledger.extension.anchored_posting import submit_system_journal_entry
+from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.platform import DomainError
-from src.portfolio.orm.portfolio import DividendIncome
+from src.portfolio.orm.portfolio import CostBasisMethod, DividendIncome, ManagedPosition, PositionStatus
 from src.pricing import ManualValuationBasis, ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource
-from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
+from src.pricing.orm.market_data_override import MarketDataOverride
 from src.reporting import (
-    PERSONAL_REPORT_PACKAGE_CONTRACT,
-    PERSONAL_REPORT_PACKAGE_NOTES,
     PackageAssembler,
     PackageDocumentVersionError,
     PackageSectionContribution,
@@ -71,11 +68,9 @@ from src.routers.reports import (
 )
 from src.schemas import (
     PersonalReportingFrameworkId,
-    PersonalReportPackageContractResponse,
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
     PersonalReportPackageGenerateRequest,
-    PersonalReportPackageNotesResponse,
     PersonalReportPackageTraceabilityResponse,
 )
 from tests.factories import AccountFactory, AtomicTransactionFactory, UserFactory
@@ -210,7 +205,7 @@ def test_package_contract_and_notes():
         notes["source-confidence-review"]["owner_domain"],
         notes["basis-of-preparation"]["source_state"],
         notes["valuation-basis"]["source_state"],
-    ) == ("reporting", "pricing", "portfolio", "reconciliation", "package_contract", "manual_valuation_snapshots")
+    ) == ("reporting", "pricing", "portfolio", "book", "package_contract", "manual_valuation_snapshots")
 
 
 @pytest.mark.parametrize(
@@ -528,8 +523,7 @@ async def test_extraction_disposition_7_frozen_package_persists_trace_bound_poli
         == f"v{policy.schema_version}|{policy.policy_version}|{policy.mode}|machine:{policy.machine_confidence_threshold}|pnl:{policy.pnl_effect_confidence_threshold}|unknown:{policy.unknown_intent_outcome}|ambiguous:{policy.ambiguous_intent_outcome}|llm:{int(policy.live_llm_proposals_enabled)}|git:{policy.deployment_git_sha}"
     )
     assert note.source_state == "frozen_runtime_policy_snapshot" and all(
-        s in note.disclosure
-        for s in ("disposition-v1", "Machine authority threshold is 0.85", "P&L authority threshold is 0.85", "a" * 40)
+        s in note.disclosure for s in ("the person, whose word wins", "To Confirm", "The AI is off", "a" * 40)
     )
     monkeypatch.setattr(settings, "git_commit_sha", "b" * 40)
     reopened = await get_personal_report_package_snapshot(snapshot_id=snapshot.id, ctx=RequestContext(db, test_user.id))

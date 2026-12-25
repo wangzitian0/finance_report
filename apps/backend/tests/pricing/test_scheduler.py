@@ -22,7 +22,6 @@ def test_scheduler_has_no_forbidden_imports() -> None:
         "src.extraction",
         "src.ledger",
         "src.portfolio",
-        "src.reconciliation",
         "src.reporting",
         "src.services",
         "src.routers",

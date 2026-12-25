@@ -65,17 +65,7 @@ class ChatCitation(BaseModel):
     href: HrefStr
 
 
-class ChatActionChip(BaseModel):
-    """Action link chip surfaced in an advisor reply."""
-
-    kind: Annotated[str, Field(min_length=1, max_length=80)]
-    label: Annotated[str, Field(min_length=1, max_length=80)]
-    href: HrefStr
-    count: Annotated[int, Field(ge=0)] | None = None
-
-
 class ChatResponseMetadata(BaseModel):
     """Grounding metadata envelope attached to an advisor stream or message."""
 
     citations: list[ChatCitation] = default_list()
-    actions: list[ChatActionChip] = default_list()

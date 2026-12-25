@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from decimal import Decimal
-from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import fitz
 import pytest_asyncio
@@ -16,31 +15,23 @@ from pydantic_ai import BinaryContent, ImageUrl
 
 from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.audit.money import Money
+from src.book import ask_payers
+from src.composition import compose_statement_posting_dependencies
 from src.config import settings
 from src.database import create_session_maker_from_db
 from src.extraction import (
     BankStatementStatus,
     ParseJob,
     ReviewedStatementEnvelopeCommand,
-    TransactionDirection,
     confirm_reviewed_statement_envelope,
     extraction_trace_policy_registry,
     wait_for_parse_tasks,
 )
-from src.extraction.orm.statement_summary import StatementSummary
-from src.reconciliation import ClassificationStatus, RuleType
-from src.reconciliation.extension import transaction_classification
-from src.extraction.extension.statement_posting import auto_create_posted_entries_for_statement
-from src.extraction.extension.statement_validation import (
-    approve_statement_with_transactions,
-    resolve_statement_transactions,
-)
-from src.reconciliation.extension.transaction_classification import CategoryProposal
-from src.extraction.orm.layer2 import AtomicTransaction
-from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
+from src.extraction.extension.statement_validation import resolve_statement_transactions
+from src.extraction.extension.statement_workflow import approve_statement_workflow
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
+from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
-    AccountType,
     Entry,
     post_entry,
 )
@@ -48,109 +39,7 @@ from src.ledger.orm.account import Account
 from src.runtime import StorageService
 from tests._support.fake_llm import install_fake_model
 from tests._support.trusted_year import TRUSTED_YEAR_SCENARIO
-from tests.factories import AccountFactory
-from tests.statement_ingestion import execute_statement_ingestion, posting_dependencies, run_for
-
-
-async def attach_reviewed_corpus_semantics(db, user_id, transactions: list[AtomicTransaction]) -> None:
-    if not transactions:
-        return
-    currency, base_date, suffix = transactions[0].currency, min(t.txn_date for t in transactions), uuid4()
-    rules = {}
-    for direction, acc_type, cat in (
-        (TransactionDirection.IN, AccountType.INCOME, "CORPUS_REVIEWED_INCOME"),
-        (TransactionDirection.OUT, AccountType.EXPENSE, "CORPUS_REVIEWED_EXPENSE"),
-    ):
-        acc = await AccountFactory.create_async(
-            db, user_id=user_id, name=f"{acc_type.value.title()} - Corpus Reviewed", type=acc_type, currency=currency
-        )
-        rules[direction] = ClassificationRule(
-            user_id=user_id,
-            created_by=user_id,
-            version_number=1,
-            effective_date=base_date,
-            is_active=False,
-            rule_name=f"corpus-{direction.value}-{suffix}",
-            rule_type=RuleType.ML_MODEL,
-            rule_config={},
-            tag_mappings={"category": cat, "rationale": "corpus reviewer confirmation"},
-            default_account_id=acc.id,
-        )
-    db.add_all(rules.values())
-    await db.flush()
-    db.add_all(
-        [
-            TransactionClassification(
-                atomic_txn_id=t.id,
-                rule_version_id=rules[t.direction].id,
-                account_id=rules[t.direction].default_account_id,
-                tags={
-                    "category": "CORPUS_REVIEWED_INCOME"
-                    if t.direction is TransactionDirection.IN
-                    else "CORPUS_REVIEWED_EXPENSE",
-                    "rationale": "corpus reviewer confirmation",
-                    "accepted_by_user": True,
-                },
-                confidence_score=100,
-                status=ClassificationStatus.APPLIED,
-            )
-            for t in transactions
-        ]
-    )
-    await db.commit()
-
-
-async def attach_dispositions(db, user_id, transactions) -> None:
-    from sqlalchemy import select
-
-    specs = {
-        "Loan principal payment": ("Liability - Loan Principal", AccountType.LIABILITY, "loan_principal", None),
-        "Interest": ("Income - Interest", AccountType.INCOME, None, "INTEREST"),
-        "Salary credit": ("Income - Salary", AccountType.INCOME, None, "SALARY"),
-    }
-    for txn in transactions:
-        name, acc_type, intent, cat = specs[txn.description]
-        counter = (
-            await db.execute(select(Account).where(Account.user_id == user_id, Account.name == name))
-        ).scalar_one_or_none()
-        if counter is None:
-            counter = Account(
-                user_id=user_id,
-                name=name,
-                code={AccountType.LIABILITY: "2101", AccountType.INCOME: "4102" if cat == "INTEREST" else "4101"}[
-                    acc_type
-                ],
-                type=acc_type,
-                currency=txn.currency,
-            )
-            db.add(counter)
-            await db.flush()
-        tags = {k: v for k, v in (("intent", intent), ("category", cat)) if v is not None}
-        rule = ClassificationRule(
-            user_id=user_id,
-            version_number=1,
-            effective_date=txn.txn_date,
-            rule_name=f"Reviewed {txn.id}",
-            rule_type=RuleType.ML_MODEL,
-            rule_config={},
-            tag_mappings=tags,
-            default_account_id=counter.id,
-            is_active=False,
-            created_by=user_id,
-        )
-        db.add(rule)
-        await db.flush()
-        db.add(
-            TransactionClassification(
-                atomic_txn_id=txn.id,
-                rule_version_id=rule.id,
-                account_id=counter.id,
-                tags={**tags, "accepted_by_user": True},
-                confidence_score=100,
-                status=ClassificationStatus.APPLIED,
-            )
-        )
-    await db.flush()
+from tests.statement_ingestion import execute_statement_ingestion, run_for
 
 
 def _bank_csv() -> bytes:
@@ -160,10 +49,6 @@ def _bank_csv() -> bytes:
         b"SGD,2026-06-10,Rent debit,1000.00,\n"
         b"SGD,2026-06-15,Buy security,1000.00,\n"
     )
-
-
-async def _async_set(val):
-    return val
 
 
 async def ingest_reviewed_bank_statement(db, *, user_id, bank: Account, securities_id) -> None:
@@ -243,17 +128,8 @@ async def ingest_reviewed_bank_statement(db, *, user_id, bank: Account, securiti
         ),
         trace_emitter=TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())),
     )
-    approved, approved_txns = await approve_statement_with_transactions(db, statement.id, user_id)
-    outcome = await auto_create_posted_entries_for_statement(
-        db,
-        approved,
-        user_id,
-        dependencies=replace(
-            posting_dependencies(), transfer_exclusions=lambda _db, ids: _async_set({inv_txn.id} & set(ids))
-        ),
-        transactions=approved_txns,
-    )
-    assert (outcome.review_reasons, outcome.created_count) == ((), 2)
+    await ask_payers(create_session_maker_from_db(db), user_id)
+    await approve_statement_workflow(db, statement.id, user_id, dependencies=compose_statement_posting_dependencies())
 
 
 async def stream_body(response) -> str:
@@ -308,7 +184,6 @@ async def uploaded_pdf(client, db, test_user, monkeypatch):
         ("ai_api_key", "controlled-provider"),
         ("ai_provider", "zai"),
         ("enable_ai_classification", True),
-        ("statement_disposition_mode", "enforce"),
     ):
         monkeypatch.setattr(settings, attr, val)
     reading = json.dumps(
@@ -350,20 +225,6 @@ async def uploaded_pdf(client, db, test_user, monkeypatch):
         return json.dumps([{"index": row["index"], "category": payers[row["text"]]} for row in asked])
 
     sent = install_fake_model(monkeypatch, reply)
-    monkeypatch.setattr(
-        transaction_classification,
-        "propose_categories",
-        AsyncMock(
-            side_effect=lambda txns, _p: [
-                CategoryProposal(
-                    category={"Salary": "SALARY", "Grocery purchase": "GROCERIES"}[t.description],
-                    confidence=99,
-                    reason="Generated proposal",
-                )
-                for t in txns
-            ]
-        ),
-    )
     content = generated_bank_pdf()
     StorageService._checked_buckets.clear()
     try:

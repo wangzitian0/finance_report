@@ -5,12 +5,12 @@ The rows are written at the previous revision, as production holds them, and the
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 import os
-from pathlib import Path
 import subprocess
 import sys
 import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 import pytest_asyncio

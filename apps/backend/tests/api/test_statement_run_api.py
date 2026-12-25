@@ -24,11 +24,11 @@ from src.extraction import (
     hints_apply_to_file_type,
     list_runs,
 )
-from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension import statement_pipeline
 from src.extraction.extension.prompts.hints import run_prompt_digest
 from src.extraction.extension.prompts.statement import PARSING_PROMPT_TEMPLATE_VERSION
 from src.extraction.orm.statement_run import StatementRun
+from src.extraction.orm.statement_summary import StatementSummary
 from src.main import app
 from src.runtime import StorageError
 from tests.api._statement_router_fixtures import (
@@ -536,6 +536,7 @@ async def test_statement_api_exposes_issue_codes_and_typed_approval_error_ids(cl
     """GET statement/review/runs expose issue_codes & diagnostics; approval blockers emit typed error_id."""
     from datetime import date
     from decimal import Decimal
+
     from src.extraction.base.source_vocabulary import Stage1Status
 
     stmt = await _statement(db, test_user, status=BankStatementStatus.PARSED)
@@ -588,20 +589,6 @@ async def test_statement_api_exposes_issue_codes_and_typed_approval_error_ids(cl
     )
     runs_items = (await client.get(f"/statements/{stmt.id}/runs")).json()["items"]
     assert runs_items[0]["diagnostics"] == diag
-
-    # Economic review conflict uses error_id == "economic_disposition_required"
-    from src.extraction import StatementPostingOutcome, StatementPostingStatus, posting_count_or_conflict
-    from src.platform import ConflictError
-
-    with pytest.raises(ConflictError) as conflict_exc:
-        posting_count_or_conflict(
-            StatementPostingOutcome(
-                status=StatementPostingStatus.REVIEW_REQUIRED,
-                created_count=0,
-                review_reasons=("intent_missing",),
-            )
-        )
-    assert conflict_exc.value.error_id == "economic_disposition_required"
 
 
 async def test_run_hints_target_pages_persists_without_altering_empty_digest(

@@ -23,13 +23,13 @@ from src.extraction import (
     create_run,
     finish_run,
 )
-from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension.reviewed_statement_envelope import (
     ReviewedStatementEnvelopeConflict,
     current_reviewed_statement_envelope,
     persist_statement_extraction_result,
 )
 from src.extraction.orm.statement_run import StatementRun
+from src.extraction.orm.statement_summary import StatementSummary
 from tests.extraction._envelope_helpers import _command, _confirm, _seed_statement_source_and_account
 
 pytestmark = pytest.mark.asyncio

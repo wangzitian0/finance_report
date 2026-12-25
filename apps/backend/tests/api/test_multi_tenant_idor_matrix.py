@@ -6,7 +6,6 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
-from decimal import Decimal
 from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient
@@ -14,9 +13,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
-from src.extraction import BankStatementStatus, EconomicIntent, TransactionDirection
-from src.extraction.orm.statement_summary import StatementSummary
+from src.extraction import BankStatementStatus
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope
+from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import create_access_token
 from src.identity.extension.sql import User
 from src.ledger import (
@@ -30,19 +29,15 @@ from src.portfolio import CostBasisMethod
 from src.portfolio.orm.portfolio import DividendIncome, ManagedPosition
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data_override import MarketDataOverride
-from src.reconciliation import CheckStatus, CheckType, ReconciliationStatus
-from src.reconciliation.orm.consistency_check import ConsistencyCheck
-from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from src.workflow.base.types import WorkflowEventFamily, WorkflowEventSeverity, WorkflowEventStatus
 from src.workflow.orm.models import WorkflowEvent
 from tests.factories import (
     AccountFactory,
-    AtomicTransactionFactory,
-    ReconciliationMatchFactory,
     StatementSummaryFactory,
     UploadedDocumentFactory,
     UserFactory,
 )
+from tests.integration.test_user_case_journeys import _bank_csv, _upload
 
 EXEMPT_PARAMETERIZED_OPERATIONS: frozenset[tuple[str, str]] = frozenset()
 
@@ -243,35 +238,18 @@ async def _verify_statements(
     assert env_count == 0
 
 
-async def _verify_chat_reconciliation_snapshots_and_workflow(
+async def _verify_chat_snapshots_and_workflow(
     tested_ops: set[tuple[str, str]],
     client: AsyncClient,
     attacker: AsyncClient,
     db: AsyncSession,
     victim_id: UUID,
-    victim_expense_id: UUID,
-) -> UUID:
+) -> None:
     session = ChatSession(user_id=victim_id, title="Private Chat", status=ChatSessionStatus.ACTIVE)
     db.add(session)
     await db.flush()
     db.add(ChatMessage(session_id=session.id, role=ChatMessageRole.USER, content="Secret question"))
 
-    bank = await AccountFactory.create_async(db, user_id=victim_id, name="Victim Custody", currency="SGD")
-    txn = await AtomicTransactionFactory.create_async(
-        db, user_id=victim_id, description="Victim Txn", amount=Decimal("25.00"), direction=TransactionDirection.OUT
-    )
-    match = await ReconciliationMatchFactory.create_async(
-        db, atomic_txn_id=txn.id, journal_entry_ids=[], status=ReconciliationStatus.PENDING_REVIEW, match_score=85
-    )
-    check = ConsistencyCheck(
-        user_id=victim_id,
-        check_type=CheckType.ANOMALY,
-        status=CheckStatus.PENDING,
-        related_txn_ids=[str(txn.id)],
-        details={"reason": "victim anomaly"},
-        severity="high",
-    )
-    db.add(check)
     event = WorkflowEvent(
         user_id=victim_id,
         family=WorkflowEventFamily.REVIEW_REQUIRED,
@@ -286,14 +264,7 @@ async def _verify_chat_reconciliation_snapshots_and_workflow(
     )
     db.add(event)
     await db.commit()
-    session_id, bank_id, txn_id, match_id, check_id, event_id = (
-        session.id,
-        bank.id,
-        txn.id,
-        match.id,
-        check.id,
-        event.id,
-    )
+    session_id, event_id = session.id, event.id
 
     snap_resp = await client.post("/reports/package/snapshots", json={"framework_id": "personal_us_gaap_like"})
     assert snap_resp.status_code == 200, snap_resp.text
@@ -305,57 +276,6 @@ async def _verify_chat_reconciliation_snapshots_and_workflow(
     assert (
         await _attack(tested_ops, attacker, "DELETE", "/chat/sessions/{session_id}", f"/chat/sessions/{session_id}")
     ).status_code == 404
-
-    assert (
-        await _attack(
-            tested_ops,
-            attacker,
-            "PATCH",
-            "/reconciliation/matches/{match_id}",
-            f"/reconciliation/matches/{match_id}",
-            json={"action": "accept"},
-        )
-    ).status_code == 404
-    batch = await attacker.post("/reconciliation/matches", json={"action": "accept", "match_ids": [str(match_id)]})
-    assert batch.status_code == 200 and batch.json()["approved_count"] == 0
-    assert (
-        await _attack(
-            tested_ops,
-            attacker,
-            "GET",
-            "/reconciliation/transactions/{txn_id}/anomalies",
-            f"/reconciliation/transactions/{txn_id}/anomalies",
-        )
-    ).status_code == 404
-    assert (
-        await _attack(
-            tested_ops,
-            attacker,
-            "POST",
-            "/reconciliation/consistency-checks/{check_id}/resolutions",
-            f"/reconciliation/consistency-checks/{check_id}/resolutions",
-            json={"action": "approve", "note": "hijack"},
-        )
-    ).status_code == 404
-    assert (
-        await _attack(
-            tested_ops,
-            attacker,
-            "POST",
-            "/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
-            f"/reconciliation/unmatched/{txn_id}/reviewed-dispositions",
-            json={
-                "intent": EconomicIntent.EXPENSE.value,
-                "counter_account_id": str(victim_expense_id),
-                "rationale": "cross-tenant disposition",
-            },
-        )
-    ).status_code == 404
-    adj = await attacker.post(
-        "/reconciliation/adjustments",
-        json={"account_id": str(bank_id), "bank_balance": "500.03", "book_balance": "500.00"},
-    )
-    assert adj.status_code == 404
 
     snaps_list = await attacker.get("/reports/package/snapshots")
     assert snaps_list.status_code == 200 and snaps_list.json() == []
@@ -395,15 +315,9 @@ async def _verify_chat_reconciliation_snapshots_and_workflow(
 
     db.expire_all()
     chat_row = (await db.execute(select(ChatSession).where(ChatSession.id == session_id))).scalar_one()
-    match_row = (await db.execute(select(ReconciliationMatch).where(ReconciliationMatch.id == match_id))).scalar_one()
-    check_row = (await db.execute(select(ConsistencyCheck).where(ConsistencyCheck.id == check_id))).scalar_one()
     event_row = (await db.execute(select(WorkflowEvent).where(WorkflowEvent.id == event_id))).scalar_one()
     assert chat_row.status == ChatSessionStatus.ACTIVE
-    assert match_row.status == ReconciliationStatus.PENDING_REVIEW
-    assert check_row.status == CheckStatus.PENDING
-    assert check_row.resolved_at is None
     assert event_row.status == WorkflowEventStatus.UNREAD
-    return session_id
 
 
 async def _verify_portfolio_routes(
@@ -498,36 +412,25 @@ async def test_openapi_parameterized_idor_matrix_covers_all_routes(
 ) -> None:
     """Every parameterized OpenAPI route must deny cross-tenant read/write and keep DB state intact."""
     victim_id = test_user.id
-    victim_expense = await AccountFactory.create_async(
-        db, user_id=victim_id, name="Victim Expense", type=AccountType.EXPENSE, currency="SGD"
-    )
-    victim_expense_id = victim_expense.id
-    await db.commit()
-
     tested_ops: set[tuple[str, str]] = set()
     async with _attacker_client(db, test_database_url) as (attacker, _attacker_user):
         victim_bank_id = await _verify_accounts_and_journal(tested_ops, client, attacker, db, victim_id)
         await _verify_statements(tested_ops, attacker, db, victim_id, victim_bank_id)
-        await _verify_chat_reconciliation_snapshots_and_workflow(
-            tested_ops, client, attacker, db, victim_id, victim_expense_id
-        )
+        await _verify_chat_snapshots_and_workflow(tested_ops, client, attacker, db, victim_id)
         await _verify_portfolio_routes(tested_ops, client, attacker, db, victim_id)
 
     openapi_param_ops = _parameterized_openapi_operations()
     missing = openapi_param_ops - EXEMPT_PARAMETERIZED_OPERATIONS - tested_ops
     assert not missing, f"Untested parameterized OpenAPI operations in IDOR matrix: {sorted(missing)}"
-    assert len(openapi_param_ops) >= 29
+    assert len(openapi_param_ops) >= 25
 
 
 async def test_foreign_body_id_mutations_denied_across_users(
     client: AsyncClient, db: AsyncSession, test_user: User, test_database_url: str
 ) -> None:
-    """Body-referenced foreign session, account, valuation target, disposition counter-account, and asset IDs must fail."""
+    """Body-referenced foreign session, account, valuation target, book event, and asset IDs must fail."""
     victim_bank = await AccountFactory.create_async(
         db, user_id=test_user.id, name="Victim Body Bank", type=AccountType.ASSET, currency="SGD"
-    )
-    victim_expense = await AccountFactory.create_async(
-        db, user_id=test_user.id, name="Victim Body Expense", type=AccountType.EXPENSE, currency="SGD"
     )
     victim_session = ChatSession(user_id=test_user.id, title="Victim Body Chat", status=ChatSessionStatus.ACTIVE)
     db.add(victim_session)
@@ -550,17 +453,15 @@ async def test_foreign_body_id_mutations_denied_across_users(
         },
     )
     assert trade_resp.status_code == 201
+    export = _bank_csv("2026-01-01", "2026-01-31", "100.00", "60.00", [("2026-01-05", "XK 4471", "40.00", "")])
+    statement = await _upload(client, "victim.csv", export, "DBS", account_id=str(victim_bank.id))
+    [row] = (await client.get("/book/rows", params={"statement_id": statement})).json()["items"]
+    event_id = row["event_id"]
+    assert event_id is not None
 
     async with _attacker_client(db, test_database_url) as (attacker, attacker_user):
         attacker_expense = await AccountFactory.create_async(
             db, user_id=attacker_user.id, name="Attacker Expense", type=AccountType.EXPENSE, currency="SGD"
-        )
-        attacker_txn = await AtomicTransactionFactory.create_async(
-            db,
-            user_id=attacker_user.id,
-            description="Attacker Txn",
-            amount=Decimal("40.00"),
-            direction=TransactionDirection.OUT,
         )
         await db.commit()
 
@@ -649,17 +550,13 @@ async def test_foreign_body_id_mutations_denied_across_users(
         assert ovr_body["results"][0]["success"] is False
         assert "not found for user" in ovr_body["results"][0]["message"].lower()
 
-        # 5. Foreign counter_account_id on attacker's own unmatched transaction disposition
-        disp_resp = await attacker.post(
-            f"/reconciliation/unmatched/{attacker_txn.id}/reviewed-dispositions",
-            json={
-                "intent": EconomicIntent.EXPENSE.value,
-                "counter_account_id": str(victim_expense.id),
-                "rationale": "Foreign counter account",
-            },
-        )
-        assert disp_resp.status_code in {400, 404}
+        # 5. PUT /book/judgements that names a movement of the victim
+        assert (await attacker.get("/book/rows", params={"statement_id": statement})).json()["items"] == []
+        said = await attacker.put("/book/judgements", json={"about": f"event {event_id}", "category": "DINING"})
+        assert said.status_code == 404, said.text
 
+    [row] = (await client.get("/book/rows", params={"statement_id": statement})).json()["items"]
+    assert (row["category"], row["by_person"]) == ("TO_CONFIRM", False)
     db.expire_all()
     msg_count = await db.scalar(select(func.count(ChatMessage.id)).where(ChatMessage.session_id == victim_session_id))
     assert msg_count == 1

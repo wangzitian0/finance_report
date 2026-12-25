@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from httpx import AsyncClient
 import pytest
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import AccountNature, AccountType, get_or_create_processing_account

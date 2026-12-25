@@ -4,10 +4,11 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
+import pytest
+
 from src.extraction import TransactionDirection
 from src.extraction.base.validation import BALANCE_TOLERANCE, evaluate_statement_balance
 from src.extraction.extension.deduplication import DeduplicationService
-import pytest
 
 pytestmark = pytest.mark.no_db
 

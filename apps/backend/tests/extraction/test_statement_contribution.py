@@ -8,7 +8,6 @@ import pytest
 
 from src.audit import SqlTraceRecordRepository, TraceDecisionRef, TraceEmitter, VersionedTraceRef
 from src.extraction import BankStatementStatus, DocumentType
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.base.contribution import ResolvedStatementContribution
 from src.extraction.base.result import (
     ExtractedPositionFact,
@@ -27,6 +26,7 @@ from src.extraction.extension.reviewed_statement_envelope import (
     persist_statement_extraction_result,
 )
 from src.extraction.extension.statement_contribution import list_statement_contributions, resolve_statement_contribution
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType
 from tests.extraction._statement_run_helpers import make_account

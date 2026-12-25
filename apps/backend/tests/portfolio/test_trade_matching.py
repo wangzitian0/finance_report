@@ -10,16 +10,13 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import JournalEntrySourceType
-from src.extraction import TransactionDirection
-from src.ledger import AccountType, JournalEntryStatus
+from src.ledger import AccountType
 from src.portfolio.extension.trade_matching import (
-    has_matching_posted_investment_trade,
     import_payload_brokerage_positions,
     known_user_asset_identifiers,
 )
-from src.portfolio.orm.portfolio import InvestmentTransaction, InvestmentTransactionType, ManagedPosition
-from tests.factories import AccountFactory, JournalEntryFactory, UserFactory
+from src.portfolio.orm.portfolio import ManagedPosition
+from tests.factories import AccountFactory, UserFactory
 
 
 async def test_known_user_asset_identifiers_filters_owned_assets(
@@ -69,159 +66,6 @@ async def test_known_user_asset_identifiers_filters_owned_assets(
     await db.flush()
 
     assert await known_user_asset_identifiers(db, test_user.id, ["AAPL", "NVDA", "GOOG"]) == {"AAPL"}
-
-
-async def test_has_matching_posted_investment_trade_respects_status_direction_and_tenant(
-    db: AsyncSession,
-    test_user,
-) -> None:
-    other_user = await UserFactory.create_async(db, email=f"trade-match-other-{uuid4()}@example.invalid")
-    trade_date = date(2026, 2, 10)
-    posted_buy, _, _ = await JournalEntryFactory.create_balanced_async(
-        db,
-        test_user.id,
-        entry_date=trade_date,
-        amount=Decimal("1000.00"),
-        source_type=JournalEntrySourceType.MANUAL,
-        status=JournalEntryStatus.POSTED,
-    )
-    reconciled_sell, _, _ = await JournalEntryFactory.create_balanced_async(
-        db,
-        test_user.id,
-        entry_date=trade_date,
-        amount=Decimal("750.00"),
-        source_type=JournalEntrySourceType.MANUAL,
-        status=JournalEntryStatus.RECONCILED,
-    )
-    draft_buy, _, _ = await JournalEntryFactory.create_balanced_async(
-        db,
-        test_user.id,
-        entry_date=trade_date,
-        amount=Decimal("500.00"),
-        source_type=JournalEntrySourceType.MANUAL,
-        status=JournalEntryStatus.DRAFT,
-    )
-    other_posted, _, _ = await JournalEntryFactory.create_balanced_async(
-        db,
-        other_user.id,
-        entry_date=trade_date,
-        amount=Decimal("300.00"),
-        source_type=JournalEntrySourceType.MANUAL,
-        status=JournalEntryStatus.POSTED,
-    )
-
-    db.add_all(
-        [
-            InvestmentTransaction(
-                user_id=test_user.id,
-                journal_entry_id=posted_buy.id,
-                transaction_date=trade_date,
-                transaction_type=InvestmentTransactionType.BUY,
-                asset_identifier="AAPL",
-                quantity=Decimal("10"),
-                unit_price=Decimal("100"),
-                gross_amount=Decimal("1000.00"),
-                currency="USD",
-                cost_basis=Decimal("1000.00"),
-            ),
-            InvestmentTransaction(
-                user_id=test_user.id,
-                journal_entry_id=reconciled_sell.id,
-                transaction_date=trade_date,
-                transaction_type=InvestmentTransactionType.SELL,
-                asset_identifier="MSFT",
-                quantity=Decimal("5"),
-                unit_price=Decimal("150"),
-                gross_amount=Decimal("750.00"),
-                currency="USD",
-                cost_basis=Decimal("700.00"),
-            ),
-            InvestmentTransaction(
-                user_id=test_user.id,
-                journal_entry_id=draft_buy.id,
-                transaction_date=trade_date,
-                transaction_type=InvestmentTransactionType.BUY,
-                asset_identifier="VOO",
-                quantity=Decimal("1"),
-                unit_price=Decimal("500"),
-                gross_amount=Decimal("500.00"),
-                currency="USD",
-                cost_basis=Decimal("500.00"),
-            ),
-            InvestmentTransaction(
-                user_id=other_user.id,
-                journal_entry_id=other_posted.id,
-                transaction_date=trade_date,
-                transaction_type=InvestmentTransactionType.BUY,
-                asset_identifier="QQQ",
-                quantity=Decimal("1"),
-                unit_price=Decimal("300"),
-                gross_amount=Decimal("300.00"),
-                currency="USD",
-                cost_basis=Decimal("300.00"),
-            ),
-        ]
-    )
-    await db.flush()
-
-    assert (
-        await has_matching_posted_investment_trade(
-            db,
-            test_user.id,
-            txn_date=trade_date,
-            currency="USD",
-            direction=TransactionDirection.OUT,
-            amount=Decimal("1000.00"),
-        )
-        is True
-    )
-    assert (
-        await has_matching_posted_investment_trade(
-            db,
-            test_user.id,
-            txn_date=trade_date,
-            currency="USD",
-            direction=TransactionDirection.IN,
-            amount=Decimal("750.00"),
-        )
-        is True
-    )
-    # Wrong direction must not match BUY vs IN
-    assert (
-        await has_matching_posted_investment_trade(
-            db,
-            test_user.id,
-            txn_date=trade_date,
-            currency="USD",
-            direction=TransactionDirection.IN,
-            amount=Decimal("1000.00"),
-        )
-        is False
-    )
-    # DRAFT entry must not match
-    assert (
-        await has_matching_posted_investment_trade(
-            db,
-            test_user.id,
-            txn_date=trade_date,
-            currency="USD",
-            direction=TransactionDirection.OUT,
-            amount=Decimal("500.00"),
-        )
-        is False
-    )
-    # Other user's POSTED entry must not match
-    assert (
-        await has_matching_posted_investment_trade(
-            db,
-            test_user.id,
-            txn_date=trade_date,
-            currency="USD",
-            direction=TransactionDirection.OUT,
-            amount=Decimal("300.00"),
-        )
-        is False
-    )
 
 
 @pytest.mark.no_db

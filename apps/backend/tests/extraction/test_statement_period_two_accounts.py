@@ -12,6 +12,7 @@ import pytest
 from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import select
+
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.composition import compose_statement_posting_dependencies
 from src.database import create_session_maker_from_db
@@ -32,14 +33,12 @@ from src.extraction.base.result import (
 )
 from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
 from src.extraction.extension.statement_workflow import approve_statement_workflow
-from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import STAGE1_CONFLICT_RESOLUTION_META_KEY, StatementSummary
 from src.identity import create_access_token
-from src.ledger import AccountType, JournalEntryStatus
+from src.ledger import JournalEntryStatus
 from src.ledger.orm.journal import JournalEntry
 from src.platform import ConflictError, ValidationFailedError
 from tests.api._statement_router_fixtures import (
-    add_reviewed_disposition_rule,
     add_statement,
     add_txn,
     approve_reviewed,
@@ -141,9 +140,6 @@ async def test_same_month_on_a_second_account_needs_review_before_it_posts(clien
     csv_month = await _month_on_account(
         db, test_user.id, "hash_2917_csv", "DBS From CSV", suffix=" REF 7781", last4="5678"
     )
-    await add_reviewed_disposition_rule(
-        db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
-    )
     await db.commit()
 
     first = await approve_reviewed(client, pdf_month.id)
@@ -182,9 +178,6 @@ async def test_two_matching_rows_of_another_account_do_not_block(client: AsyncCl
         for txn_date, amount in (*ROWS[:2], (date(2025, 1, 25), "5.00"))
     ]
     await _keep_reading(db, statement, transactions)
-    await add_reviewed_disposition_rule(
-        db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
-    )
     await db.commit()
 
     assert (await approve_reviewed(client, pdf_month.id)).status_code == status.HTTP_200_OK
@@ -278,9 +271,6 @@ async def test_a_quarter_after_an_approved_month_needs_review_before_it_posts(cl
         await add_txn(
             db, quarter, txn_date=txn_date, description="PAYNOW GROCER", amount=Decimal(amount), direction="OUT"
         )
-    await add_reviewed_disposition_rule(
-        db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
-    )
     await db.commit()
 
     assert (await approve_reviewed(client, month.id)).status_code == status.HTTP_200_OK
@@ -295,9 +285,6 @@ async def test_a_confirmation_does_not_cover_a_statement_approved_after_it(clien
     pdf_month = await _month_on_account(db, test_user.id, "hash_2917_late_a", "DBS Late PDF", suffix="", last4="1234")
     csv_month = await _month_on_account(
         db, test_user.id, "hash_2917_late_b", "DBS Late CSV", suffix=" REF 7781", last4="5678"
-    )
-    await add_reviewed_disposition_rule(
-        db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
     )
     await db.commit()
 
@@ -449,9 +436,6 @@ async def test_concurrent_cross_account_approvals_serialize_on_user_advisory_loc
     s1 = await _month_on_account(db, user_id, "hash_2966_conc_a", "Concurrent Acct A", suffix="", last4="3301")
     s2 = await _month_on_account(db, user_id, "hash_2966_conc_b", "Concurrent Acct B", suffix="", last4="3302")
     s1_id, s2_id = s1.id, s2.id
-    await add_reviewed_disposition_rule(
-        db, user_id=user_id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
-    )
     await db.commit()
 
     maker = create_session_maker_from_db(db)

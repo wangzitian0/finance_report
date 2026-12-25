@@ -25,7 +25,6 @@ from src.ledger import (
     verify_accounting_equation,
     void_journal_entry,
 )
-from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
 from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import (

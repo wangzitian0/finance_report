@@ -7,12 +7,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction import BankStatementStatus
-from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.orm.layer1 import DocumentStatus, DocumentType, UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.ledger import AccountType
-from src.reconciliation.data.stats import ReconciliationStats
 from src.reporting import QualityGrade
 from src.reporting.base.diagnostics import EquationDiagnosticCategory, EquationDiagnosticResult
 from src.reporting.extension.data_quality_service import _shift_months, compute_personal_data_quality
@@ -100,7 +99,7 @@ async def test_compute_personal_data_quality_clean_and_defaults_to_base_currency
         for inv in (
             res.equation_invariant,
             res.temporal_continuity_invariant,
-            res.reconciliation_purity_invariant,
+            res.category_invariant,
             res.lineage_anchors_invariant,
         )
     )
@@ -210,88 +209,11 @@ async def test_compute_personal_data_quality_ledger_entries_without_statements_i
         i.is_healthy
         for i in (
             res_no_stmt.temporal_continuity_invariant,
-            res_no_stmt.reconciliation_purity_invariant,
+            res_no_stmt.category_invariant,
             res_no_stmt.lineage_anchors_invariant,
         )
     )
     assert any(a.action_type == "UPLOAD_STATEMENT" for a in res_no_stmt.action_items)
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize(
-    ("stats", "expected_score", "expected_delta", "action_id", "action_url", "title_substr"),
-    [
-        (
-            ReconciliationStats(
-                total_transactions=12,
-                matched_transactions=8,
-                unmatched_transactions=4,
-                pending_review=0,
-                auto_accepted=0,
-                match_rate=0.66,
-            ),
-            73,
-            Decimal("4"),
-            "confirm_transactions",
-            "/audit",
-            None,
-        ),
-        (
-            ReconciliationStats(
-                total_transactions=20,
-                matched_transactions=15,
-                unmatched_transactions=2,
-                pending_review=3,
-                auto_accepted=0,
-                match_rate=0.75,
-            ),
-            None,
-            Decimal("3"),
-            None,
-            None,
-            "Confirm 3 Reconciliation Match",
-        ),
-        (
-            ReconciliationStats(
-                total_transactions=12,
-                matched_transactions=6,
-                unmatched_transactions=6,
-                pending_review=0,
-                auto_accepted=6,
-                match_rate=0.5,
-            ),
-            70,
-            Decimal("6"),
-            None,
-            None,
-            None,
-        ),
-    ],
-)
-@patch("src.reporting.extension.data_quality_service.get_reconciliation_stats")
-async def test_compute_personal_data_quality_reconciliation_stats(
-    mock_recon: AsyncMock,
-    db: AsyncSession,
-    test_user: User,
-    stats: ReconciliationStats,
-    expected_score: int | None,
-    expected_delta: Decimal,
-    action_id: str | None,
-    action_url: str | None,
-    title_substr: str | None,
-) -> None:
-    mock_recon.return_value = stats
-    res = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 10, 1), currency="SGD")
-    assert (res.reconciliation_purity_invariant.is_healthy, res.reconciliation_purity_invariant.delta) == (
-        False,
-        expected_delta,
-    )
-    if expected_score is not None:
-        assert res.score == expected_score
-    if action_id:
-        assert [a.action_url for a in res.action_items if a.id == action_id] == [action_url]
-    if title_substr:
-        assert title_substr in next(a for a in res.action_items if a.action_type == "RECONCILE_TRANSACTIONS").title
 
 
 async def test_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
@@ -357,7 +279,7 @@ async def test_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
     )
     await db.flush()
     res_pend = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 10, 31), currency="SGD")
-    assert (res_pend.reconciliation_purity_invariant.is_healthy, res_pend.reconciliation_purity_invariant.delta) == (
+    assert (res_pend.category_invariant.is_healthy, res_pend.category_invariant.delta) == (
         True,
         Decimal("0"),
     )

@@ -69,7 +69,6 @@ async def execute_classify_run(
     *,
     run_id: UUID,
     posting_dependencies: StatementPostingDependencies,
-    deadline_seconds: float = CLASSIFY_DEADLINE_SECONDS,
 ) -> None:
     """Claim and execute one classify run.
 
@@ -89,7 +88,7 @@ async def execute_classify_run(
         await _fail(session_maker, run_id, ClassifyFailure.FAILED)
         return
 
-    phase_deadline_at = time.monotonic() + deadline_seconds
+    phase_deadline_at = time.monotonic() + CLASSIFY_DEADLINE_SECONDS
     # A proven file is in the reports at once, as "to confirm". The answers of the model make it more right.
     if candidate:
         await _approve(session_maker, run_id, statement_id, user_id, posting_dependencies)
@@ -97,7 +96,7 @@ async def execute_classify_run(
     summary: dict = {}
     try:
         answered, failures = await asyncio.wait_for(
-            judge_new_payers(session_maker, user_id, posting_dependencies), deadline_seconds
+            judge_new_payers(session_maker, user_id, posting_dependencies), CLASSIFY_DEADLINE_SECONDS
         )
         if failures:
             summary = {"model_failures": dict(failures)}

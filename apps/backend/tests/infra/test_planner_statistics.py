@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from common.testing.db_isolation import get_test_db_name, sanitize_namespace
 from sqlalchemy import text
 from sqlalchemy.engine.url import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -18,7 +19,6 @@ from sqlalchemy.pool import AsyncAdaptedQueuePool, NullPool
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.identity.extension.sql import User
 from src.reporting import generate_cash_flow
-from common.testing.db_isolation import get_test_db_name, sanitize_namespace
 from tests.factories import seed_year_of_journal_entries
 
 YEAR_TABLES = ("accounts", "journal_entries", "journal_lines")

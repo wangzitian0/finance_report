@@ -1,9 +1,12 @@
 from __future__ import annotations
+
 from decimal import Decimal
 from pathlib import Path
+
 import pytest
 from httpx import AsyncClient
 from moto import mock_aws
+
 from src.config import settings
 from src.extraction import (
     BankStatementStatus,
@@ -13,8 +16,8 @@ from src.extraction import (
     list_runs,
     resolve_statement_transactions,
 )
-from src.extraction.orm.statement_summary import StatementSummary
 from src.extraction.extension import statement_pipeline
+from src.extraction.orm.statement_summary import StatementSummary
 from src.runtime import StorageService
 
 REPO_ROOT = Path(__file__).resolve().parents[4]

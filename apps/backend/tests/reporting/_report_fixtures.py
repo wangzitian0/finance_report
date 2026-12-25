@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
@@ -11,11 +12,8 @@ from uuid import UUID, uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType
+from src.book.extension import payers
 from src.config import settings
-from src.reconciliation import RuleType
-from src.reconciliation.extension import transaction_classification
-from src.reconciliation.extension.transaction_classification import CategoryProposal, TransactionCategory
-from src.reconciliation.orm.classification import ClassificationRule
 from src.ledger import (
     AccountNature,
     AccountType,
@@ -271,23 +269,18 @@ async def seed_ready_package_state(
     with_card: bool = False,
 ) -> tuple[Account, Account, Account]:
     from hashlib import sha256
+
     from src.extraction import BankStatementStatus
     from src.extraction.orm.statement_summary import StatementSummary
 
     monkeypatch.setattr(settings, "enable_ai_classification", True)
-    cats = {
-        "Salary credit": TransactionCategory.SALARY,
-        "Rent debit": TransactionCategory.HOUSING,
-        "Buy security": TransactionCategory.TRANSFER,
-    }
+    said = {"Salary credit": "SALARY", "Rent debit": "HOUSING", "Buy security": "TRANSFER"}
 
-    async def proposer(txns, _policy):
-        return [
-            CategoryProposal(category=cats[i.description].value, confidence=99, reason="readiness-fixture")
-            for i in txns
-        ]
+    async def answer(_site, _role, prompt: str, **_options) -> str:
+        asked = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
+        return json.dumps([{"index": row["index"], "category": said[row["text"]]} for row in asked])
 
-    monkeypatch.setattr(transaction_classification, "propose_categories", proposer)
+    monkeypatch.setattr(payers, "complete_text", answer)
     bank, securities, income = await seed_accounts(
         db, user_id, ("DBS", AccountType.ASSET), ("Securities", AccountType.ASSET), ("Salary", AccountType.INCOME)
     )

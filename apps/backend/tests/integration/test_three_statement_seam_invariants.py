@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.composition import compose_statement_posting_dependencies
 from src.extraction import (
-    BankStatementStatus,
     DispositionContext,
     DispositionPolicy,
     DispositionStatus,
@@ -25,15 +24,11 @@ from src.extraction import (
     TransactionDirection,
 )
 from src.extraction.base.caliber_reconciler import check_brokerage_positions, splice_targeted_page_rows
-from src.extraction.base.types import StatementPostingStatus
 from src.extraction.extension.source_lifecycle import retire_statement
-from src.extraction.extension.statement_posting import auto_create_posted_entries_for_statement
-from src.extraction.extension.statement_validation import approve_statement_with_transactions
-from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
+from src.extraction.orm.layer2 import AtomicPosition
 from src.ledger import (
     AccountType,
     Direction,
-    JournalEntryStatus,
     account_service,
     create_transfer_in_entry,
     create_transfer_out_entry,
@@ -45,19 +40,15 @@ from src.ledger import (
     verify_accounting_equation,
 )
 from src.ledger.extension.account_service import (
-    UNEXPLAINED_GAP_EQUITY_CODE,
     get_or_create_unexplained_gap_equity_account,
 )
 from src.ledger.extension.processing import get_unpaired_transfers, settle_fx_transfer_pair
 from src.ledger.orm.account import Account
-from src.ledger.orm.journal import JournalEntry
 from src.portfolio import InvestmentAccountingService, PortfolioService, PositionService, TradeAccounts, TradeOrder
 from src.portfolio.orm.portfolio import ManagedPosition
-from src.reconciliation import ClassificationStatus, RuleType
-from src.reconciliation.extension.auto_fill import auto_fill_default_statement_dispositions
-from src.reconciliation.extension.correction_service import lookup_exact_correction_priors
-from src.reconciliation.orm.classification import ClassificationRule, TransactionClassification
-from src.reconciliation.orm.correction import CorrectionLog
+from src.pricing import PricingError
+from src.pricing.extension.fx import get_exchange_rate
+from src.pricing.orm.market_data import FxRate
 from src.reporting import (
     PackageAssembler,
     PersonalReportingFrameworkId,
@@ -67,41 +58,24 @@ from src.reporting import (
     verify_three_statement_articulation,
 )
 from src.reporting.base.balance_sheet_calculator import absorb_translation_rounding
-from src.pricing import PricingError
-from src.pricing.extension.fx import get_exchange_rate
-from src.pricing.orm.market_data import FxRate
 from tests.api._statement_router_fixtures import add_txn, create_statement_with_bank
-from tests.factories import AccountFactory, AtomicTransactionFactory, UserFactory
+from tests.factories import AccountFactory, UserFactory
 from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
 from tests.reporting._report_fixtures import post_lines, seed_accounts
-from tests.statement_ingestion import posting_dependencies
 
 pytestmark = pytest.mark.integration
 
 
 @pytest.mark.uc("UC-27")
 @pytest.mark.known_invariant_gap(
-    "processing_not_cleared: 100.00 SGD is still in transit",
     "statement_unavailable: cash flow answered 400: No FX rate available for USD/SGD",
     "articulation: balance sheet is not balanced (delta 1350.00)",
-    reason="The journey ends with one transfer leg that no other leg pairs. It books a USD line with no market rate: "
-    "the cash flow refuses the period, and the balance sheet answers with the USD account as 0.00, unbalanced, with a warning",
+    reason="The journey books a USD line with no market rate: the cash flow refuses the period, and the balance sheet "
+    "answers with the USD account as 0.00, unbalanced, with a warning",
 )
 async def test_s1_unclassified_card_and_sequential_transfer_clearing(db: AsyncSession, test_user) -> None:
-    """S1/S2: UNCLASSIFIED auto-fill block, card LIABILITY, and ±2d FX clearing."""
+    """S1/S2: an unclassified proposal posts nothing, card LIABILITY, and ±2d FX clearing."""
     uid = test_user.id
-
-    rule = ClassificationRule(
-        user_id=uid,
-        created_by=uid,
-        rule_name=f"seam-s1-rule-{uuid4()}",
-        version_number=1,
-        effective_date=date(2026, 1, 1),
-        rule_type=RuleType.ML_MODEL,
-        rule_config={},
-    )
-    db.add(rule)
-    await db.flush()
 
     # (a) DispositionPolicy blocks UNCLASSIFIED/confidence=0 machine proposals, and non-PnL TRANSFER never leaks to Expense.
     zero_policy = DispositionPolicy(version="disposition-v1-accept-any-score", authoritative_threshold=Decimal("0"))
@@ -139,32 +113,6 @@ async def test_s1_unclassified_card_and_sequential_transfer_clearing(db: AsyncSe
             context=DispositionContext(counter_account_id=uuid4()),
         )
         assert dec.status is DispositionStatus.REVIEW and dec.command is None
-
-    stmt_uncls, _ = await create_statement_with_bank(db, uid, "seam_s1_uncls", closing="0.00", confidence=90)
-    txn_uncls = await add_txn(
-        db,
-        stmt_uncls,
-        txn_date=date(2026, 2, 12),
-        description="MYSTERY TRANSFER OUT",
-        amount=Decimal("100.00"),
-        direction="OUT",
-    )
-    db.add(
-        TransactionClassification(
-            atomic_txn_id=txn_uncls.id,
-            rule_version_id=rule.id,
-            account_id=None,
-            confidence_score=90,
-            status=ClassificationStatus.DRAFT,
-            tags={"category": "TRANSFER"},
-        )
-    )
-    await db.flush()
-    await auto_fill_default_statement_dispositions(db, stmt_uncls, uid)
-    is_before_card = await generate_income_statement(
-        db, uid, start_date=date(2026, 2, 1), end_date=date(2026, 2, 28), currency="SGD"
-    )
-    assert is_before_card["net_income"] == Decimal("0.00")
 
     # (b) Credit card LIABILITY statement increases Liabilities/Expenses, keeping Cash Asset = 0.00.
     card_liab = await AccountFactory.create_async(
@@ -393,12 +341,9 @@ async def test_s3_brokerage_custody_separation_and_point_in_time_holdings(db: As
     assert bs_sept["total_assets"] - bs_june["total_assets"] == Decimal("100.00")
 
 
-@pytest.mark.no_ledger_journey(reason="Parser arithmetic and correction lookup")
-async def test_s4_s5_noncontiguous_splicing_brokerage_arithmetic_and_correction_prior(
-    db: AsyncSession, test_user
-) -> None:
-    """S4/S5/Phase3: ascending non-contiguous page splicing, brokerage NAV arithmetic, and DB prior lookup."""
-    uid = test_user.id
+@pytest.mark.no_ledger_journey(reason="Parser arithmetic")
+async def test_s4_s5_noncontiguous_splicing_and_brokerage_arithmetic() -> None:
+    """S4/S5: ascending non-contiguous page splicing and brokerage NAV arithmetic."""
     base_rows = [{"date": "2026-01-01", "description": f"p{p}", "amount": "1.00", "page": p} for p in (1, 2, 3, 4, 5)]
     repl_rows = [
         {"date": "2026-01-02", "description": "p2-fixed", "amount": "2.00", "page": 2},
@@ -430,24 +375,6 @@ async def test_s4_s5_noncontiguous_splicing_brokerage_arithmetic_and_correction_
         fallback_pages=(1,),
     )
     assert good_ok is True
-
-    txn_prev = await AtomicTransactionFactory.create_async(
-        db, user_id=uid, description="GRAB* SINGAPORE", direction="OUT", amount=Decimal("18.50")
-    )
-    await db.flush()
-    db.add(
-        CorrectionLog(
-            user_id=uid,
-            transaction_id=txn_prev.id,
-            original_category="OTHER_EXPENSE",
-            corrected_category="TRANSPORT",
-            transaction_description="GRAB* SINGAPORE",
-            created_at=datetime(2026, 2, 1, 9, 0, tzinfo=UTC),
-        )
-    )
-    await db.flush()
-    priors = await lookup_exact_correction_priors(db, user_id=uid, rows=[("grab*  singapore", "OUT")])
-    assert priors[("grab* singapore", "OUT")].category == "TRANSPORT"
 
 
 async def test_3198_gap_non_hiding_and_three_statement_articulation(db: AsyncSession, test_user) -> None:

@@ -14,6 +14,8 @@ import pytest
 from sqlalchemy import select
 
 from src.audit import TraceResult
+from src.composition import compose_statement_ingestion_use_case
+from src.database import create_session_maker_from_db
 from src.extraction import (
     BankStatementStatus,
     CaliberObservation,
@@ -21,7 +23,6 @@ from src.extraction import (
     ExtractionCaliber,
     ExtractionMethod,
     SourceProvenance,
-    Stage1Status,
     StatementBalanceFact,
     StatementEvidenceType,
     StatementExtractionResult,
@@ -30,8 +31,6 @@ from src.extraction import (
     splice_targeted_page_rows,
     supports_reviewed_statement_envelope,
 )
-from src.composition import compose_statement_ingestion_use_case
-from src.database import create_session_maker_from_db
 from src.extraction.base.run_vocabulary import RunActorKind, RunKind, RunTrigger
 from src.extraction.base.types import ParseJob, RunHints
 from src.extraction.extension.extraction_trace import build_multi_caliber_extraction_traces

@@ -8,12 +8,12 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.identity.extension.sql import User
-from src.pricing.orm.market_data_override import MarketDataOverride
 from src.pricing.base.observation import Authority, ObservationSource
 from src.pricing.base.subject import PriceableSubject
 from src.pricing.extension.repository import SqlObservationRepository
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data import FxRate, StockPrice
+from src.pricing.orm.market_data_override import MarketDataOverride
 
 pytestmark = pytest.mark.asyncio
 

@@ -2,29 +2,18 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import json
-from dataclasses import dataclass
 from decimal import Decimal
 from io import StringIO
-from unittest.mock import AsyncMock
 from uuid import UUID
 
-import fitz
 import pytest
-import pytest_asyncio
 
 pytestmark = pytest.mark.integration
-from moto import mock_aws
-from pydantic_ai import BinaryContent, ImageUrl
 from sqlalchemy import select
 
 from src.audit import JournalEntrySourceType
 from src.audit.orm.trace_record import TraceRecordRow
-from src.config import settings
-from src.extraction import wait_for_parse_tasks
 from src.extraction.orm.layer1 import UploadedDocument
-from src.reconciliation.extension import transaction_classification
-from src.reconciliation.extension.transaction_classification import CategoryProposal
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.source_row import SourceRow

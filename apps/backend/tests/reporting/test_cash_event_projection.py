@@ -16,18 +16,18 @@ from src.ledger import (
     Entry,
     JournalEntryStatus,
     account_service,
+    build_cash_event_rows_statement as _cash_event_rows_statement,
     initialize_opening_positions,
     post_entry,
     post_journal_entry,
     submit_manual_journal_entry,
     submit_system_journal_entry,
 )
+from src.ledger.base.processing import PROCESSING_ACCOUNT_CODE, PROCESSING_ACCOUNT_DESCRIPTION
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
-from src.ledger.base.processing import PROCESSING_ACCOUNT_CODE, PROCESSING_ACCOUNT_DESCRIPTION
 from src.pricing import VALUATION_RESERVE_ACCOUNT_NAME
 from src.reporting import generate_cash_flow
-from src.ledger import build_cash_event_rows_statement as _cash_event_rows_statement
 from tests.reporting._report_fixtures import post_lines, seed_accounts, seed_fx_rates
 
 

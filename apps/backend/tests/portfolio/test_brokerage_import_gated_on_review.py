@@ -24,8 +24,8 @@ from src.extraction import (
 )
 from src.extraction.extension.extraction_trace import build_extraction_trace_records
 from src.extraction.extension.reviewed_statement_envelope import persist_statement_extraction_result
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.statement_parsing import route_brokerage_for_review_if_present
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicPosition
 from src.extraction.orm.statement_summary import StatementSummary
 

@@ -22,20 +22,22 @@ from sqlalchemy import event, select
 from src.extraction.extension.shared_days import listings_of
 from src.extraction.extension.statement_validation import resolve_statement_transactions
 from src.extraction.orm.statement_summary import StatementSummary
-from src.reconciliation.orm.reconciliation import ReconciliationMatch
-from tests.integration.test_an_entry_must_be_the_same_money import _manual_entry, _run_matching
-from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows, _say
-from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
+from tests.integration.test_an_entry_must_be_the_same_money import _manual_entry
+from tests.integration.test_core_journeys_books import (
+    _approve_if_waiting,
+    _flows,
+    model_names_rows as model_names_rows,
+    model_places_nothing as model_places_nothing,
+)
 from tests.integration.test_transfers_of_the_whole_book import _a_dollar_is_worth_1_35, _in_transit
 from tests.integration.test_user_case_journeys import (
     _account,
-    _approve,
     _balances,
     _bank_csv,
     _cash_sections,
     _get,
     _money,
+    _say,
     _upload,
 )
 
@@ -132,19 +134,6 @@ async def test_the_books_do_not_show_how_the_history_was_cut(
     await _assert_the_history_is_booked_once(client)
 
 
-@pytest.mark.old_path
-@pytest.mark.parametrize("backwards", [False, True], ids=["in-order", "backwards"])
-async def test_the_second_file_goes_on_during_the_last_day_of_the_first(
-    client: AsyncClient, model_names_rows, backwards: bool
-) -> None:
-    """Only the printed balances say that the KOPI of the second file is another one."""
-    model_names_rows(CATEGORIES)
-
-    await _upload_all(client, GOES_ON[:: -1 if backwards else 1])
-
-    await _assert_the_history_is_booked_once(client)
-
-
 @pytest.mark.parametrize("backwards", [False, True], ids=["in-order", "backwards"])
 @pytest.mark.parametrize("cut", sorted(CUTS.keys() - {"the-same-month-twice"}))
 async def test_files_that_word_the_rows_alike_give_the_same_books(
@@ -205,7 +194,7 @@ async def test_a_long_history_costs_no_more_queries_than_a_short_one(
     assert max(queries[2:]) <= min(queries[2:]) + 5, queries
 
 
-async def test_rows_that_auto_fill_took_are_booked_once_too(client: AsyncClient, model_places_nothing) -> None:
+async def test_rows_that_nobody_placed_are_booked_once_too(client: AsyncClient, model_places_nothing) -> None:
     await _upload_all(client, SHARED_DAY)
 
     await _assert_the_history_is_booked_once(client)
@@ -256,196 +245,6 @@ async def test_the_category_that_a_person_gives_counts_on_either_statement(
     [moved_to] = after.keys() - before.keys()
     assert after[moved_to] == Decimal("1000.00") and sum(after.values()) == Decimal("1100.00")
     await _assert_the_history_is_booked_once(client)
-
-
-async def _void(client: AsyncClient, memo: str) -> None:
-    entries = (await _get(client, "/journal-entries?limit=100"))["items"]
-    [entry] = [entry for entry in entries if entry["memo"] == memo and entry["status"] != "void"]
-    voided = await client.post(f"/journal-entries/{entry['id']}/voidings", json={"reason": "Not right"})
-    assert voided.status_code == 200, voided.text
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("before_the_second", [True, False], ids=["before-the-second", "after-it"])
-async def test_an_event_that_a_person_voided_does_not_come_back_with_another_statement(
-    client: AsyncClient, model_names_rows, before_the_second: bool
-) -> None:
-    model_names_rows(CATEGORIES)
-    account = await _account(client, "DBS Savings", "ASSET")
-    may, later = CUTS["from-the-middle-of-may"]
-    await _post(client, "may.csv", may, "DBS", account)
-
-    if before_the_second:
-        await _void(client, "RENT")
-    await _post(client, "later.csv", later, "DBS", account)
-    if not before_the_second:
-        await _void(client, "RENT")
-
-    assert await _flows(client) == _money("3010.00", "100.00", "2910.00")
-
-
-@pytest.mark.old_path
-async def test_the_entry_that_the_books_took_back_waits_for_the_other_statement_to_go(
-    client: AsyncClient, model_names_rows
-) -> None:
-    """A void of it would change nothing now, and lose the rent when the other statement goes."""
-    model_names_rows(CATEGORIES)
-    statements = await _upload_all(client, CUTS["from-the-middle-of-may"])
-    entries = (await _get(client, "/journal-entries?limit=100"))["items"]
-    [entry] = [entry for entry in entries if entry["memo"] == "RENT REF 7"]
-
-    refused = await client.post(f"/journal-entries/{entry['id']}/voidings", json={"reason": "Not right"})
-
-    assert refused.status_code == 409 and "Another statement of the account lists this row too" in refused.text
-    await _assert_the_history_is_booked_once(client)
-    assert (await client.delete(f"/statements/{statements[0]}")).status_code == 204
-    assert await _flows(client) == _money("10.00", "1100.00", "-1090.00")
-    assert (await _balances(client))["DBS Savings"] == Decimal("2910.00")
-
-
-@pytest.mark.old_path
-async def test_a_person_can_say_that_two_rows_are_two_events(client: AsyncClient, model_names_rows) -> None:
-    """It stays so when the row gets another entry, and when another statement comes."""
-    model_names_rows(CATEGORIES)
-    statements = await _upload_all(client, CUTS["from-the-middle-of-may"])
-
-    await _void(client, "On another statement too: RENT REF 7")
-    row = await _row(client, statements[1], "RENT REF 7")
-    corrected = await client.post(
-        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "TRAVEL"}
-    )
-    assert corrected.status_code == 201, corrected.text
-    await _post(
-        client,
-        "july.csv",
-        _bank_csv("2026-07-01", "2026-07-31", "2910.00", "2900.00", [("2026-07-04", "KOPI", "10.00", "")]),
-        "DBS",
-        await _account_id(client, "DBS Savings"),
-    )
-
-    assert await _flows(client) == _money("3010.00", "2110.00", "900.00")
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("voided", ["RENT", "RENT REF 7"], ids=["the-first", "the-second"])
-async def test_a_void_of_one_of_two_payments_leaves_the_other(
-    client: AsyncClient, model_names_rows, voided: str
-) -> None:
-    """The person said that the two rows are two payments. Now only one of them was a payment."""
-    model_names_rows(CATEGORIES)
-    statements = await _upload_all(client, CUTS["from-the-middle-of-may"])
-    await _void(client, "On another statement too: RENT REF 7")
-
-    await _void(client, voided)
-
-    assert await _flows(client) == _money("3010.00", "1100.00", "1910.00")
-    assert (await _balances(client))["DBS Savings"] == Decimal("2910.00")
-    # The voided one is decided again, so there are two once more.
-    row = await _row(client, statements[voided == "RENT REF 7"], voided)
-    decided = await client.post(
-        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "TRAVEL"}
-    )
-    assert decided.status_code == 201, decided.text
-    assert await _flows(client) == _money("3010.00", "2100.00", "910.00")
-
-
-@pytest.mark.old_path
-async def test_a_refused_approval_books_nothing(client: AsyncClient, model_places_nothing) -> None:
-    """The second file holds a row that a person voided. Until they decide it, no other row of that file counts."""
-    account = await _account(client, "DBS Savings", "ASSET")
-    paid = [("2026-05-31", "KOPI", "5.00", ""), ("2026-05-31", "RENT", "100.00", "")]
-    again = [paid[0], ("2026-05-31", "RENT REF 7", "100.00", ""), ("2026-06-03", "GROCER", "90.00", "")]
-    await _post(client, "may.csv", _bank_csv("2026-05-01", "2026-05-31", "1000.00", "895.00", paid), "DBS", account)
-    await _void(client, "KOPI")
-    before = await _flows(client), await _balances(client)
-    assert before[0] == _money("0.00", "100.00", "-100.00")
-    later = _bank_csv("2026-05-31", "2026-06-30", "1000.00", "805.00", again)
-    second = await _upload(client, "later.csv", later, "DBS", account_id=account)
-
-    refused = await _approve(client, second, auto_fill_default_categories=True)
-
-    assert refused.status_code == 409 and "voided_transaction_needs_decision" in refused.text
-    assert (await _get(client, f"/statements/{second}/review"))["status"] == "parsed"
-    assert (await _flows(client), await _balances(client)) == before
-    # The person decides the row, and the same press takes the whole file in.
-    kopi = await _row(client, second, "KOPI")
-    food = {"counter_account_id": await _account(client, "Food", "EXPENSE"), "category": "Food"}
-    decided = await client.post(
-        f"/reconciliation/unmatched/{kopi['id']}/reviewed-dispositions",
-        json={"intent": "expense", "rationale": "Mine after all", **food},
-    )
-    assert decided.status_code == 200, decided.text
-    await _approve_if_waiting(client, second)
-    assert await _flows(client) == _money("0.00", "195.00", "-195.00")
-    assert (await _balances(client))["DBS Savings"] == Decimal("805.00")
-
-
-@pytest.mark.old_path
-async def test_a_void_of_a_typed_entry_gives_the_row_its_own_entry_back(client: AsyncClient, model_names_rows) -> None:
-    """The first file is booked, the person types the rent in too and matches it with the row of the second file."""
-    model_names_rows(CATEGORIES)
-    books = {"dbs": await _account(client, "DBS Savings", "ASSET"), "rent": await _account(client, "Rent", "EXPENSE")}
-    paid = [("2026-05-08", "RENT", "100.00", "")]
-    first = await _post(
-        client, "may.csv", _bank_csv("2026-05-01", "2026-05-31", "1000.00", "900.00", paid), "DBS", books["dbs"]
-    )
-    typed = [("DEBIT", "rent", "100.00"), ("CREDIT", "dbs", "100.00")]
-    await _manual_entry(client, books, typed, memo="MY RENT")
-    again = _bank_csv("2026-05-01", "2026-06-30", "1000.00", "900.00", [("2026-05-08", "RENT REF 7", "100.00", "")])
-    second = await _upload(client, "later.csv", again, "DBS", account_id=books["dbs"])
-    await _approve(client, second)
-    [suggested] = (await _get(client, "/reconciliation/pending"))["items"]
-    accepted = await client.patch(f"/reconciliation/matches/{suggested['id']}", json={"action": "accept"})
-    assert accepted.status_code == 200, accepted.text
-    await _approve_if_waiting(client, second)
-    once = _money("0.00", "100.00", "-100.00")
-    assert await _flows(client) == once
-    row = await _row(client, first, "RENT")
-    correction = {"transaction_id": row["id"], "corrected_category": "TRAVEL"}
-    refused = await client.post("/statements/corrections", json=correction)
-    assert refused.status_code == 409 and "Void that entry in the journal" in refused.text
-
-    await _void(client, "MY RENT")
-
-    assert await _flows(client) == once
-    assert (await _balances(client))["DBS Savings"] == Decimal("900.00")
-    # What the refusal advised works now.
-    decided = await client.post("/statements/corrections", json=correction)
-    assert decided.status_code == 201, decided.text
-    assert await _flows(client) == once
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("bills", [1, 2])
-async def test_a_void_of_a_card_payment_reaches_every_bill_that_lists_it(
-    client: AsyncClient, model_places_nothing, bills: int
-) -> None:
-    """The receipt on the bill rests on the entry of the bank's row. A second bill lists the receipt too."""
-    dbs, card = await _account(client, "DBS Savings", "ASSET"), await _account(client, "Citi Card", "LIABILITY")
-    paid = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "500.00", [("2026-05-10", "PAID OUT", "500.00", "")])
-    bank = await _upload(client, "may.csv", paid, "DBS", account_id=dbs)
-    named = await client.post(
-        f"/reconciliation/unmatched/{(await _row(client, bank, 'PAID OUT'))['id']}/reviewed-dispositions",
-        json={"intent": "card_repayment", "counter_account_id": card, "rationale": "It paid the card"},
-    )
-    assert named.status_code == 200, named.text
-    await _approve_if_waiting(client, bank)
-    received = _bank_csv("2026-05-01", "2026-05-31", "700.00", "200.00", [("2026-05-10", "RECEIVED", "", "500.00")])
-    bill = await _upload(client, "bill.csv", received, "Citi", account_id=card)
-    await _run_matching(client)
-    [suggested] = (await _get(client, "/reconciliation/pending"))["items"]
-    accepted = await client.patch(f"/reconciliation/matches/{suggested['id']}", json={"action": "accept"})
-    assert accepted.status_code == 200, accepted.text
-    await _approve_if_waiting(client, bill)
-    if bills == 2:
-        await _post(client, "bill2.csv", received.replace(b"RECEIVED", b"THANK YOU 9"), "Citi", card)
-
-    await _void(client, "PAID OUT")
-
-    balances = await _balances(client)
-    assert (balances["DBS Savings"], balances["Citi Card"]) == (Decimal("1000.00"), Decimal("700.00"))
-    assert await _flows(client) == _money("0.00", "0.00", "0.00")
-    assert await _in_transit(client) == Decimal("0.00")
 
 
 @pytest.mark.parametrize("bank_file", ["first", "second"])
@@ -637,225 +436,12 @@ async def test_a_row_that_was_typed_in_by_hand_is_on_neither_statement_twice(
     assert (await _balances(client))["DBS Savings"] == Decimal("900.00")
 
 
-@pytest.mark.old_path
-async def test_one_entry_that_was_typed_in_for_two_rows_stands_for_both(client: AsyncClient, model_names_rows) -> None:
-    model_names_rows({"BULK KOPI": "DINING", "BULK KOPI SHOP": "DINING"})
-    dbs, food = await _account(client, "DBS Savings", "ASSET"), await _account(client, "Food", "EXPENSE")
-    books = {"dbs": dbs, "food": food}
-    await _manual_entry(client, books, [("DEBIT", "food", "10.00"), ("CREDIT", "dbs", "10.00")], memo="BULK KOPI")
-
-    for name in ("BULK KOPI", "BULK KOPI SHOP"):
-        two = [("2026-05-08", name, "5.00", "")] * 2
-        content = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "990.00", two)
-        await _post(client, f"{name}.csv", content, "DBS", dbs)
-
-        assert await _flows(client) == _money("0.00", "10.00", "-10.00")
-        assert (await _balances(client))["DBS Savings"] == Decimal("990.00")
-
-
-@pytest.mark.old_path
-async def test_a_refund_is_not_matched_with_what_the_books_took_back(client: AsyncClient, model_names_rows) -> None:
-    model_names_rows(CATEGORIES)
-    account = await _account(client, "DBS Savings", "ASSET")
-    for name in ("KOPI", "KOPI REF 7"):
-        content = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "995.00", [("2026-05-31", name, "5.00", "")])
-        await _post(client, f"{name}.csv", content, "DBS", account)
-    refunds = [("2026-06-01", "KOPI REF 7", "", "5.00")] * 2
-    june = _bank_csv("2026-06-01", "2026-06-30", "995.00", "1005.00", refunds)
-    third = await _upload(client, "june.csv", june, "DBS", account_id=account)
-
-    await _run_matching(client)
-
-    assert (await _get(client, "/reconciliation/pending"))["items"] == []
-    for row in (await _get(client, f"/statements/{third}/review"))["transactions"]:
-        named = await client.post(
-            "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "OTHER_INCOME"}
-        )
-        assert named.status_code == 201, named.text
-    await _confirm_and_approve(client, third)
-    assert (await _balances(client))["DBS Savings"] == Decimal("1005.00")
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("approved_first", [True, False], ids=["the-second-is-approved", "the-second-waits"])
-async def test_matching_does_not_take_a_row_for_the_other_statements_entry(
-    client: AsyncClient, model_names_rows, approved_first: bool
-) -> None:
-    """Matching runs while the second statement waits. Each statement still answers for its own rows."""
-    model_names_rows(CATEGORIES)
-    account = await _account(client, "DBS Savings", "ASSET")
-    may, later = CUTS["from-the-middle-of-may"]
-    first = await _post(client, "may.csv", may, "DBS", account)
-    second = await _upload(client, "later.csv", later, "DBS", account_id=account)
-    await _run_matching(client)
-    if approved_first:
-        await _confirm_and_approve(client, second)
-        await _assert_the_history_is_booked_once(client)
-
-    removed = await client.delete(f"/statements/{first}")
-
-    assert removed.status_code == 204, removed.text
-    await _confirm_and_approve(client, second)
-    assert await _flows(client) == _money("10.00", "1100.00", "-1090.00")
-    assert (await _balances(client))["DBS Savings"] == Decimal("2910.00")
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize(
-    ("start", "opening", "closing", "spent"),
-    [("2026-05-31", "995.00", "985.00", "15.00"), ("2026-05-01", "1000.00", "990.00", "10.00")],
-    ids=["it-goes-on-during-that-day", "it-covers-the-month-too"],
-)
-async def test_matching_does_not_take_a_later_payment_for_an_earlier_one(
-    client: AsyncClient, db, model_names_rows, start: str, opening: str, closing: str, spent: str
-) -> None:
-    """One KOPI when the first file was saved. The second file lists two of that day."""
-    model_names_rows(CATEGORIES)
-    account = await _account(client, "DBS Savings", "ASSET")
-    may = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "995.00", [("2026-05-31", "KOPI", "5.00", "")])
-    june = _bank_csv(start, "2026-06-30", opening, closing, [("2026-05-31", "KOPI REF 7", "5.00", "")] * 2)
-    await _post(client, "may.csv", may, "DBS", account)
-    second = await _upload(client, "june.csv", june, "DBS", account_id=account)
-    await _run_matching(client)
-    # Which of the two equal rows matching takes depended on their ids, so a right sum alone proves nothing.
-    assert (await db.scalars(select(ReconciliationMatch.id))).all() == []
-
-    await _confirm_and_approve(client, second)
-
-    assert await _flows(client) == _money("0.00", spent, f"-{spent}")
-    assert (await _balances(client))["DBS Savings"] == Decimal(closing)
-
-
 PAID_AND_DRANK = [("2026-05-25", "FAST SHOP", "50.00", ""), ("2026-05-25", "KOPI", "5.00", "")]
 SAME_DAYS_AGAIN = {
     "the-same-rows": ([("2026-05-25", "FAST SHOP 12", "50.00", ""), ("2026-05-25", "KOPI 7", "5.00", "")], True),
     "a-day-later": ([("2026-05-26", "FAST SHOP 12", "50.00", ""), ("2026-05-25", "KOPI 7", "5.00", "")], False),
     "one-row-missing": ([("2026-05-25", "FAST SHOP 12", "50.00", "")], False),
 }
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("matching_runs", [True, False], ids=["matching-first", "approval-alone"])
-@pytest.mark.parametrize("fills", [True, False], ids=["auto-fill", "plain"])
-@pytest.mark.parametrize("category", ["TRANSFER", "GROCERIES"])
-@pytest.mark.parametrize(("listed", "agrees"), SAME_DAYS_AGAIN.values(), ids=SAME_DAYS_AGAIN)
-async def test_only_an_approval_that_compared_the_statements_books_a_row(
-    client: AsyncClient, model_names_rows, listed: list, agrees: bool, category: str, fills: bool, matching_runs: bool
-) -> None:
-    """The second file covers the same days. Its payment reads like a transfer, which matching could post as one."""
-    model_names_rows({"FAST SHOP": category, "KOPI": "DINING"})
-    account = await _account(client, "DBS Savings", "ASSET")
-    may = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "945.00", PAID_AND_DRANK)
-    await _post(client, "may.csv", may, "DBS", account)
-    closing = Decimal("1000.00") - sum(Decimal(out) for _, _, out, _ in listed)
-    again = _bank_csv("2026-05-01", "2026-05-31", "1000.00", f"{closing:.2f}", listed)
-    # Auto-Fill takes the rows that the model is not sure of.
-    model_names_rows({"FAST SHOP 12": "GROCERIES", "KOPI 7": "DINING"}, confidence=40 if fills else 95)
-    second = await _upload(client, "again.csv", again, "DBS", account_id=account)
-    if matching_runs:
-        await _run_matching(client)
-    booked_once = _money("0.00", "55.00", "-55.00")
-    assert await _flows(client) == booked_once
-    assert (await _balances(client))["DBS Savings"] == Decimal("945.00")
-
-    if (await _get(client, f"/statements/{second}/review"))["status"] != "approved":
-        answer = await _approve(client, second, auto_fill_default_categories=fills)
-        assert (answer.status_code == 200) is agrees, answer.text
-        assert agrees or "overlaps an approved statement" in answer.text
-
-    assert await _flows(client) == booked_once
-    assert (await _balances(client))["DBS Savings"] == Decimal("945.00")
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("as_a_batch", [True, False], ids=["batch", "one"])
-@pytest.mark.parametrize("bill_first", [True, False], ids=["bill-first", "second-file-first"])
-async def test_an_entry_that_is_a_card_payment_too_stays(
-    client: AsyncClient, model_places_nothing, bill_first: bool, as_a_batch: bool
-) -> None:
-    """Two files of the bank list the payment, and the bill of the card rests on the entry of the first one."""
-    dbs, card = await _account(client, "DBS Savings", "ASSET"), await _account(client, "Citi Card", "LIABILITY")
-    paid = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "500.00", [("2026-05-10", "CARD PAYMENT", "500.00", "")])
-    first = await _upload(client, "may.csv", paid, "DBS", account_id=dbs)
-    [row] = (await _get(client, f"/statements/{first}/review"))["transactions"]
-    named = await client.post(
-        f"/reconciliation/unmatched/{row['id']}/reviewed-dispositions",
-        json={"intent": "card_repayment", "counter_account_id": card, "rationale": "It paid the card"},
-    )
-    assert named.status_code == 200, named.text
-    await _approve_if_waiting(client, first)
-    received = _bank_csv("2026-05-01", "2026-05-31", "700.00", "200.00", [("2026-05-10", "RECEIVED", "", "500.00")])
-    bill = await _upload(client, "card.csv", received, "Citi", account_id=card)
-    await _run_matching(client)
-    [suggestion] = (await _get(client, "/reconciliation/pending"))["items"]
-    owed = Decimal("-500.00")
-
-    async def assert_paid_once() -> None:
-        balances = await _balances(client)
-        assert (balances["DBS Savings"], balances["Citi Card"]) == (Decimal("500.00"), owed)
-        assert await _in_transit(client) == Decimal("0")
-        assert await _flows(client) == _money("0.00", "0.00", "0.00")
-
-    async def accept_and_approve_the_bill() -> None:
-        nonlocal owed
-        decision = {"action": "accept"}
-        accepted = (
-            await client.post("/reconciliation/matches", json={**decision, "match_ids": [suggestion["id"]]})
-            if as_a_batch
-            else await client.patch(f"/reconciliation/matches/{suggestion['id']}", json=decision)
-        )
-        assert accepted.status_code == 200, accepted.text
-        # The bill is not in the books before its approval. The payment is.
-        await assert_paid_once()
-        await _approve_if_waiting(client, bill)
-        owed = Decimal("200.00")
-
-    if bill_first:
-        await accept_and_approve_the_bill()
-    second = await _post(client, "again.csv", paid.replace(b"CARD PAYMENT", b"FAST CARD 12"), "DBS", dbs)
-    [again] = (await _get(client, f"/statements/{second}/review"))["transactions"]
-    if not bill_first:
-        bought = {"transaction_id": again["id"], "corrected_category": "SHOPPING"}
-        corrected = await client.post("/statements/corrections", json=bought)
-        assert corrected.status_code == 201, corrected.text
-        assert await _flows(client) == _money("0.00", "500.00", "-500.00")
-        await accept_and_approve_the_bill()
-
-    await assert_paid_once()
-    # Another category would take the payment off the bill, whichever file the person says it on. That it is a
-    # transfer is true, and on the second file it changes nothing.
-    for row_id, category, answer in (
-        (row["id"], "SHOPPING", 409),
-        (row["id"], "TRANSFER", 409),
-        (again["id"], "SHOPPING", 409),
-        (again["id"], "TRANSFER", 201),
-    ):
-        corrected = await client.post(
-            "/statements/corrections", json={"transaction_id": row_id, "corrected_category": category}
-        )
-        assert corrected.status_code == answer, corrected.text
-        await assert_paid_once()
-
-
-@pytest.mark.old_path
-@pytest.mark.parametrize("fills", [True, False], ids=["auto-fill", "plain"])
-async def test_statements_whose_balances_disagree_are_not_joined(
-    client: AsyncClient, model_names_rows, fills: bool
-) -> None:
-    """Equal days and amounts, another balance: a second account of the bank, or a file that is not whole."""
-    model_names_rows({"RENT": "HOUSING", "RENT B": "HOUSING"})
-    account = await _account(client, "DBS Savings", "ASSET")
-    may = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "900.00", [("2026-05-08", "RENT", "100.00", "")])
-    await _post(client, "may.csv", may, "DBS", account)
-    other = _bank_csv("2026-05-01", "2026-05-31", "7000.00", "6900.00", [("2026-05-08", "RENT B", "100.00", "")])
-    model_names_rows({"RENT B": "HOUSING"}, confidence=40 if fills else 95)
-    second = await _upload(client, "other.csv", other, "DBS", account_id=account)
-
-    refused = await _approve(client, second, auto_fill_default_categories=fills)
-
-    assert refused.status_code == 400 and "overlaps an approved statement" in refused.text
-    assert await _flows(client) == _money("0.00", "100.00", "-100.00")
-    assert (await _balances(client))["DBS Savings"] == Decimal("900.00")
 
 
 @pytest.mark.parametrize("alike", [True, False], ids=["worded-alike", "worded-anew"])

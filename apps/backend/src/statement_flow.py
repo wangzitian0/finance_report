@@ -71,10 +71,10 @@ async def parse_statement_flow(
 
 
 @flow(name="classify-statement", retries=2, retry_delay_seconds=30)
-async def classify_statement_flow(*, run_id: str) -> int:
+async def classify_statement_flow(*, run_id: str) -> None:
     """Durable transaction classification flow with post-classify PostgreSQL ANALYZE."""
     with flow_run_telemetry():
-        posted = await execute_classify_run(
+        await execute_classify_run(
             async_session_maker,
             run_id=UUID(run_id),
             posting_dependencies=compose_statement_posting_dependencies(),
@@ -91,7 +91,6 @@ async def classify_statement_flow(*, run_id: str) -> int:
                     await analyze_tenant_tables(async_session_maker)
             except Exception as exc:  # noqa: BLE001 - analyze is best-effort after classification commits
                 logger.warning("statement.classification.statistics_refresh_failed", error_type=type(exc).__name__)
-        return posted
 
 
 @flow(name="market-data-sync", retries=2, retry_delay_seconds=30)

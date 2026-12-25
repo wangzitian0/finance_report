@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from infra2_sdk.service import ProbeResult
+
 from src.boot import Bootloader
 from src.config import settings
 

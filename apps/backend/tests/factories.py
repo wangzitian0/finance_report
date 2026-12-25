@@ -3,8 +3,10 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import TypeVar
 from uuid import UUID, uuid4
+
 import factory
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.extraction import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
@@ -17,8 +19,7 @@ from src.ledger import (
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
-from src.reconciliation import ReconciliationStatus
-from src.reconciliation.orm.reconciliation import ReconciliationMatch
+from src.old_tables import ReconciliationMatch, ReconciliationStatus
 
 T = TypeVar("T")
 
@@ -289,6 +290,7 @@ async def seed_year_of_journal_entries(
     db: AsyncSession, user_id: UUID, *, first_day: date, entry_count: int = 1000, amount: Decimal = Decimal("100.00")
 ) -> SeededYearOfEntries:
     from sqlalchemy import insert
+
     from src.audit import JournalEntrySourceType
     from src.ledger import JournalEntryAuthorityState
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import os
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -79,7 +78,6 @@ from src.extraction.extension.source_lifecycle import SourceIdentityCommand, res
 from src.extraction.extension.statement_posting import (
     reconcile_account_statement_chain,
     release_statement_ledger_effects,
-    try_auto_post_statement_opening_balance,
 )
 from src.extraction.extension.statement_validation import (
     _raise_if_balance_chain_invalid,
@@ -119,15 +117,12 @@ from src.ledger.orm.journal import JournalEntry
 from src.platform import DomainError
 from src.pricing import PricingError
 from src.pricing.orm.market_data import FxRate
-from src.reconciliation import CategoryProposal, ClassificationPolicy, TransactionCategory
 from src.reporting.extension.balance_sheet import generate_balance_sheet
 from src.request_context import RequestContext
 from src.routers import statements as statements_router
-from src.routers.reconciliation import run_reconciliation, run_stage2_checks
 from src.routers.statements import get_review_conflicts
 from src.runtime import StorageError
 from src.runtime.extension import storage_sweep
-from src.schemas.reconciliation import ConsistencyCheckRunRequest, ReconciliationRunRequest
 from src.statement_flow import parse_statement_flow
 from tests.factories import (
     AccountFactory,
@@ -425,29 +420,6 @@ async def run_claim_race(maker, run_id: UUID):
 async def set_run_timestamps(db, run_id: UUID, **values) -> None:
     await db.execute(update(StatementRun).where(StatementRun.id == run_id).values(**values))
     await db.commit()
-
-
-def make_classification_policy(**overrides) -> ClassificationPolicy:
-    return ClassificationPolicy(
-        version=overrides.pop("version", 1),
-        effective_from=overrides.pop("effective_from", date(2020, 1, 1)),
-        catalog=overrides.pop("catalog", tuple(TransactionCategory)),
-        model_version=overrides.pop("model_version", "test-model"),
-        auto_apply_threshold=overrides.pop("auto_apply_threshold", 85),
-        review_threshold=overrides.pop("review_threshold", 60),
-        **overrides,
-    )
-
-
-def stub_proposer(proposals_by_description: dict[str, CategoryProposal | None]):
-    calls: list[str] = []
-
-    async def proposer(transactions, policy):
-        calls.append("call")
-        return [proposals_by_description.get(t.description) for t in transactions]
-
-    proposer.calls = calls
-    return proposer
 
 
 def integrity_payload(**changes) -> dict:
@@ -1502,124 +1474,15 @@ async def verify_invalid_custody_evidence_case(db, test_user, failure: str) -> N
         )
 
 
-async def verify_reconcile_chain_out_of_order(db, test_user) -> None:
-    account, income = (
-        await make_account(db, test_user.id, "DBS Multiplier"),
-        await make_account(db, test_user.id, "Salary Income", AccountType.INCOME),
-    )
-    stmt_jun = await make_approved_statement(
-        db,
-        test_user.id,
-        account.id,
-        opening="15000.00",
-        closing="18000.00",
-        start=date(2025, 6, 1),
-        end=date(2025, 6, 30),
-    )
-    await post_system_entry(
-        db,
-        test_user.id,
-        debit_id=account.id,
-        credit_id=income.id,
-        amount="3000.00",
-        entry_date=date(2025, 6, 15),
-        memo="June salary",
-        operation="test-june-txn",
-    )
-    await try_auto_post_statement_opening_balance(db, stmt_jun, test_user.id, base_currency="SGD")
-    await assert_bs_asset(
-        db,
-        test_user.id,
-        as_of_date=date(2025, 6, 30),
-        currency="SGD",
-        account_id=account.id,
-        expected=Decimal("18000.00"),
-    )
-    stmt_jan = await make_approved_statement(
-        db,
-        test_user.id,
-        account.id,
-        opening="10000.00",
-        closing="12000.00",
-        start=date(2025, 1, 1),
-        end=date(2025, 1, 31),
-    )
-    await post_system_entry(
-        db,
-        test_user.id,
-        debit_id=account.id,
-        credit_id=income.id,
-        amount="2000.00",
-        entry_date=date(2025, 1, 15),
-        memo="Jan salary",
-        operation="test-jan-txn",
-    )
-    await try_auto_post_statement_opening_balance(db, stmt_jan, test_user.id, base_currency="SGD")
-    for anchor_date, expected in (
-        (date(2025, 1, 1), Decimal("10000.00")),
-        (date(2025, 1, 31), Decimal("12000.00")),
-        (date(2025, 6, 1), Decimal("15000.00")),
-        (date(2025, 6, 30), Decimal("18000.00")),
-    ):
-        await assert_bs_asset(
-            db, test_user.id, as_of_date=anchor_date, currency="SGD", account_id=account.id, expected=expected
-        )
-    gap_equity = await get_or_create_unexplained_gap_equity_account(db, test_user.id, "SGD")
-    assert await calculate_account_balance(db, gap_equity.id, test_user.id) == Decimal("3000.00")
-    stmt_feb = await make_approved_statement(
-        db,
-        test_user.id,
-        account.id,
-        opening="12000.00",
-        closing="13200.00",
-        start=date(2025, 2, 1),
-        end=date(2025, 2, 28),
-    )
-    await post_system_entry(
-        db,
-        test_user.id,
-        debit_id=account.id,
-        credit_id=income.id,
-        amount="1200.00",
-        entry_date=date(2025, 2, 15),
-        memo="Feb salary",
-        operation="test-feb-txn",
-    )
-    await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=account.id, base_currency="SGD")
-    assert await calculate_account_balance(db, gap_equity.id, test_user.id) == Decimal("1800.00")
-    await assert_bs_asset(
-        db,
-        test_user.id,
-        as_of_date=date(2025, 2, 28),
-        currency="SGD",
-        account_id=account.id,
-        expected=Decimal("13200.00"),
-    )
-    await assert_bs_asset(
-        db,
-        test_user.id,
-        as_of_date=date(2025, 6, 30),
-        currency="SGD",
-        account_id=account.id,
-        expected=Decimal("18000.00"),
-    )
-    await retire_statement(
-        db, RetireStatementCommand(statement_id=stmt_feb.id, user_id=test_user.id), base_currency="SGD"
-    )
-    await assert_bs_asset(
-        db,
-        test_user.id,
-        as_of_date=date(2025, 6, 1),
-        currency="SGD",
-        account_id=account.id,
-        expected=Decimal("15000.00"),
-    )
-    assert await calculate_account_balance(db, account.id, test_user.id) == Decimal("18000.00")
-
-
 async def verify_reconcile_chain_retirement_and_fx(db, test_user) -> None:
     assert (
-        await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=uuid4(), base_currency="SGD")
+        await reconcile_account_statement_chain(
+            db,
+            user_id=test_user.id,
+            account_id=uuid4(),
+            base_currency="SGD",
+            dependencies=compose_statement_posting_dependencies(),
+        )
         is False
     )
     usd_acc, sgd_acc = (
@@ -1644,7 +1507,11 @@ async def verify_reconcile_chain_retirement_and_fx(db, test_user) -> None:
         mp.setattr("src.pricing.get_exchange_rate", AsyncMock(side_effect=PricingError("No rate")))
         with pytest.raises(ValueError, match="FX rate required for cross-period gap plug in USD"):
             await reconcile_account_statement_chain(
-                db, user_id=test_user.id, account_id=usd_acc.id, dependencies=None, base_currency="SGD"
+                db,
+                user_id=test_user.id,
+                account_id=usd_acc.id,
+                dependencies=compose_statement_posting_dependencies(),
+                base_currency="SGD",
             )
     deps_ok = replace(
         compose_statement_posting_dependencies(),
@@ -1666,7 +1533,13 @@ async def verify_reconcile_chain_retirement_and_fx(db, test_user) -> None:
         end=date(2025, 1, 31),
     )
     assert (
-        await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=sgd_acc.id, base_currency="SGD")
+        await reconcile_account_statement_chain(
+            db,
+            user_id=test_user.id,
+            account_id=sgd_acc.id,
+            base_currency="SGD",
+            dependencies=compose_statement_posting_dependencies(),
+        )
         is True
     )
     s_jan.status = BankStatementStatus.RETIRED
@@ -1691,15 +1564,32 @@ async def verify_reconcile_chain_retirement_and_fx(db, test_user) -> None:
         end=date(2025, 5, 31),
     )
     assert (
-        await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=sgd_acc.id, base_currency="SGD")
+        await reconcile_account_statement_chain(
+            db,
+            user_id=test_user.id,
+            account_id=sgd_acc.id,
+            base_currency="SGD",
+            dependencies=compose_statement_posting_dependencies(),
+        )
         is True
     )
     s_mar.status = s_may.status = BankStatementStatus.RETIRED
     await db.flush()
     assert (
-        await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=sgd_acc.id, base_currency="SGD"),
+        await reconcile_account_statement_chain(
+            db,
+            user_id=test_user.id,
+            account_id=sgd_acc.id,
+            base_currency="SGD",
+            dependencies=compose_statement_posting_dependencies(),
+        ),
         await release_statement_ledger_effects(
-            db, s_mar, test_user.id, was_approved=True, reason="Statement retired", dependencies=None
+            db,
+            s_mar,
+            test_user.id,
+            was_approved=True,
+            reason="Statement retired",
+            dependencies=compose_statement_posting_dependencies(),
         ),
     ) == (True, 0)
 
@@ -1719,12 +1609,23 @@ async def verify_manual_override_and_lifecycle_guards(db, test_user) -> None:
         end=date(2025, 1, 31),
     )
     assert (
-        await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=acc.id, base_currency="SGD")
+        await reconcile_account_statement_chain(
+            db,
+            user_id=test_user.id,
+            account_id=acc.id,
+            base_currency="SGD",
+            dependencies=compose_statement_posting_dependencies(),
+        )
         is True
     )
     assert await calculate_account_balance(db, acc.id, test_user.id) == Decimal("2500.00")
     await reject_statement_workflow(
-        db, stmt_manual.id, test_user.id, reason="Dormant statement rejected", base_currency="SGD"
+        db,
+        stmt_manual.id,
+        test_user.id,
+        reason="Dormant statement rejected",
+        base_currency="SGD",
+        dependencies=compose_statement_posting_dependencies(),
     )
     assert (
         await calculate_account_balance(db, acc.id, test_user.id),
@@ -1753,7 +1654,13 @@ async def verify_manual_override_and_lifecycle_guards(db, test_user) -> None:
         end=date(2025, 6, 30),
     )
     assert (
-        await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=acc.id, base_currency="SGD")
+        await reconcile_account_statement_chain(
+            db,
+            user_id=test_user.id,
+            account_id=acc.id,
+            base_currency="SGD",
+            dependencies=compose_statement_posting_dependencies(),
+        )
         is True
     )
     gap_eq = await get_or_create_unexplained_gap_equity_account(db, test_user.id, "SGD")
@@ -1761,7 +1668,13 @@ async def verify_manual_override_and_lifecycle_guards(db, test_user) -> None:
     stmt_mar.status = BankStatementStatus.RETIRED
     await db.flush()
     assert (
-        await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=acc.id, base_currency="SGD"),
+        await reconcile_account_statement_chain(
+            db,
+            user_id=test_user.id,
+            account_id=acc.id,
+            base_currency="SGD",
+            dependencies=compose_statement_posting_dependencies(),
+        ),
         await calculate_account_balance(db, gap_eq.id, test_user.id),
         await calculate_account_balance(db, acc.id, test_user.id),
     ) == (True, Decimal("0.00"), Decimal("5000.00"))
@@ -1848,7 +1761,13 @@ async def verify_foreign_currency_opening_and_retire(db, test_user) -> None:
         source_id=txn_jan.id,
     )
     assert (
-        await reconcile_account_statement_chain(db, user_id=test_user.id, account_id=cny_bank.id, base_currency="SGD")
+        await reconcile_account_statement_chain(
+            db,
+            user_id=test_user.id,
+            account_id=cny_bank.id,
+            base_currency="SGD",
+            dependencies=compose_statement_posting_dependencies(),
+        )
         is True
     )
     obe = await get_or_create_opening_balance_equity_account(db, test_user.id, "CNY")
@@ -1878,7 +1797,11 @@ async def verify_foreign_currency_opening_and_retire(db, test_user) -> None:
     )
     assert (
         await retire_statement(
-            db, RetireStatementCommand(statement_id=stmt_jan.id, user_id=test_user.id), base_currency="SGD"
+            db,
+            RetireStatementCommand(statement_id=stmt_jan.id, user_id=test_user.id),
+            base_currency="SGD",
+            # The entries here were posted by hand in this test: only the chain of the statements is under test.
+            dependencies=replace(compose_statement_posting_dependencies(), rebuild_book=AsyncMock()),
         )
     ).status == BankStatementStatus.RETIRED
     gap_eq = await get_or_create_unexplained_gap_equity_account(db, test_user.id, "CNY")
@@ -1965,14 +1888,14 @@ async def verify_failure_and_retry_convergence(db, db_engine, test_user, monkeyp
         RetireStatementCommand(statement_id=statement.id, user_id=test_user.id),
     )
     async with maker() as failed:
-        await retire_statement(failed, cmd, base_currency="SGD")
+        await retire_statement(failed, cmd, base_currency="SGD", dependencies=compose_statement_posting_dependencies())
         await failed.flush()
         await failed.rollback()
     async with maker() as verification:
         assert (await verification.get(StatementSummary, statement.id)).status is BankStatementStatus.PARSED
     for _ in range(2):
         async with maker() as s:
-            await retire_statement(s, cmd, base_currency="SGD")
+            await retire_statement(s, cmd, base_currency="SGD", dependencies=compose_statement_posting_dependencies())
             await s.commit()
     async with maker() as v:
         assert await _count(v, StatementSummary, StatementSummary.id == statement.id) == 1
@@ -2054,15 +1977,16 @@ async def verify_counterfactual_404_matrix(db, test_user) -> None:
     with pytest.raises(ValueError, match="currency"):
         _raise_if_balance_chain_invalid(validation)
     await retire_statement(
-        db, RetireStatementCommand(statement_id=statement.id, user_id=test_user.id), base_currency="SGD"
+        db,
+        RetireStatementCommand(statement_id=statement.id, user_id=test_user.id),
+        base_currency="SGD",
+        dependencies=compose_statement_posting_dependencies(),
     )
     await db.commit()
     ctx = RequestContext(db, test_user.id)
     for call in (
         statements_router.get_statement(statement.id, ctx),
         get_review_conflicts(statement.id, ctx),
-        run_stage2_checks(ConsistencyCheckRunRequest(statement_id=statement.id), ctx),
-        run_reconciliation(ReconciliationRunRequest(statement_id=statement.id), ctx=ctx),
     ):
         with pytest.raises(DomainError) as exc:
             await call

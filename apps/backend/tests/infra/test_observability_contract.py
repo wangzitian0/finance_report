@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import pytest
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -245,6 +244,7 @@ async def test_health_instrumentation_and_logger_ast(monkeypatch, capsys) -> Non
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
     from infra2_sdk.service import ProbeResult
+
     from src import main as main_module
     from src.boot import Bootloader
     from src.observability import ErrorIds
