@@ -109,3 +109,52 @@ async def test_a_voided_entry_that_was_typed_in_again_is_that_row(client: AsyncC
         Decimal("0"),
     )
     assert balances["Expense - To Confirm"] == Decimal("0")
+
+
+CARD_REPAID = [("DEBIT", "card", "1000.00"), ("CREDIT", "dbs", "1000.00")]
+
+
+@pytest.mark.parametrize(
+    "entry,statement_account,out,into,is_the_same_money",
+    [
+        pytest.param(PAID_FROM_DBS, "dbs", "1000.00", "", True, id="paid from the account"),
+        pytest.param(PAID_FROM_DBS, "dbs", "", "1000.00", False, id="row comes in, entry paid out"),
+        pytest.param(CARD_REPAID, "card", "", "1000.00", True, id="card statement shows the repayment"),
+        pytest.param(CARD_REPAID, "card", "1000.00", "", False, id="card purchase is not the repayment"),
+    ],
+)
+async def test_an_entry_stands_for_a_row_only_on_the_same_account_the_same_way(
+    client: AsyncClient,
+    entry: list[tuple[str, str, str]],
+    statement_account: str,
+    out: str,
+    into: str,
+    is_the_same_money: bool,
+) -> None:
+    books = await _books(client)
+    await _manual_entry(client, books, entry)
+
+    statement = await _upload_one_row(client, books[statement_account], out, into)
+    approved = await _approve(client, statement)
+
+    assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    booked_from_the_row = sum(abs(balances.get(f"{side} - To Confirm", Decimal("0"))) for side in ("Expense", "Income"))
+    assert booked_from_the_row == Decimal("0.00" if is_the_same_money else "1000.00")
+
+
+async def test_a_typed_transfer_is_the_row_of_both_accounts(client: AsyncClient) -> None:
+    books = await _books(client)
+    await _manual_entry(client, books, [("DEBIT", "ocbc", "1000.00"), ("CREDIT", "dbs", "1000.00")])
+
+    for account, opening, closing, out, into in [
+        ("dbs", "5000.00", "4000.00", "1000.00", ""),
+        ("ocbc", "0.00", "1000.00", "", "1000.00"),
+    ]:
+        export = _bank_csv("2026-05-01", "2026-05-31", opening, closing, [("2026-05-08", MEMO, out, into)])
+        statement = await _upload(client, f"{account}.csv", export, "DBS", account_id=books[account])
+        assert (await _approve(client, statement)).status_code == 200
+
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["OCBC Savings"]) == (Decimal("4000.00"), Decimal("1000.00"))
+    assert balances.get("Expense - To Confirm", Decimal("0")) == balances.get("Income - To Confirm", Decimal("0")) == 0
