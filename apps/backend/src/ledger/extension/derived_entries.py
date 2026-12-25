@@ -37,6 +37,7 @@ class DerivedEntry:
     on: date
     memo: str
     lines: tuple[DerivedLine, ...]
+    source: UUID | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +83,7 @@ def _stored(entry: JournalEntry) -> DerivedEntry:
             )
             for line in entry.lines
         ),
+        entry.source_id,
     )
 
 
@@ -117,6 +119,7 @@ async def replace_derived_entries(db: AsyncSession, user_id: UUID, base: str, en
                 "entry_date": entry.on,
                 "memo": entry.memo[:JOURNAL_MEMO_MAX_LENGTH],
                 "source_type": JournalEntrySourceType.BOOK,
+                "source_id": entry.source,
                 "base_currency": base,
                 "status": JournalEntryStatus.DRAFT,
             }

@@ -123,6 +123,7 @@ async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Ent
             entry.on,
             fit_journal_memo(entry.memo),
             tuple([await line(of, _event_type(entry)) for of in entry.lines]),
+            entry.source,
         )
         for entry in entries
     ]

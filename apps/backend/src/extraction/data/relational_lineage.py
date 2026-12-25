@@ -18,6 +18,7 @@ from src.extraction.base.types import extract_source_document_ids
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
+from src.extraction.orm.source_row import SourceRow
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     JournalEntryLike,
@@ -512,6 +513,43 @@ def _missing_bundle() -> EvidenceLineageBundle:
     )
 
 
+async def _add_source_of_book_entry(
+    db: AsyncSession, *, acc: _GraphAccumulator, entry: JournalEntryLike, entry_node: RelationalLineageNode
+) -> None:
+    """The row that the entry is of and its file. An entry of a printed balance names the statement alone."""
+    row = await db.scalar(select(SourceRow).where(SourceRow.user_id == entry.user_id, SourceRow.id == entry.source_id))
+    booked = entry_node
+    if row is not None:
+        booked = acc.add_node(
+            node_kind="atomic_fact",
+            entity_type="source_row",
+            entity_id=row.id,
+            properties={
+                "txn_date": row.on.isoformat(),
+                "direction": "IN" if row.money_in else "OUT",
+                "amount": str(row.amount),
+                "currency": row.currency,
+            },
+        )
+        acc.add_edge(from_node=booked, to_node=entry_node, relation="posted_as")
+    doc = await db.scalar(
+        select(UploadedDocument)
+        .join(StatementSummary, StatementSummary.uploaded_document_id == UploadedDocument.id)
+        .where(
+            StatementSummary.user_id == entry.user_id,
+            StatementSummary.id == (row.statement_id if row is not None else entry.source_id),
+        )
+    )
+    if doc is not None:
+        doc_node = acc.add_node(
+            node_kind="source_document",
+            entity_type="uploaded_document",
+            entity_id=doc.id,
+            properties=doc_node_props(doc),
+        )
+        acc.add_edge(from_node=doc_node, to_node=booked, relation="supports")
+
+
 async def _populate_entry_lineage(
     db: AsyncSession,
     *,
@@ -538,6 +576,9 @@ async def _populate_entry_lineage(
             )
             acc.add_edge(from_node=entry_node, to_node=line_node, relation="contains")
     if direction not in {"upstream", "both"}:
+        return entry_node
+    if entry.source_type is JournalEntrySourceType.BOOK:
+        await _add_source_of_book_entry(db, acc=acc, entry=entry, entry_node=entry_node)
         return entry_node
 
     if entry.source_id is None:

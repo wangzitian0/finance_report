@@ -53,6 +53,8 @@ class Entry:
     on: date
     memo: str
     lines: tuple[Line, ...]
+    # The row that it is of, or the statement that prints the balance.
+    source: UUID
 
 
 Rates = Callable[[str, date], Decimal]
@@ -98,7 +100,7 @@ class Book:
             else:
                 back = self._line(side, not row.money_in, row.amount, row.currency, on)
             lines = (self._line(row.account_id, row.money_in, row.amount, row.currency, on), back)
-            return Entry(event.id, row.on, row.text, lines)
+            return Entry(event.id, row.on, row.text, lines, row.id)
         # Both sides go through the money in transit, at the rate of the day that the money left.
         out = other if row.money_in else event
         left = self.value(out)
@@ -110,7 +112,7 @@ class Book:
             if difference:
                 side = Side.FX_GAIN if difference > 0 else Side.FX_LOSS
                 lines.append(self._line(side, difference < 0, abs(difference), self.base, row.on))
-        return Entry(event.id, row.on, row.text, tuple(lines))
+        return Entry(event.id, row.on, row.text, tuple(lines), row.id)
 
     def _balances(
         self, printed: Sequence[PrintedBalance], events: Sequence[Event], hand: Sequence[HandLine]
@@ -119,7 +121,7 @@ class Book:
         first = min(printed, key=lambda balance: (balance.start, balance.end))
         account, currency = first.account_id, first.currency
         before = sum((line.amount for line in hand if line.on < first.start), Decimal("0"))
-        checks = [(uuid5(NAMESPACE, f"{account} opening"), Side.OPENING, first.start, first.opening - before)]
+        checks = [(uuid5(NAMESPACE, f"{account} opening"), Side.OPENING, first.start, first.opening - before, first)]
         added, seen = first.opening - before, set[UUID]()
         for balance in sorted(printed, key=lambda balance: (balance.end, balance.start)):
             seen.add(balance.statement_id)
@@ -142,11 +144,10 @@ class Book:
                 )
                 # Its own rows lead from its first balance to its last: what is missing happened before it.
                 on = balance.start if to_money(balance.opening + own - balance.closing) == 0 else balance.end
-                checks.append(
-                    (uuid5(NAMESPACE, f"{account} {balance.start} {balance.end}"), Side.UNEXPLAINED, on, missing)
-                )
+                entry_id = uuid5(NAMESPACE, f"{account} {balance.start} {balance.end}")
+                checks.append((entry_id, Side.UNEXPLAINED, on, missing, balance))
                 added += missing
-        for entry_id, side, on, amount in checks:
+        for entry_id, side, on, amount, of in checks:
             if amount := to_money(amount):
                 yield Entry(
                     entry_id,
@@ -156,6 +157,7 @@ class Book:
                         self._line(account, amount > 0, abs(amount), currency, on),
                         self._line(side, amount < 0, abs(amount), currency, on),
                     ),
+                    of.statement_id,
                 )
 
     def entries(
