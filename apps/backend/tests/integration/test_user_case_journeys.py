@@ -36,6 +36,14 @@ def _bank_csv(start: str, end: str, opening: str, closing: str, rows: list[tuple
     return (_BANK_HEADER + body).encode()
 
 
+async def _say(client: AsyncClient, statement: str, text: str, category: str) -> None:
+    """The person says on the page of the statement what one of its rows was."""
+    rows = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+    about = next(f"event {row['event_id']}" for row in rows if row["text"] == text)
+    said = await client.put("/book/judgements", json={"about": about, "category": category})
+    assert said.status_code == 204, said.text
+
+
 async def _account(client: AsyncClient, name: str, account_type: str) -> str:
     response = await client.post("/accounts", json={"name": name, "type": account_type, "currency": "SGD"})
     assert response.status_code == 201, response.text
@@ -179,12 +187,8 @@ async def test_bad_statement_is_kept_out_of_the_books_and_a_rejected_one_is_take
 
 
 @pytest.mark.uc("UC-22")
-async def test_counter_account_made_during_review_posts_nothing_until_the_reviewer_confirms(
-    client: AsyncClient,
-) -> None:
-    # A user who wants to decide first has turned the setting off.
-    settings = await client.patch("/users/me/settings", json={"auto_accept_ai_suggestions": False})
-    assert settings.status_code == 200, settings.text
+async def test_a_row_is_booked_on_an_account_that_the_person_makes_for_it(client: AsyncClient) -> None:
+    """The statement is in the books at once. The account of the rent is not there yet, so the person makes it."""
     bank = await _account(client, "DBS Savings", "ASSET")
     rows = [("2026-05-02", "Salary", "", "5000.00"), ("2026-05-05", "Rent", "1500.00", "")]
     statement = await _upload(
@@ -194,63 +198,18 @@ async def test_counter_account_made_during_review_posts_nothing_until_the_review
         "DBS",
         account_id=bank,
     )
-    open_rows = await _get(client, f"/reconciliation/unmatched?statement_id={statement}")
-    assert len(open_rows["items"]) == 2
-    by_memo = {row["description"]: row["id"] for row in open_rows["items"]}
-    choices = (await _get(client, "/accounts"))["items"]
-    assert [item["name"] for item in choices] == ["DBS Savings"]
+    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    booked = _money("5000.00", "1500.00", "3500.00")
+    assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == booked
+    before = await _balances(client)
 
-    # The reviewer makes the missing account. It is offered, and nothing else happens.
-    rent_account = await _account(client, "Housing Rent", "EXPENSE")
-    choices = (await _get(client, "/accounts"))["items"]
-    assert len(choices) == 2
-    assert {item["name"] for item in choices} == {"DBS Savings", "Housing Rent"}
-    assert (await _get(client, "/journal-entries"))["total"] == 0
-    refused = await _approve(client, statement)
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["error_id"] == "economic_disposition_required"
-    assert (await _get(client, "/journal-entries"))["total"] == 0
+    rent = await _account(client, "Housing Rent", "EXPENSE")
+    assert {name: amount for name, amount in (await _balances(client)).items() if amount} == before
 
-    # The reviewer confirms the account for the rent row.
-    confirmed = await client.post(
-        f"/reconciliation/unmatched/{by_memo['Rent']}/reviewed-dispositions",
-        json={
-            "intent": "expense",
-            "counter_account_id": rent_account,
-            "category": "Housing",
-            "rationale": "Monthly rent",
-        },
-    )
-    assert confirmed.status_code == 200, confirmed.text
-    journal = (await _get(client, "/journal-entries"))["items"]
-    assert len(journal) == 1
-    assert len(journal[0]["lines"]) == 2
-    assert {(line["account_id"], line["direction"], Decimal(line["amount"])) for line in journal[0]["lines"]} == {
-        (rent_account, "DEBIT", Decimal("1500.00")),
-        (bank, "CREDIT", Decimal("1500.00")),
-    }
-    still_open = (await _get(client, f"/reconciliation/unmatched?statement_id={statement}"))["items"]
-    assert [row["description"] for row in still_open] == ["Salary"]
-
-    salary_account = await _account(client, "Employer Salary", "INCOME")
-    confirmed = await client.post(
-        f"/reconciliation/unmatched/{by_memo['Salary']}/reviewed-dispositions",
-        json={
-            "intent": "income",
-            "counter_account_id": salary_account,
-            "category": "Salary",
-            "rationale": "Monthly pay",
-        },
-    )
-    assert confirmed.status_code == 200, confirmed.text
-    approved = await _approve(client, statement)
-    assert approved.status_code == 200, approved.text
+    await _post_entry(client, "2026-05-05", rent, bank, "1500.00")
     balances = await _balances(client)
-    assert (balances["DBS Savings"], balances["Housing Rent"], balances["Employer Salary"]) == (
-        Decimal("4500.00"),
-        Decimal("1500.00"),
-        Decimal("5000.00"),
-    )
+    assert (balances["DBS Savings"], balances["Housing Rent"]) == (Decimal("4500.00"), Decimal("1500.00"))
+    assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == booked
 
 
 async def _post_entry(client: AsyncClient, day: str, debit: str, credit: str, amount: str) -> None:
@@ -427,6 +386,7 @@ async def _statuses(client: AsyncClient) -> dict[str, str]:
     return {entry["memo"]: entry["status"] for entry in journal}
 
 
+@pytest.mark.old_path
 async def test_one_batch_decision_clears_the_review_queue_without_booking_anything_twice(
     client: AsyncClient,
 ) -> None:
@@ -489,6 +449,7 @@ async def test_one_batch_decision_clears_the_review_queue_without_booking_anythi
     assert before["DBS Savings"] == Decimal("1370.00")
 
 
+@pytest.mark.old_path
 async def test_batch_approval_waits_for_the_checks_and_commits_all_of_it_or_nothing(client: AsyncClient) -> None:
     """A batch is refused while a consistency check is open, and one unacceptable match refuses the whole batch.
 
@@ -575,39 +536,19 @@ async def test_batch_approval_waits_for_the_checks_and_commits_all_of_it_or_noth
     assert await _balances(client) == before
 
 
-async def _review_row(client: AsyncClient, row_id: str, intent: str, counter: str, category: str | None = None):
-    body = {"intent": intent, "counter_account_id": counter, "rationale": "Statement review"}
-    if category:
-        body["category"] = category
-    response = await client.post(f"/reconciliation/unmatched/{row_id}/reviewed-dispositions", json=body)
-    assert response.status_code == 200, response.text
-
-
-async def _open_rows(client: AsyncClient, statement_id: str, count: int) -> dict[str, str]:
-    rows = (await _get(client, f"/reconciliation/unmatched?statement_id={statement_id}"))["items"]
-    assert len(rows) == count
-    return {row["description"]: row["id"] for row in rows}
-
-
 @pytest.mark.uc("UC-29")
 async def test_card_refund_lowers_the_expense_and_the_bank_payment_clears_the_card_once(
     client: AsyncClient,
 ) -> None:
     bank = await _account(client, "DBS Savings", "ASSET")
     card = await _account(client, "Visa Card", "LIABILITY")
-    food = await _account(client, "Groceries", "EXPENSE")
-    bank_statement = await _upload(
+    await _upload(
         client,
         "bank.csv",
         _bank_csv("2026-05-01", "2026-05-31", "1000.00", "830.00", [("2026-05-22", "VISA PAYMENT", "170.00", "")]),
         "DBS",
         account_id=bank,
     )
-    rows = await _open_rows(client, bank_statement, 1)
-    await _review_row(client, rows["VISA PAYMENT"], "card_repayment", card)
-    approved = await _approve(client, bank_statement)
-    assert approved.status_code == 200, approved.text
-
     card_rows = [
         ("2026-05-04", "SUPERMARKET", "200.00", ""),
         ("2026-05-09", "SUPERMARKET REFUND", "", "30.00"),
@@ -620,22 +561,13 @@ async def test_card_refund_lowers_the_expense_and_the_bank_payment_clears_the_ca
         "DBS",
         account_id=card,
     )
-    rows = await _open_rows(client, card_statement, 3)
-    await _review_row(client, rows["SUPERMARKET"], "expense", food, "Groceries")
-    await _review_row(client, rows["SUPERMARKET REFUND"], "expense_refund", food, "Groceries")
-    assert (await _balances(client))["Visa Card"] == Decimal("0.00")
+    await _say(client, card_statement, "SUPERMARKET", "GROCERIES")
+    await _say(client, card_statement, "SUPERMARKET REFUND", "GROCERIES")
 
-    # The card's own line for the payment is matched to the entry the bank statement made, not booked again.
-    run = await client.post("/reconciliation/runs", json={"statement_id": card_statement})
-    assert run.status_code == 200, run.text
-    assert (run.json()["auto_accepted"], run.json()["unmatched"]) == (1, 0)
-    approved = await _approve(client, card_statement)
-    assert approved.status_code == 200, approved.text
-
-    # The opening balance, the payment, the purchase and the refund.
-    assert (await _get(client, "/journal-entries"))["total"] == 4
+    # The opening balance, the two sides of the payment, the purchase and the refund.
+    assert (await _get(client, "/journal-entries"))["total"] == 5
     balances = await _balances(client)
-    assert (balances["DBS Savings"], balances["Visa Card"], balances["Groceries"]) == (
+    assert (balances["DBS Savings"], balances["Visa Card"], balances["Expense - Groceries"]) == (
         Decimal("830.00"),
         Decimal("0.00"),
         Decimal("170.00"),
@@ -797,7 +729,7 @@ async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_an
 ) -> None:
     """Two instalments of the same amount, each typed by hand before the bank statement arrives.
 
-    The statement rows are then matched to the typed entries. The split of an imported row is the UC-25 journey below.
+    Each typed entry takes the place of its row. The split of an imported row is the UC-25 journey below.
     """
     bank = await _account(client, "DBS Savings", "ASSET")
     loan = await _account(client, "HDB Loan", "LIABILITY")
@@ -830,24 +762,18 @@ async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_an
         posted = await client.post(f"/journal-entries/{draft.json()['id']}/postings")
         assert posted.status_code == 200, posted.text
 
-    # The bank shows one amount for each instalment. Both are matched to the split entries, not booked again.
+    # The bank shows one amount for each instalment. Neither is booked a second time.
     rows = [
         ("2026-05-05", "HDB LOAN INSTALMENT 2026-05-05", "2000.00", ""),
         ("2026-06-05", "HDB LOAN INSTALMENT 2026-06-05", "2000.00", ""),
     ]
-    statement = await _upload(
+    await _upload(
         client,
         "loan.csv",
         _bank_csv("2026-05-01", "2026-06-30", "10000.00", "6000.00", rows),
         "DBS",
         account_id=bank,
     )
-    run = await client.post("/reconciliation/runs", json={"statement_id": statement})
-    assert run.status_code == 200, run.text
-    assert (run.json()["auto_accepted"], run.json()["unmatched"]) == (2, 0)
-    approved = await _approve(client, statement)
-    assert approved.status_code == 200, approved.text
-
     # The opening balances and the two instalments.
     assert (await _get(client, "/journal-entries"))["total"] == 3
     balances = await _balances(client)
@@ -870,6 +796,86 @@ async def test_mortgage_instalment_is_booked_once_with_principal_off_the_loan_an
 
 @pytest.mark.uc("UC-25")
 async def test_imported_mortgage_instalment_is_split_into_principal_and_interest_in_one_entry(
+    client: AsyncClient,
+) -> None:
+    """The bank shows one amount for each instalment. The person types its parts as the lender's letter states them.
+
+    The loan takes the principal, the expense takes the interest, and the bank pays once. A wrong split is voided and
+    entered again. The product computes no amortization schedule: the person types both shares.
+    """
+    bank = await _account(client, "DBS Savings", "ASSET")
+    loan = await _account(client, "HDB Loan", "LIABILITY")
+    interest = await _account(client, "Loan Interest", "EXPENSE")
+    opened = await client.post(
+        "/accounts/opening-balances",
+        json={"entry_date": "2026-04-30", "balances": {bank: "10000.00", loan: "300000.00"}},
+    )
+    assert opened.status_code == 201, opened.text
+    rows = [
+        ("2026-05-05", "HDB LOAN INSTALMENT MAY", "2000.00", ""),
+        ("2026-06-05", "HDB LOAN INSTALMENT JUN", "2000.00", ""),
+    ]
+    statement = await _upload(
+        client,
+        "loan.csv",
+        _bank_csv("2026-05-01", "2026-06-30", "10000.00", "6000.00", rows),
+        "DBS",
+        account_id=bank,
+    )
+    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+
+    async def split(day: str, principal: str, interest_part: str) -> str:
+        # On the form the person says that what goes to the loan is principal.
+        parts = [(loan, "DEBIT", principal), (interest, "DEBIT", interest_part), (bank, "CREDIT", "2000.00")]
+        lines = [
+            {"account_id": account, "direction": side, "amount": amount, "currency": "SGD"}
+            for account, side, amount in parts
+        ]
+        lines[0]["tags"] = {"economic_category": "LOAN_PRINCIPAL"}
+        entry = {"entry_date": day, "memo": "Lender's repayment letter", "lines": lines}
+        draft = await client.post("/journal-entries", json=entry)
+        if draft.status_code != 201:
+            return draft.text
+        posted = await client.post(f"/journal-entries/{draft.json()['id']}/postings")
+        assert posted.status_code == 200, posted.text
+        return draft.json()["id"]
+
+    # One dollar short of the row: nothing is booked.
+    assert "not balanced" in await split("2026-05-05", "1200.00", "799.00")
+    await split("2026-05-05", "1200.00", "800.00")
+    # June is typed wrong, voided and typed again.
+    wrong = await split("2026-06-05", "1302.30", "697.70")
+    voided = await client.post(f"/journal-entries/{wrong}/voidings", json={"reason": "Typed wrong"})
+    assert voided.status_code == 200, voided.text
+    await split("2026-06-05", "1203.20", "796.80")
+
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["HDB Loan"], balances["Loan Interest"]) == (
+        Decimal("6000.00"),
+        Decimal("297596.80"),
+        Decimal("1596.80"),
+    )
+    assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("0.00", "800.00", "-800.00")
+    assert _totals(await _income(client, "2026-06-01", "2026-06-30")) == _money("0.00", "796.80", "-796.80")
+    # Cash flow by section: operating (interest), investing, financing (principal).
+    assert await _cash_sections(client, "2026-05-01", "2026-05-31") == _money("-800.00", "0.00", "-1200.00")
+    assert await _cash_sections(client, "2026-06-01", "2026-06-30") == _money("-796.80", "0.00", "-1203.20")
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-06-30")
+    assert (Decimal(sheet["total_assets"]), Decimal(sheet["total_liabilities"])) == (
+        Decimal("6000.00"),
+        Decimal("297596.80"),
+    )
+
+
+async def _open_rows(client: AsyncClient, statement_id: str, count: int) -> dict[str, str]:
+    rows = (await _get(client, f"/reconciliation/unmatched?statement_id={statement_id}"))["items"]
+    assert len(rows) == count
+    return {row["description"]: row["id"] for row in rows}
+
+
+@pytest.mark.old_path
+@pytest.mark.uc("UC-25")
+async def test_the_reviewer_splits_an_imported_instalment_and_a_split_one_cent_short_is_refused(
     client: AsyncClient,
 ) -> None:
     """The bank shows one amount for each instalment. The reviewer splits the row as the lender's letter states it.

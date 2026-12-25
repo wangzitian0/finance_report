@@ -24,6 +24,7 @@ from tests.integration.test_user_case_journeys import (
     _get,
     _income,
     _money,
+    _say,
     _totals,
     _upload,
 )
@@ -89,14 +90,6 @@ async def _approve_if_waiting(client: AsyncClient, statement: str) -> None:
 async def _post(client: AsyncClient, filename: str, content: bytes, institution: str, account: str) -> None:
     statement = await _upload(client, filename, content, institution, account_id=account)
     await _approve_if_waiting(client, statement)
-
-
-async def _say(client: AsyncClient, statement: str, text: str, category: str) -> None:
-    """The person says on the page of the statement what one of its rows was."""
-    rows = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
-    about = next(f"event {row['event_id']}" for row in rows if row["text"] == text)
-    said = await client.put("/book/judgements", json={"about": about, "category": category})
-    assert said.status_code == 204, said.text
 
 
 async def _flows(client: AsyncClient) -> tuple[Decimal, Decimal, Decimal]:
