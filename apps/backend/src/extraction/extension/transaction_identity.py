@@ -17,7 +17,6 @@ from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionIdenti
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import get_account_by_id
 
-
 #: Where a removed file keeps the hash that it gave up for a new upload of the same bytes.
 REMOVED_FILE_HASH = "removed_file_hash"
 

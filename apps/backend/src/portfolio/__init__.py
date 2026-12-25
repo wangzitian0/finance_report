@@ -31,10 +31,6 @@ from src.portfolio.base import (
     XIRRCalculationError,
     reconcile_position_and_lots,
 )
-from src.portfolio.orm.portfolio import (
-    DividendType,
-    InvestmentTransactionType,
-)
 from src.portfolio.extension import (
     InvestmentAccountingResult,
     InvestmentAccountingService,
@@ -46,7 +42,6 @@ from src.portfolio.extension import (
     calculate_time_weighted_return,
     calculate_xirr,
     get_asset_class_allocation,
-    rebuild_holdings,
     get_geography_allocation,
     get_sector_allocation,
     held_on,
@@ -59,6 +54,7 @@ from src.portfolio.extension import (
     portfolio_market_basis_by_account,
     portfolio_service,
     position_currencies,
+    rebuild_holdings,
     split_cost_basis_and_residual,
 )
 from src.portfolio.extension.positions import (
@@ -66,6 +62,10 @@ from src.portfolio.extension.positions import (
     PositionServiceError,
     ReconcileResult,
     cleanup_positions_after_snapshot_release,
+)
+from src.portfolio.orm.portfolio import (
+    DividendType,
+    InvestmentTransactionType,
 )
 
 __all__ = [

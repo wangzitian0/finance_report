@@ -1,34 +1,17 @@
-"""Statement Stage-1 workflow contracts.
-
-Service-level orchestration for the Stage-1 state transition (approve/reject),
-flushing changes so the request/session boundary owns commit and rollback.
-"""
+"""Refresh the planner statistics of the tenant tables after a file went into the books (#2629, #2970)."""
 
 from __future__ import annotations
 
 import asyncio
 import os
-from uuid import UUID
 
 from infra2_sdk.config import EnvironmentTier
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.config import settings
 from src.database import async_session_maker, get_test_session_maker
-from src.extraction.base.source_vocabulary import BankStatementStatus
-from src.extraction.extension.statement_posting import (
-    StatementPostingDependencies,
-    reconcile_statement_custody_chains,
-    release_statement_ledger_effects,
-    resolve_statement_base_currency,
-)
-from src.extraction.extension.statement_validation import (
-    approve_statement_with_transactions,
-    reject_statement,
-)
-from src.extraction.orm.statement_summary import StatementSummary
 from src.observability import get_logger, safe_error_message
 from src.runtime import resolve_tier_or_production
 
@@ -106,77 +89,3 @@ def request_tenant_statistics_refresh(db: AsyncSession) -> None:
     _refresh_requested = True
     if _refresh_task is None or _refresh_task.done():
         _refresh_task = asyncio.create_task(_refresh_tenant_statistics())
-
-
-async def approve_statement_workflow(
-    db: AsyncSession,
-    statement_id: UUID,
-    user_id: UUID,
-    *,
-    dependencies: StatementPostingDependencies,
-    expected_source_result_digest: str | None = None,
-) -> None:
-    """Approve a PARSED statement and put it into the books, as one committed unit.
-
-    Owns the PARSED→APPROVED transition, the rebuild of the books, and the single ``commit`` that makes them durable
-    together. The refresh of the planner statistics is requested after that commit and runs in the background (#2970).
-    Domain errors (``ValueError``) propagate uncommitted so the caller can map them to HTTP 400 (and roll back the
-    surrounding session).
-    """
-    await approve_statement_with_transactions(
-        db, statement_id, user_id, expected_source_result_digest=expected_source_result_digest
-    )
-    await dependencies.rebuild_book(db, user_id)
-    await db.commit()
-    request_tenant_statistics_refresh(db)
-
-
-async def reject_statement_workflow(
-    db: AsyncSession,
-    statement_id: UUID,
-    user_id: UUID,
-    *,
-    reason: str | None = None,
-    dependencies: StatementPostingDependencies,
-    base_currency: str | None = None,
-) -> StatementSummary:
-    """Reject a PARSED statement and flush the transition, returning the refreshed row.
-
-    Owns the PARSED→REJECTED transition, releasing ledger/statement-chain effects
-    before flushing so the caller's transaction boundary commits atomically.
-    """
-    # The reject changes the status, so the status before the reject decides which statements keep a shared row.
-    # A missing statement gives None here, and ``reject_statement`` reports it.
-    status_before = (
-        await db.execute(
-            select(StatementSummary.status)
-            .where(StatementSummary.id == statement_id, StatementSummary.user_id == user_id)
-            .with_for_update(key_share=True)
-        )
-    ).scalar_one_or_none()
-    statement = await reject_statement(db, statement_id, user_id, reason=reason)
-    # A reject of an APPROVED statement keeps a row only for another APPROVED statement.
-    # Any other reject keeps a row for every statement that is not RETIRED and not REJECTED (#2888).
-    resolved_base_currency = await resolve_statement_base_currency(
-        db, user_id, base_currency=base_currency, dependencies=dependencies
-    )
-    await release_statement_ledger_effects(
-        db,
-        statement,
-        user_id,
-        was_approved=status_before == BankStatementStatus.APPROVED,
-        reason=reason or "Statement rejected",
-        dependencies=dependencies,
-        base_currency=resolved_base_currency,
-    )
-    await reconcile_statement_custody_chains(
-        db,
-        statement=statement,
-        user_id=user_id,
-        dependencies=dependencies,
-        base_currency=resolved_base_currency,
-    )
-    await dependencies.rebuild_book(db, user_id)
-    await db.flush()
-    await db.refresh(statement)
-    return statement

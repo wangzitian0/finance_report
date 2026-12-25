@@ -5,13 +5,13 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
+
 from src.audit import normalize_currency_code, to_money
 from src.database import get_session_maker
 from src.deps import Ctx, CurrentUserId, ReadCtx
 from src.identity import get_effective_base_currency
 from src.observability import get_logger
 from src.platform import PreconditionFailedError, ResourceNotFoundError
-from src.pricing import get_exchange_rate
 from src.portfolio import (
     AssetNotFoundError,
     InvestmentAccountingService,
@@ -23,6 +23,7 @@ from src.portfolio import (
     get_sector_allocation as sector_allocation_breakdowns,
     portfolio_service,
 )
+from src.pricing import get_exchange_rate
 from src.schemas.portfolio import (
     AllocationBreakdownResponse,
     CostBasisMethodUpdateRequest,

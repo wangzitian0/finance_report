@@ -13,9 +13,9 @@ only persists the observation fact and its versioning.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
-import re
 from uuid import UUID, uuid4
 
 from sqlalchemy import select

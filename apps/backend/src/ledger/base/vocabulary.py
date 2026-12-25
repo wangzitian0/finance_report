@@ -7,8 +7,8 @@ SQLAlchemy, database persistence, or runtime configuration.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 import enum
+from collections.abc import Iterable
 from typing import Literal
 
 from src.audit import JournalEntrySourceType

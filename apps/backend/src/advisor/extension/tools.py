@@ -14,8 +14,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.book import read_stats
 from src.advisor.base.guardrails import redact_sensitive
+from src.book import read_stats
 from src.extraction import list_user_statement_summaries
 from src.llm import AgentRunContext, AgentTool
 from src.platform import require_base_currency
@@ -209,7 +209,6 @@ async def get_statements_overview(
             "institution": row.institution,
             "currency": row.currency,
             "status": row.status.value,
-            "stage1_status": row.stage1_status.value if row.stage1_status else None,
             "period_start": row.period_start.isoformat() if row.period_start else None,
             "period_end": row.period_end.isoformat() if row.period_end else None,
             "opening_balance": str(row.opening_balance) if row.opening_balance is not None else None,

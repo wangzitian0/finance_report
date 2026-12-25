@@ -28,7 +28,6 @@ from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.platform import ConflictError, ValidationFailedError, paginate
 from src.audit import (
     SqlTraceRecordRepository,
     TraceAuthorityProfile,
@@ -42,7 +41,6 @@ from src.audit import (
     text_digest,
 )
 from src.extraction.base.issue_codes import RunDiagnosticsSnapshot, classify_run_failure_code
-from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.run_vocabulary import (
     ACTIVE_RUN_STATES,
     ERROR_MESSAGE_MAX_LENGTH,
@@ -51,12 +49,14 @@ from src.extraction.base.run_vocabulary import (
     RunState,
     RunTrigger,
 )
+from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.types import RunHints
 from src.extraction.extension.prompts.hints import run_prompt_digest
 from src.extraction.extension.prompts.statement import PARSING_PROMPT_TEMPLATE_VERSION, hints_apply_to_file_type
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
 from src.observability import get_logger
+from src.platform import ConflictError, ValidationFailedError, paginate
 
 logger = get_logger(__name__)
 
@@ -465,9 +465,8 @@ async def start_user_extract_run(
     allowed_statuses: frozenset[BankStatementStatus],
     strict_hints: bool,
     load_content: Callable[[], Awaitable[bytes]],
-    while_pending: Callable[[], Awaitable[StatementSummary]] | None = None,
 ) -> StartedRun:
-    """Start a user run that extracts the statement again. The one entry of POST runs and of the reject.
+    """Start a user run that extracts the statement again.
 
     The order is fixed and every step before the run insert writes nothing:
     1. The CSV rule. A CSV parse sends no prompt, so hints on a CSV statement raise `HintsNotApplicable`
@@ -476,8 +475,7 @@ async def start_user_extract_run(
     3. The statement row is locked with FOR NO KEY UPDATE and its status checked against `allowed_statuses`.
        A status that changed after the caller's read raises `StatementStatusChanged`.
     4. The run is inserted with the latest run as its parent. An active run raises `ActiveRunExists`.
-    5. `while_pending` runs (the reject workflow), then the status is set to PARSING and the error cleared. A file
-       that is in the books keeps its status: its old reading counts until the new one is in, and stays when the
+    5. The status is set to PARSING and the error cleared. A file that is in the books keeps its status: its old reading counts until the new one is in, and stays when the
        new one fails.
 
     The statement row comes first and the run insert second, the order of the whole change. The function does
@@ -492,12 +490,10 @@ async def start_user_extract_run(
     locked, run = await _start_user_run(
         db, statement_id, user_id, allowed_statuses, kind=RunKind.EXTRACT, hints=effective
     )
-    statement = await while_pending() if while_pending is not None else locked
+    statement = locked
     if statement.status is not BankStatementStatus.APPROVED:
         statement.status = BankStatementStatus.PARSING
         statement.validation_error = None
-    # A new extraction gives new rows. The reviewer confirmed the rows of the earlier one (#3178).
-    statement.clear_conflict_resolution()
     return StartedRun(run_id=run.id, statement=statement, content=content)
 
 

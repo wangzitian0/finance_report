@@ -18,6 +18,13 @@ from src.extraction.base.coverage_types import (
     AccountCoverageListResponse,
     AccountCoverageResponse,
 )
+from src.extraction.base.disposition import (
+    DispositionMode,
+    DispositionPolicy,
+    DispositionStatus,
+    EconomicIntent,
+    StatementDispositionPolicySnapshot,
+)
 from src.extraction.base.issue_codes import (
     RunDiagnosticsSnapshot,
     RunFailureCode,
@@ -25,13 +32,6 @@ from src.extraction.base.issue_codes import (
     build_redacted_diagnostics,
     classify_run_failure_code,
     classify_statement_issue_codes,
-)
-from src.extraction.base.disposition import (
-    DispositionMode,
-    DispositionPolicy,
-    DispositionStatus,
-    EconomicIntent,
-    StatementDispositionPolicySnapshot,
 )
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,
@@ -50,10 +50,6 @@ from src.extraction.base.result import (
     StatementBalanceFact,
     StatementExtractionResult,
     StatementSourceType,
-)
-from src.extraction.base.reviewed_statement_envelope import (
-    ReviewedStatementEnvelopeCommand,
-    supports_reviewed_statement_envelope,
 )
 from src.extraction.base.types import (
     DocumentSource,
@@ -90,7 +86,6 @@ __all__ = [
     "ParseJob",
     "RetryableStatementIngestionError",
     "ResolvedStatementContribution",
-    "ReviewedStatementEnvelopeCommand",
     "RunDiagnosticsSnapshot",
     "RunFailureCode",
     "StatementIssueCode",
@@ -110,5 +105,4 @@ __all__ = [
     "StatementSourceType",
     "StatementSummaryView",
     "UploadedDocumentView",
-    "supports_reviewed_statement_envelope",
 ]

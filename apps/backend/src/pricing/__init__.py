@@ -57,7 +57,6 @@ from src.pricing.base.manual_valuation import (
 )
 from src.pricing.extension import (
     MARKET_DATA_QUANTITY_UNIT,
-    ExchangeRateLookup,
     FetchedFreshnessSync,
     FetchedMarketSync,
     FetchedScopeSync,
@@ -119,7 +118,6 @@ from src.pricing.extension.valuation import (
 
 __all__ = [
     "Authority",
-    "ExchangeRateLookup",
     "FetchedFreshnessSync",
     "FetchedMarketSync",
     "FetchedScopeSync",

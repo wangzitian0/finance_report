@@ -13,21 +13,19 @@ from uuid import UUID, uuid4
 from infra2_sdk.telemetry import bind_log_context
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import TraceEmitter
 from src.config import settings
 from src.extraction.base.issue_codes import build_redacted_diagnostics, classify_run_failure_code
-from src.extraction.base.validation import AccountExtractionSlice
 from src.extraction.base.result import (
     SCHEMA_VERSION,
     StatementExtractionResult,
     StatementSourceType,
 )
 from src.extraction.base.run_vocabulary import ERROR_MESSAGE_MAX_LENGTH, RunActorKind, RunKind, RunTrigger
-from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentStatus, DocumentType, Stage1Status
+from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentStatus, DocumentType
 from src.extraction.base.types import (
     DocumentSource,
     ExtractedTransactionRow,
@@ -39,34 +37,35 @@ from src.extraction.base.types import (
     StatementIngestionStatus,
     extraction_artifact_dependency_digest,
 )
+from src.extraction.base.validation import AccountExtractionSlice
+from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
+from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
 from src.extraction.extension.deduplication import dual_write_layer2
+from src.extraction.extension.extraction_trace import (
+    emit_extraction_traces,
+)
 from src.extraction.extension.prompts.statement import (
     PARSING_PROMPT_TEMPLATE_VERSION,
     PROMPT_FILE_TYPES,
     parsing_template_fingerprint,
 )
-from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
-from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
-from src.extraction.extension.extraction_trace import (
-    emit_extraction_traces,
-)
 from src.extraction.extension.result_contract import build_caliber_observation_result
-from src.extraction.extension.reviewed_statement_envelope import (
-    persist_caliber_observation_result,
-    persist_statement_extraction_result,
-)
 from src.extraction.extension.service import (
     ExtractionError,
     ExtractionService,
 )
-from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError, parsing_heartbeat
 from src.extraction.extension.statement_classification_run import (
     execute_classify_run,
     judge_new_payers,
 )
+from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError, parsing_heartbeat
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     holds_something,
+)
+from src.extraction.extension.statement_results import (
+    persist_caliber_observation_result,
+    persist_statement_extraction_result,
 )
 from src.extraction.extension.statement_runs import (
     StaleRun,
@@ -351,8 +350,6 @@ async def route_brokerage_for_review_if_present(
                 summary.validation_error,
                 "No holdings were read from this brokerage file",
             )
-        if summary.status == BankStatementStatus.PARSED and summary.stage1_status != Stage1Status.APPROVED:
-            summary.stage1_status = Stage1Status.PENDING_REVIEW
         await db.flush()
         logger.info(
             "statement.brokerage_review_routing.completed",
@@ -549,9 +546,8 @@ async def handle_parse_failure(
                 error_type=error_type,
             )
             return
-        review_required = error_type == TransactionIdentityReviewRequired.__name__
-        refreshed.status = BankStatementStatus.PARSED if review_required else BankStatementStatus.REJECTED
-        refreshed.stage1_status = Stage1Status.PENDING_REVIEW if review_required else Stage1Status.REJECTED
+        rows_unclear = error_type == TransactionIdentityReviewRequired.__name__
+        refreshed.status = BankStatementStatus.PARSED if rows_unclear else BankStatementStatus.REJECTED
         refreshed.validation_error = _redacted(message)
         refreshed.confidence_score = 0
         refreshed.balance_validated = False
@@ -688,16 +684,18 @@ async def _materialize_non_split_results(
             target.currency = res.statement_currency or primary_bal.currency
             target.opening_balance = primary_bal.opening
             target.closing_balance = primary_bal.closing
-            if len(res.balances) > 1:
-                target.currency_balances = [
-                    {"currency": b.currency, "opening": str(b.opening), "closing": str(b.closing)} for b in res.balances
-                ]
-        elif res.statement_currency:
-            target.currency = res.statement_currency
+        else:
+            # A reading without balances leaves none of an earlier one.
+            target.opening_balance = target.closing_balance = None
+            target.currency = res.statement_currency or target.currency
+        target.currency_balances = (
+            [{"currency": b.currency, "opening": str(b.opening), "closing": str(b.closing)} for b in res.balances]
+            if len(res.balances) > 1
+            else None
+        )
 
         is_brokerage = res.source_type is StatementSourceType.BROKERAGE
         target.status = BankStatementStatus.PARSED
-        target.stage1_status = Stage1Status.PENDING_REVIEW
 
         extracted_rows = [
             ExtractedTransactionRow(

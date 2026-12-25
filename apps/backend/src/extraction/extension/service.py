@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.config
 from src.audit.money.currency import normalize_currency_code
+from src.extraction.base.brokerage_cash import printed_balance_not_cash
 from src.extraction.base.caliber_reconciler import (
     CaliberObservation,
     CaliberReconciliationVerdict,
@@ -27,11 +28,6 @@ from src.extraction.base.caliber_reconciler import (
     splice_targeted_page_rows,
 )
 from src.extraction.base.decoding import EXTRACTION_TIMEOUT_SECONDS, JSON_MAX_TOKENS
-from src.extraction.base.issue_codes import (
-    build_redacted_diagnostics,
-    classify_run_failure_code,
-    classify_statement_issue_codes,
-)
 from src.extraction.base.findings import (
     Finding,
     FindingCode,
@@ -40,6 +36,11 @@ from src.extraction.base.findings import (
     document_findings,
     replaces,
     score_pass,
+)
+from src.extraction.base.issue_codes import (
+    build_redacted_diagnostics,
+    classify_run_failure_code,
+    classify_statement_issue_codes,
 )
 from src.extraction.base.normalization_engine import sanitize_account_last4
 from src.extraction.base.paged_extraction import (
@@ -60,7 +61,7 @@ from src.extraction.base.result import (
     StatementExtractionResult,
 )
 from src.extraction.base.shared_days import ListedRow, Listing
-from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
+from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType, TransactionDirection
 from src.extraction.base.types import DocumentSource, ExtractedTransactionRow, RunHints
 from src.extraction.base.validation import (
     UNVERIFIED_SOURCE_SCORE_CAP,
@@ -86,7 +87,6 @@ from src.extraction.extension._base import (
 from src.extraction.extension._coerce import _CoerceMixin
 from src.extraction.extension._csv import _CsvMixin
 from src.extraction.extension._media import _PDF_BATCH_SIZE_OVERRIDE_CV, _MediaMixin
-from src.extraction.base.brokerage_cash import printed_balance_not_cash
 from src.extraction.extension.brokerage_positions import (
     BrokeragePositionSnapshot,
     brokerage_currency_balances,
@@ -784,8 +784,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         statement_file=display_filename or "unknown",
                     )
                     record_financial_invariant_violation(kind="chain_break", institution_class=institution_class)
-
-            statement.stage1_status = Stage1Status.PENDING_REVIEW
 
             try:
                 extraction_result = build_statement_extraction_result(

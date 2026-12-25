@@ -164,16 +164,15 @@ from src.observability.telemetry_metrics import (
     record_confidence_tier,
     record_core_loop_degraded,
     record_financial_invariant_violation,
+    record_llm_call_failure,
     record_low_confidence_proportion,
     record_market_data_sync_failure,
-    record_llm_call_failure,
     record_rate_limit_rejected,
     record_statement_parse_outcome,
     record_storage_sweep_failure,
     run_with_async_parse_tracking,
 )
 from src.observability.worker_telemetry import flow_run_telemetry
-
 
 settings = src.config.settings
 

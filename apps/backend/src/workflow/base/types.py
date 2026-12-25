@@ -105,7 +105,7 @@ class WorkflowNextActionType(str, Enum):
 
     UPLOAD = "upload"
     WAIT = "wait"
-    REVIEW_REQUIRED = "review_required"
+    OPEN_FILE = "open_file"
     RESOLVE_BLOCKER = "resolve_blocker"
     OPEN_REPORT = "open_report"
     NONE = "none"

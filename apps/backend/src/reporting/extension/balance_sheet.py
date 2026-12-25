@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
-import re
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -15,6 +15,7 @@ from src.audit import DataProvenance
 from src.ledger import AccountNature, AccountType, RevaluationError, calculate_unrealized_fx_gains
 from src.observability import ErrorIds, get_logger
 from src.platform import ServiceUnavailableError, require_base_currency
+from src.portfolio import build_portfolio_market_adjustment_lines
 from src.pricing import FxWarning, PricingError, build_manual_valuation_lines, get_exchange_rate
 from src.reporting.base.balance_sheet_calculator import (
     absorb_translation_rounding,
@@ -31,7 +32,6 @@ from src.reporting.extension._core import (
     _line_total,
     _load_accounts,
 )
-from src.portfolio import build_portfolio_market_adjustment_lines
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _combine_provenance,

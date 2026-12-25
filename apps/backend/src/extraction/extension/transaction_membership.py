@@ -31,7 +31,7 @@ def effective_statement_transaction_filter(
     user_id: UUID,
     statement_id: UUID | None = None,
     *,
-    include_pending_stage1: bool = True,
+    include_waiting: bool = True,
 ) -> ColumnElement[bool]:
     """Return a predicate over AtomicTransaction without exposing historical rows.
 
@@ -39,9 +39,8 @@ def effective_statement_transaction_filter(
     aliases. Legacy source rows without typed results retain their old membership.
     Global callers may also handle unattached legacy/manual rows; scoped callers
     must prove membership of the specifically requested source. When
-    ``include_pending_stage1`` is False, statement-backed membership is restricted
-    to ``APPROVED`` statements so reads exclude
-    unapproved Stage-1 statements (#2826).
+    ``include_waiting`` is False, statement-backed membership is restricted
+    to the files in the books (``APPROVED``), so reads exclude files that wait (#2826).
     """
     active_statements = _materialized_cte(
         select(
@@ -70,7 +69,7 @@ def effective_statement_transaction_filter(
             UploadedDocument.user_id == user_id,
             (
                 StatementSummary.status.notin_([BankStatementStatus.RETIRED, BankStatementStatus.REJECTED])
-                if include_pending_stage1
+                if include_waiting
                 else StatementSummary.status == BankStatementStatus.APPROVED
             ),
             *([StatementSummary.id == statement_id] if statement_id is not None else []),

@@ -17,6 +17,12 @@ except ModuleNotFoundError as exc:
     if not (exc.name and exc.name.startswith("sqlalchemy")):
         raise
     _orm = None  # type: ignore[assignment]
+from src.audit.base.promotion import (
+    STATEMENT_BALANCE_TOLERANCE,
+    InvariantResult,
+    PromotionDecision,
+    PromotionVerdict,
+)
 from src.audit.base.trace import (
     DeclarativeTracePolicy,
     TraceAuthorityProfile,
@@ -47,6 +53,7 @@ from src.audit.extension import (
     shared_current_authority,
     trace_decision_projection,
 )
+from src.audit.extension.promotion import evaluate_promotion, tier_rank
 from src.audit.money import (
     Currency,
     CurrencyBalance,
@@ -59,13 +66,6 @@ from src.audit.money.convert import convert
 from src.audit.money.currency import normalize_currency_code
 from src.audit.money.errors import InvalidCurrencyError, MoneyError
 from src.audit.money.rounding import to_money
-from src.audit.base.promotion import (
-    STATEMENT_BALANCE_TOLERANCE,
-    InvariantResult,
-    PromotionDecision,
-    PromotionVerdict,
-)
-from src.audit.extension.promotion import evaluate_promotion, tier_rank
 from src.audit.quantity import Quantity, Unit
 from src.audit.ratio import Ratio
 from src.audit.unit_price import UNIT_PRICE_QUANTUM, UnitPrice

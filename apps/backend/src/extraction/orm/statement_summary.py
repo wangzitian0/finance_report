@@ -19,7 +19,6 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import (
-    DDL,
     CheckConstraint,
     Date,
     DateTime,
@@ -32,7 +31,6 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    event,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -42,11 +40,9 @@ from src.database import Base
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
 
-STAGE1_CONFLICT_RESOLUTION_META_KEY = "stage1_conflict_resolution"
-
 
 class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
-    """Confirmed statement envelope (DWD conform) for an uploaded statement."""
+    """What one uploaded statement file states (DWD conform)."""
 
     __tablename__ = "statement_summaries"
     __table_args__ = (
@@ -198,23 +194,3 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         """Return canonical chronological ordering key for per-account statement chains."""
         start = self.period_start or date.min
         return (start, self.period_end or start, str(self.id))
-
-    def clear_conflict_resolution(self) -> None:
-        """Reset Stage-1 conflict confirmation state and its bound digest/sibling metadata (#2966, #3178)."""
-        self.stage1_conflicts_resolved_at = None
-        if (
-            isinstance(self.extraction_metadata, dict)
-            and STAGE1_CONFLICT_RESOLUTION_META_KEY in self.extraction_metadata
-        ):
-            meta = dict(self.extraction_metadata)
-            meta.pop(STAGE1_CONFLICT_RESOLUTION_META_KEY, None)
-            self.extraction_metadata = meta or None
-
-
-event.listen(
-    StatementSummary.__table__,
-    "after_create",
-    DDL(
-        "ALTER TABLE statement_summaries SET (autovacuum_analyze_scale_factor = 0.02, autovacuum_analyze_threshold = 50)"
-    ).execute_if(dialect="postgresql"),
-)

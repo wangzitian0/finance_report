@@ -1,50 +1,15 @@
-"""Ingest-boundary currency resolution.
+"""The currency of a row, at the ingest boundary.
 
-
-
-Currency resolution at the ingest boundary. A transaction's currency must be
-
-established **at the ingest boundary**, never silent-defaulted:
-
-
-
-* **Rule 1** — when the currency is determinable (statement metadata / linked
-
-  account), attach it explicitly.
-
-* **Rule 2** — when it is unknown/ambiguous, flag the row ``currency_unresolved``
-
-  and route it to human review; it cannot be promoted to a ``JournalLine``.
-
-* **Rule 3** — a reviewer specifies the currency (ISO-4217 validated via
-
-  ``src.audit.money.Currency``); the resolution is audited (who / when / chosen value).
-
-* **Rule 4** — the promotion gate blocks ``currency_unresolved`` items (enforced
-
-  in ``review_queue.create_entry_from_txn``).
-
-
-
-This module owns the *decision*: it is dependency-light (kernel ``src.audit.money`` +
-
-models only) so both the ingest path (``deduplication``) and the review path
-
-(``review_queue`` / routers) reuse the same rule without an import cycle.
-
+A row takes the currency that the file or its account states. Where neither states one, the row is marked
+``currency_unresolved`` and carries ``XXX``: it is never silently given a default.
 """
 
 from __future__ import annotations
 
-
 from dataclasses import dataclass
 
-
 from src.audit.money import Currency, InvalidCurrencyError
-
-
 from src.observability import get_logger
-
 
 logger = get_logger(__name__)
 
@@ -64,9 +29,7 @@ class ResolvedCurrency:
 
     ``code`` is always a stored placeholder; when ``unresolved`` is True it is a
 
-    non-authoritative fallback that MUST NOT be trusted until a reviewer specifies
-
-    the real currency.
+    fallback that MUST NOT be trusted.
 
     """
 
@@ -77,9 +40,7 @@ class ResolvedCurrency:
 
 # Non-authoritative placeholder stored in the ``currency`` NOT NULL column while a
 
-# row is flagged ``currency_unresolved``. It is never trusted: the flag gates
-
-# promotion, and a reviewer overwrites this on resolution. ``XXX`` is the ISO-4217
+# row is flagged ``currency_unresolved``. It is never trusted. ``XXX`` is the ISO-4217
 
 # code for "no currency" and is deliberately NOT in this project's active currency
 
@@ -103,9 +64,7 @@ def resolve_ingest_currency(
 
     a valid code, returns the ``XXX`` placeholder flagged ``unresolved`` instead of
 
-    silently defaulting to the base currency — the row is then routed to human
-
-    review.
+    silently defaulting to the base currency.
 
     """
 

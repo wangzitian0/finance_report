@@ -7,8 +7,8 @@ nature says what it holds. An account that nobody has classified has no nature
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 import enum
+from collections.abc import Mapping
 from types import MappingProxyType
 
 from src.ledger.base.vocabulary import NON_CASH_ASSET_CODES, AccountType

@@ -38,6 +38,7 @@ from src.platform import (
 )
 from src.runtime import StorageError
 from src.schemas import AccountCoverageListResponse, BankStatementListResponse, BankStatementResponse
+from src.schemas.extraction import StatementAccountRequest
 
 router = APIRouter()
 
@@ -199,19 +200,6 @@ async def list_statements(*, ctx: ReadCtx, pagination: Pagination) -> BankStatem
     return await _pkg._list_statements_page_response(
         ctx.db,
         ctx.user_id,
-        pending_review_only=False,
-        limit=pagination.limit,
-        offset=pagination.offset,
-    )
-
-
-@router.get("/pending-review", response_model=BankStatementListResponse)
-async def list_pending_review(*, ctx: ReadCtx, pagination: Pagination) -> BankStatementListResponse:
-    """List statements pending Stage 1 human review."""
-    return await _pkg._list_statements_page_response(
-        ctx.db,
-        ctx.user_id,
-        pending_review_only=True,
         limit=pagination.limit,
         offset=pagination.offset,
     )
@@ -247,6 +235,24 @@ async def get_statement(statement_id: UUID, ctx: ReadCtx) -> BankStatementRespon
     kind = (await _pkg.active_run_kinds(ctx.db, [statement_id])).get(statement_id)
     response.active_run_kind = kind.value if kind is not None else None
     return response
+
+
+@router.patch("/{statement_id}", response_model=BankStatementResponse)
+async def update_statement(statement_id: UUID, request: StatementAccountRequest, ctx: Ctx) -> BankStatementResponse:
+    """Say which account a file is of. The books follow; a file that waited for this goes in.
+
+    An active run gives 409. The account is an own asset or liability account in the currency of the file.
+    """
+    await _pkg._get_statement_or_404(ctx.db, statement_id, ctx.user_id)
+    await _pkg.set_statement_account(
+        ctx.db,
+        statement_id,
+        ctx.user_id,
+        request.account_id,
+        dependencies=_pkg.compose_statement_posting_dependencies(),
+    )
+    await ctx.db.commit()
+    return await _pkg._compose_statement_response_by_id(ctx.db, statement_id, ctx.user_id)
 
 
 @router.get(
