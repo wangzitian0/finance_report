@@ -380,7 +380,8 @@ def in_the_owners_category(
     for side, groups in case["by_category"].items():
         held: Counter[str] = Counter()
         for of, name, amount in lines:
-            if of == side and not NO_CATEGORY.search(name):
+            # "Other" is a category too: money given away has no other one.
+            if of == side and "to confirm" not in name.lower():
                 held[name] += amount
         real, matched, owned = sum(held.values()), Decimal("0"), Decimal("0")
         # The narrowest first, so that a wide line does not take what only a narrow one can.
