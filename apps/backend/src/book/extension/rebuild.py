@@ -111,25 +111,21 @@ async def _account(db: AsyncSession, user_id: UUID, base: str, of: Side | Catego
 async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Entry]) -> list[DerivedEntry]:
     accounts: dict[tuple[Side | Category, str], UUID] = {}
 
-    async def line(of: Line, event_type: str | None) -> DerivedLine:
+    async def line(of: Line, event_type: str | None, gap: tuple[str, str] | None) -> DerivedLine:
         if isinstance(of.account, UUID):
-            return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, event_type=event_type)
+            return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, None, event_type, gap)
         key = (of.account, of.currency)
         if key not in accounts:
             accounts[key] = await _account(db, user_id, base, *key)
         category = of.account.value if isinstance(of.account, Category) else None
-        return DerivedLine(accounts[key], of.direction, of.amount, of.currency, of.rate, category, event_type)
+        return DerivedLine(accounts[key], of.direction, of.amount, of.currency, of.rate, category, event_type, gap)
 
-    return [
-        DerivedEntry(
-            entry.id,
-            entry.on,
-            fit_journal_memo(entry.memo),
-            tuple([await line(of, _event_type(entry)) for of in entry.lines]),
-            entry.source,
-        )
-        for entry in entries
-    ]
+    derived = []
+    for entry in entries:
+        gap = None if entry.gap is None else (entry.gap[0].isoformat(), entry.gap[1].isoformat())
+        lines = tuple([await line(of, _event_type(entry), gap) for of in entry.lines])
+        derived.append(DerivedEntry(entry.id, entry.on, fit_journal_memo(entry.memo), lines, entry.source))
+    return derived
 
 
 async def _judgements(db: AsyncSession, user_id: UUID) -> tuple[dict[tuple[str, bool], Category], dict[UUID, Category]]:

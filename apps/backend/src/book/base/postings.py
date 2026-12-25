@@ -55,6 +55,8 @@ class Entry:
     lines: tuple[Line, ...]
     # The row that it is of, or the statement that prints the balance.
     source: UUID
+    # The days that no file covers, where money that no row explains moved in them.
+    gap: tuple[date, date] | None = None
 
 
 Rates = Callable[[str, date], Decimal]
@@ -121,8 +123,10 @@ class Book:
         first = min(printed, key=lambda balance: (balance.start, balance.end))
         account, currency = first.account_id, first.currency
         before = sum((line.amount for line in hand if line.on < first.start), Decimal("0"))
-        checks = [(uuid5(NAMESPACE, f"{account} opening"), Side.OPENING, first.start, first.opening - before, first)]
-        added, seen = first.opening - before, set[UUID]()
+        checks = [
+            (uuid5(NAMESPACE, f"{account} opening"), Side.OPENING, first.start, first.opening - before, first, None)
+        ]
+        added, seen, until = first.opening - before, set[UUID](), first.end
         for balance in sorted(printed, key=lambda balance: (balance.end, balance.start)):
             seen.add(balance.statement_id)
             reached = (
@@ -145,9 +149,11 @@ class Book:
                 # Its own rows lead from its first balance to its last: what is missing happened before it.
                 on = balance.start if to_money(balance.opening + own - balance.closing) == 0 else balance.end
                 entry_id = uuid5(NAMESPACE, f"{account} {balance.start} {balance.end}")
-                checks.append((entry_id, Side.UNEXPLAINED, on, missing, balance))
+                gap = (until, on) if on == balance.start and until < on else None
+                checks.append((entry_id, Side.UNEXPLAINED, on, missing, balance, gap))
                 added += missing
-        for entry_id, side, on, amount, of in checks:
+            until = max(until, balance.end)
+        for entry_id, side, on, amount, of, gap in checks:
             if amount := to_money(amount):
                 yield Entry(
                     entry_id,
@@ -158,6 +164,7 @@ class Book:
                         self._line(side, amount < 0, abs(amount), currency, on),
                     ),
                     of.statement_id,
+                    gap,
                 )
 
     def entries(

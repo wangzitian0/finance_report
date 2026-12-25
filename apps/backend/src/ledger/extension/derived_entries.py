@@ -27,6 +27,8 @@ class DerivedLine:
     rate: Decimal | None = None
     category: str | None = None
     event_type: str | None = None
+    # The days that no statement covers, as the reports name them.
+    gap: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,11 +82,19 @@ def _stored(entry: JournalEntry) -> DerivedEntry:
                 line.fx_rate,
                 (line.tags or {}).get("economic_category"),
                 line.event_type,
+                (line.tags["gap_start"], line.tags["gap_end"]) if line.tags and "gap_start" in line.tags else None,
             )
             for line in entry.lines
         ),
         entry.source_id,
     )
+
+
+def _tags(line: DerivedLine) -> dict[str, str] | None:
+    tags = {"economic_category": line.category} if line.category else {}
+    if line.gap:
+        tags["gap_start"], tags["gap_end"] = line.gap
+    return tags or None
 
 
 async def replace_derived_entries(db: AsyncSession, user_id: UUID, base: str, entries: Iterable[DerivedEntry]) -> None:
@@ -138,7 +148,7 @@ async def replace_derived_entries(db: AsyncSession, user_id: UUID, base: str, en
                 "currency": line.currency,
                 "fx_rate": line.rate,
                 "event_type": line.event_type,
-                "tags": {"economic_category": line.category} if line.category else None,
+                "tags": _tags(line),
             }
             for entry in wanted.values()
             for number, line in enumerate(entry.lines)

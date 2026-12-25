@@ -447,3 +447,35 @@ async def test_a_proven_statement_is_booked_with_the_answers_of_the_model_withou
     assert asked == []
     balances = await _balances(client)
     assert (balances["DBS Savings"], balances["Expense - To Confirm"]) == (Decimal("510.00"), Decimal("60.00"))
+
+
+@pytest.mark.uc("UC-06")
+async def test_the_months_that_no_file_covers_are_named_until_their_files_arrive(client: AsyncClient) -> None:
+    """January ends at 130.00 and April starts at 190.00: 60.00 moved in February and March."""
+    bank = await _account(client, "DBS Savings", "ASSET")
+    files = {
+        "01": ("2026-01-31", "100.00", "130.00"),
+        "02": ("2026-02-28", "130.00", "160.00"),
+        "03": ("2026-03-31", "160.00", "190.00"),
+        "04": ("2026-04-30", "190.00", "220.00"),
+    }
+
+    async def upload(month: str) -> None:
+        end, opening, closing = files[month]
+        paid = [(f"2026-{month}-10", "PAY ACME", "", "30.00")]
+        content = _bank_csv(f"2026-{month}-01", end, opening, closing, paid)
+        await _upload(client, f"{month}.csv", content, "DBS", account_id=bank)
+
+    async def bridge() -> dict:
+        return (await _get(client, "/reports/cash-flow?start_date=2026-01-01&end_date=2026-04-30"))["cash_bridge"]
+
+    await upload("01")
+    await upload("04")
+    assert (await bridge())["opening_gap_months"] == ["2026-02", "2026-03"]
+
+    await upload("02")
+    assert (await bridge())["opening_gap_months"] == ["2026-03"]
+
+    await upload("03")
+    assert "opening_gap_months" not in await bridge()
+    assert (await _balances(client))["DBS Savings"] == Decimal("220.00")
