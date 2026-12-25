@@ -34,6 +34,7 @@ import {
   type EnvelopeDraft,
   type Transaction,
 } from "@/components/statements/StatementReview";
+import { BookRowTable, useBookRows } from "@/components/statements/BookRows";
 
 const PARSING_TIMEOUT_MS = 7 * 60 * 1000;
 const MISSING_FACT_LABELS: Record<string, string> = { institution: "institution", statement_currency: "statement currency", period: "statement period", balances: "opening and closing balances", transaction_currency: "transaction currency" };
@@ -80,6 +81,7 @@ export default function StatementDetailPage() {
   const approvedNow = approvedEntries !== null && statement?.status === "approved";
   const isParsed = statement?.status === "parsed";
   const isApproved = statement?.status === "approved";
+  const bookRows = useBookRows(statementId, isApproved).data?.items ?? [];
   // The backend holds an approval while a hand-typed journal entry may already be one of the rows.
   const awaitsMatchDecision = Boolean(statement?.validation_error?.includes("match_pending"));
   const awaitsOnlyMatchDecision = statement?.validation_error === "Economic review required: match_pending";
@@ -581,7 +583,7 @@ export default function StatementDetailPage() {
       </div>
       <div className="mb-6"><FlowStepBanner
         current={isApproved ? "reports" : "review"}
-        toConfirm={isApproved ? statement.transactions.filter((txn) => txn.to_confirm).length : 0}
+        toConfirm={isApproved ? (bookRows.length > 0 ? bookRows : statement.transactions).filter((row) => row.to_confirm).length : 0}
       /></div>
       {pollingStoppedReason && (
         <div className="mb-4 p-4 border border-[var(--error)]/30 bg-[var(--error-muted)] rounded-lg">
@@ -730,7 +732,9 @@ export default function StatementDetailPage() {
       <div data-testid="statement-side-by-side-workbench" className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {showPreview && <div className={`order-2 xl:order-1 xl:col-span-5 ${hasDocument ? "h-[480px] xl:min-h-[540px] xl:h-[600px]" : ""}`}><PdfPreviewPane statementId={statementId} hasDocument={hasDocument} /></div>}
         <div className={`order-1 min-w-0 xl:order-2 ${showPreview ? "xl:col-span-7 xl:min-h-[540px] xl:h-[600px]" : "xl:col-span-12"}`}>
-          {statement.transactions.length === 0 && (statement.quarantined_transactions?.length ?? 0) > 0 ? (
+          {bookRows.length > 0 ? (
+            <BookRowTable rows={bookRows} />
+          ) : statement.transactions.length === 0 && (statement.quarantined_transactions?.length ?? 0) > 0 ? (
             <div className="card overflow-hidden">
               <div className="border-b border-[var(--border)] bg-[var(--warning-muted)] px-4 py-3 text-sm">
                 <p className="font-medium text-[var(--foreground)]">

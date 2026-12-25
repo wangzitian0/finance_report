@@ -57,6 +57,7 @@ from src.pricing import run_daily_market_data_sync
 from src.routers import (
     accounts,
     auth,
+    book,
     chat,
     journal,
     portfolio,
@@ -471,6 +472,7 @@ app.add_middleware(
 for _router in (
     auth.router,
     accounts.router,
+    book.router,
     chat.router,
     journal.router,
     reports.router,

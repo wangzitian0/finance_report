@@ -16,6 +16,7 @@ import {
   useAiSuggestions,
 } from "@/components/audit/AuditPanels";
 import { auditHubItems } from "@/components/navigation";
+import { PayersToConfirm } from "@/components/statements/BookRows";
 import { Stage2ReviewQueue } from "@/components/reconciliation/Stage2ReviewQueue";
 import { LoadingState, PageHeader } from "@/components/ui";
 import { useApiQuery } from "@/hooks/useApiQuery";
@@ -118,6 +119,7 @@ export default function AuditPage() {
         {activeTab === null && <LoadingState label="Loading the items that need you" />}
         {activeTab === "needs-you" && (
           <div className="space-y-6">
+            <PayersToConfirm />
             <NeedsConfirmationQueue />
             {runId && (
               <section aria-labelledby="run-review-heading" className="space-y-3">

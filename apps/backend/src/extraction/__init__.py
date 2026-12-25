@@ -315,6 +315,7 @@ from src.extraction.extension.source_rows import (
     PrintedBalance,
     StatementRow,
     is_reading_statements,
+    list_source_rows,
     read_statement_rows,
 )
 from src.extraction.extension.source_document_links import (
@@ -389,6 +390,7 @@ __all__ = [
     "PrintedBalance",
     "StatementRow",
     "is_reading_statements",
+    "list_source_rows",
     "read_statement_rows",
     "RelationalLineageNode",
     "RetryableStatementIngestionError",

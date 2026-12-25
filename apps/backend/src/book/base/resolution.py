@@ -10,6 +10,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID, uuid5
 
@@ -105,7 +106,7 @@ def pair_transfers(events: Sequence[Event], value: Callable[[Event], Decimal]) -
     for event in events:
         if event.first.money_in:
             received[(event.first.currency, event.first.amount)].append(event)
-            received["any"].append(event)
+            received[event.first.on].append(event)
 
     def join(candidates: Iterable[tuple[Event, Event]], needed: int) -> None:
         near = []
@@ -127,10 +128,10 @@ def pair_transfers(events: Sequence[Event], value: Callable[[Event], Decimal]) -
         (
             (out, back)
             for out in says_so
-            for back in received["any"]
+            for days in range(EARLIEST, LATEST + 1)
+            for back in received[out.first.on + timedelta(days=days)]
             if back.other is None
             and back.first.currency != out.first.currency
-            and EARLIEST <= (back.first.on - out.first.on).days <= LATEST
             and abs(value(out) - value(back)) <= SPREAD * max(value(out), value(back))
         ),
         needed=3,

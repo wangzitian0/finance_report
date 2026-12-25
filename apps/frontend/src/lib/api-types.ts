@@ -43,6 +43,10 @@ export interface paths {
   "/auth/logout": _P<{ post: _O["logout_auth_logout_post"] }>;
   "/auth/me": _P<{ get: _O["get_me_auth_me_get"] }>;
   "/auth/register": _P<{ post: _O["register_auth_register_post"] }>;
+  "/book/categories": _P<{ get: _O["list_categories_book_categories_get"] }>;
+  "/book/judgements": _P<{ put: _O["put_judgement_book_judgements_put"] }>;
+  "/book/payers": _P<{ get: _O["list_payers_book_payers_get"] }>;
+  "/book/rows": _P<{ get: _O["list_rows_book_rows_get"] }>;
   "/chat": _P<{ post: _O["chat_message_chat_post"] }>;
   "/chat/history": _P<{ get: _O["chat_history_chat_history_get"] }>;
   "/chat/sessions/{session_id}": _P<{ delete: _O["delete_session_chat_sessions__session_id__delete"] }>;
@@ -458,6 +462,26 @@ export interface components {
       file: string;
       institution?: string | null;
     };
+    BookRowListResponse: {
+      items: _S["BookRowResponse"][];
+    };
+    BookRowResponse: {
+      amount: string;
+      balance_after: string | null;
+      by_person: boolean;
+      category: _S["Category"];
+      currency: string;
+      event_id: string | null;
+      id: string;
+      money_in: boolean;
+      on: string;
+      payer: string;
+      reason: string;
+      single: boolean;
+      text: string;
+      to_confirm: boolean;
+      transfer_with: _S["OtherSideResponse"] | null;
+    };
     BrokerageImportRequest: {
       filename?: string | null;
       payload?: {
@@ -611,6 +635,16 @@ export interface components {
       investing_activities: string;
       net_cash_flow: string;
       operating_activities: string;
+    };
+    Category: "SALARY" | "SALES" | "GRANTS" | "INTEREST" | "INVESTMENT_INCOME" | "REFUND" | "OTHER_INCOME" | "DINING" | "GROCERIES" | "TRANSPORT" | "HOUSING" | "UTILITIES" | "SHOPPING" | "HEALTHCARE" | "ENTERTAINMENT" | "TRAVEL" | "EDUCATION" | "INSURANCE" | "FEES" | "MEMBERSHIP" | "OFFICE" | "CUSTOMER_RETURNS" | "INTEREST_EXPENSE" | "INCOME_TAX" | "OTHER_EXPENSE" | "TRANSFER" | "CARD_REPAYMENT" | "LOAN_PRINCIPAL" | "INVESTMENT_TRADE" | "TO_CONFIRM";
+    CategoryListResponse: {
+      items: _S["CategoryResponse"][];
+    };
+    CategoryResponse: {
+      code: _S["Category"];
+      label: string;
+      meaning: string;
+      side: string;
     };
     ChatHistoryResponse: {
       sessions: _S["ChatSessionResponse"][];
@@ -1019,6 +1053,10 @@ export interface components {
       } | null;
       updated_at: string;
     };
+    JudgementRequest: {
+      about: string;
+      category: _S["Category"] | null;
+    };
     LedgerEntryProperties: {
       [key: string]: unknown;
     };
@@ -1169,6 +1207,11 @@ export interface components {
       entry_date: string;
       memo: string;
     };
+    OtherSideResponse: {
+      account: string;
+      on: string;
+      statement_id: string;
+    };
     OtherStatementMatchResponse: {
       account_name: string;
       matched_rows: number;
@@ -1176,6 +1219,22 @@ export interface components {
       total_rows: number;
     };
     PackageSnapshotExportFormat: "json" | "csv" | "zip";
+    PayerListResponse: {
+      items: _S["PayerResponse"][];
+      total: number;
+    };
+    PayerResponse: {
+      amount: string;
+      by_person: boolean;
+      category: _S["Category"];
+      currency: string;
+      last: string;
+      money_in: boolean;
+      payer: string;
+      reason: string;
+      text: string;
+      times: number;
+    };
     PersonalDataQualityHealthResponse: {
       action_items: _S["QualityActionItem"][];
       as_of_date: string;
@@ -2033,6 +2092,28 @@ export interface operations {
   };
   get_me_auth_me_get: _OpN<_S["AuthResponse"]>;
   register_auth_register_post: _Op<_S["AuthResponse"], _NP, _S["RegisterRequest"], 201>;
+  list_categories_book_categories_get: _OpN<_S["CategoryListResponse"]>;
+  put_judgement_book_judgements_put: {
+    parameters: _NP;
+    requestBody: _B<_S["JudgementRequest"]>;
+    responses: _R204;
+  };
+  list_payers_book_payers_get: {
+    parameters: _QP<{
+        to_confirm?: boolean;
+        limit?: number;
+        offset?: number;
+      }>;
+    requestBody?: never;
+    responses: _R<_S["PayerListResponse"]>;
+  };
+  list_rows_book_rows_get: {
+    parameters: _QPR<{
+        statement_id: string;
+      }>;
+    requestBody?: never;
+    responses: _R<_S["BookRowListResponse"]>;
+  };
   chat_message_chat_post: {
     parameters: _NP;
     requestBody: _B<_S["ChatRequest"]>;

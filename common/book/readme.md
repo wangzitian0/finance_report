@@ -9,6 +9,8 @@ A user uploads statements of several accounts. The book reads all rows of all ac
 3. **Accounts** (`judgements`, `extension/payers.py`). A payer is judged once, not once for each row. The model sees all payers of the owner together. The word of a person wins, for a payer or for one event. What no row says is `TO_CONFIRM`.
 4. **Entries** (`base/postings.py`, `extension/rebuild.py`). One entry for each event, one for the first balance of an account, and one for a printed balance that the rows do not reach. The ledger replaces the entries that changed and leaves the rest.
 
+A person reads and answers through `/book` ([`words.py`](../../apps/backend/src/book/extension/words.py)): `GET /book/payers?to_confirm=true` lists the money that nobody knows the purpose of, most money first; `GET /book/rows` shows the rows of one file with their category, its reason and the other side of a transfer; `PUT /book/judgements` keeps or takes back the word of a person on a payer or on one movement, and the reports follow.
+
 `base/categories.py` is the one table of categories: what each one means for the model, and the account that an entry uses.
 
 An entry that a person typed stays, and the event that it already books is not booked again.
