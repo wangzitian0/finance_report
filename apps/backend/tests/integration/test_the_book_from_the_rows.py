@@ -152,6 +152,7 @@ async def test_money_changed_into_another_currency_is_not_income(client: AsyncCl
     assert Decimal(sheet["total_assets"]) == Decimal("1000.00")
 
 
+@pytest.mark.uc("UC-18", "UC-21")
 async def test_a_person_says_what_the_money_was_and_the_reports_follow(client: AsyncClient, asked: list[str]) -> None:
     """What nobody knows is a list with the most money first. A payer or one movement gets an answer, and loses it."""
 
@@ -204,6 +205,36 @@ async def test_a_person_says_what_the_money_was_and_the_reports_follow(client: A
         "Expense - Card Bills": Decimal("120.00"),
     }
     assert await say("out NOBODY", "DINING") == 404
+
+
+@pytest.mark.uc("UC-23")
+async def test_one_answer_about_a_payer_settles_all_of_its_rows(client: AsyncClient, asked: list[str]) -> None:
+    """Three rows of one payer wait, in two files. One answer files all of them, and the payer leaves the list."""
+    account = await _account(client, "DBS Savings", "ASSET")
+    files = {
+        "january": _bank_csv(
+            "2026-01-01",
+            "2026-01-31",
+            "1000.00",
+            "920.00",
+            [("2026-01-10", "XK 4471", "30.00", ""), ("2026-01-20", "XK 4471", "50.00", "")],
+        ),
+        "february": _bank_csv("2026-02-01", "2026-02-28", "920.00", "880.00", [("2026-02-10", "XK 4471", "40.00", "")]),
+    }
+    for name, content in files.items():
+        await _upload(client, f"{name}.csv", content, "DBS", account_id=account)
+
+    [waits] = (await _get(client, "/book/payers?to_confirm=true"))["items"]
+    assert (waits["payer"], waits["amount"], waits["times"]) == ("out XK", "120.00", 3)
+    assert await _get(client, "/book/stats") == {"movements": 3, "to_confirm": 3}
+
+    said = await client.put("/book/judgements", json={"about": "out XK", "category": "UTILITIES"})
+
+    assert said.status_code == 204, said.text
+    assert (await _get(client, "/book/payers?to_confirm=true"))["items"] == []
+    assert await _get(client, "/book/stats") == {"movements": 3, "to_confirm": 0}
+    balances = await _balances(client)
+    assert (balances["Expense - Utilities"], balances["Expense - To Confirm"]) == (Decimal("120.00"), Decimal("0"))
 
 
 async def test_the_report_package_is_made_from_the_book(client: AsyncClient, db, asked: list[str]) -> None:
