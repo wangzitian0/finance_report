@@ -14,6 +14,7 @@ from src import reconciliation
 from src.book.extension import payers
 from src.config import settings
 from src.pricing.orm.market_data import FxRate
+from tests.api._statement_router_fixtures import approve_reviewed
 from tests.integration.test_core_journeys_books import _flows
 from tests.integration.test_files_without_an_account_number import FILES as FILES_OF_TWO_ACCOUNTS
 from tests.integration.test_files_without_an_account_number import MIXED, _assert_two_accounts, _file
@@ -307,3 +308,36 @@ async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
     # 500.00 in and 150.00 out, and nobody knows yet what for.
     assert await _flows(client) == _money("500.00", "150.00", "350.00")
     assert (await _get(client, "/book/payers?to_confirm=true"))["items"]
+
+
+async def test_a_category_given_while_the_statement_waits_is_in_the_reports(client: AsyncClient) -> None:
+    """A file that prints no balances waits for the person, who may first say what a row was."""
+    rows = [("2026-01-05", "SUPERMARKET", "100.00", ""), ("2026-01-08", "CAR CO", "50.00", "")]
+    savings = await _account(client, "DBS Savings", "ASSET")
+    content = _bank_csv("2026-01-01", "2026-01-31", "", "", rows)
+    statement = await _upload(client, "jan.csv", content, "DBS", account_id=savings)
+    review = await _get(client, f"/statements/{statement}/review")
+    assert review["status"] == "parsed"
+    row = next(txn["id"] for txn in review["transactions"] if txn["description"] == "SUPERMARKET")
+    said = await client.post("/statements/corrections", json={"transaction_id": row, "corrected_category": "DINING"})
+    assert said.status_code == 201, said.text
+
+    confirmed = await client.post(
+        f"/statements/{statement}/review-envelopes",
+        json={
+            "source_result_digest": review["source_result_digest"],
+            "account_id": savings,
+            "currency": "SGD",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "opening_balance": "500.00",
+            "closing_balance": "350.00",
+            "rationale": "The balances as the statement shows them.",
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    approved = await approve_reviewed(client, statement, {})
+
+    assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    assert (balances["Expense - Dining"], balances["Expense - To Confirm"]) == (Decimal("100.00"), Decimal("50.00"))

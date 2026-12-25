@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import SqlTraceRecordRepository, TraceDecisionPolicyRegistry, TraceEmitter
-from src.book import ask_payers, rebuild, settle_accounts
+from src.book import Category, ask_payers, payer, rebuild, say, settle_accounts, subject
 from src.config import settings
 from src.database import async_session_maker, create_session_maker_from_db
 from src.extraction import (
@@ -25,6 +25,7 @@ from src.extraction import (
     StatementIngestionUseCase,
     StatementPostingDependencies,
     StatementPostingOutcome,
+    TransactionDirection,
     auto_create_posted_entries_for_statement,
     build_statement_ingestion_use_case,
     extraction_trace_policy_registry,
@@ -33,6 +34,7 @@ from src.extraction import (
     submit_classify_run as _ext_submit_classify_run,
     submit_parse_pipeline as _ext_submit_parse_pipeline,
 )
+from src.extraction.orm.layer2 import AtomicTransaction
 from src.identity import get_effective_base_currency, get_operator_base_currency
 from src.ledger import (
     JournalEntryLike,
@@ -227,6 +229,16 @@ async def refresh_market_data_for_brokerage_import(
 async def rebuild_book(db: AsyncSession, user_id: UUID) -> None:
     """The last step of each change by hand: an entry, an opening balance, a category or the base currency."""
     if settings.book_from_rows:
+        await rebuild(db, user_id)
+
+
+async def keep_correction(db: AsyncSession, user_id: UUID, transaction_id: UUID, category: str) -> None:
+    """A category given on a row that waits for approval is the word of the person on its payer."""
+    if not settings.book_from_rows:
+        return
+    txn = await db.get(AtomicTransaction, transaction_id)
+    name = subject((payer(txn.description), txn.direction is TransactionDirection.IN))
+    if await say(db, user_id, name, Category(category)):
         await rebuild(db, user_id)
 
 

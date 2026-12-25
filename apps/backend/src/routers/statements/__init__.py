@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.composition import (
     compose_correction_callbacks,
     compose_statement_posting_dependencies,
+    keep_correction,
     submit_classify_run,
     submit_parse_pipeline,
 )
@@ -293,6 +294,7 @@ __all__ = [
     "classifications",
     "compose_correction_callbacks",
     "compose_statement_posting_dependencies",
+    "keep_correction",
     "confirm_reviewed_statement_envelope",
     "conflict_resolution_is_current",
     "confirm_statement_review_envelope",
