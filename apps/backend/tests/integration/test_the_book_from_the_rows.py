@@ -14,6 +14,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.book.base.categories import CATEGORIES, Category
 from src.book.extension import payers
 from src.config import settings
 from src.extraction import wait_for_parse_tasks
@@ -21,9 +22,12 @@ from src.extraction.base.validation import split_multi_account_extraction
 from src.extraction.extension import statement_classification_run
 from src.extraction.extension.service import ExtractionService
 from src.extraction.orm.statement_run import StatementRun
+from src.ledger import AccountType
+from src.ledger.orm.account import Account
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.pricing.orm.market_data import FxRate
 from tests.api._statement_router_fixtures import approve_reviewed
+from tests.api.test_multi_tenant_idor_matrix import _attacker_client
 from tests.integration.test_a_deleted_file_comes_back import _pdf_of_two_accounts
 from tests.integration.test_core_journeys_books import _flows
 from tests.integration.test_files_without_an_account_number import (
@@ -626,3 +630,77 @@ async def test_the_months_that_no_file_covers_are_named_until_their_files_arrive
     await upload("03")
     assert "opening_gap_months" not in await bridge()
     assert (await _balances(client))["DBS Savings"] == Decimal("220.00")
+
+
+async def test_category_accounts_take_the_nature_of_their_category(client: AsyncClient, db: AsyncSession, test_user):
+    """A person names each category that has an account of its own, one row each."""
+    spoken = [category for category in Category if CATEGORIES[category].account]
+    rows = [
+        ("2026-01-05", f"ROW {number}", "", "1.00")
+        if CATEGORIES[category].type is AccountType.INCOME
+        else ("2026-01-05", f"ROW {number}", "1.00", "")
+        for number, category in enumerate(spoken)
+    ]
+    closing = Decimal("1000.00") + sum(Decimal(row[3] or "0") - Decimal(row[2] or "0") for row in rows)
+    content = _bank_csv("2026-01-01", "2026-01-31", "1000.00", f"{closing:.2f}", rows)
+    statement = await _upload(client, "categories.csv", content, "DBS")
+    listed = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+    events = {row["text"]: row["event_id"] for row in listed}
+    for number, category in enumerate(spoken):
+        about = f"event {events[f'ROW {number}']}"
+        said = await client.put("/book/judgements", json={"about": about, "category": category.value})
+        assert said.status_code == 204, said.text
+
+    accounts = (await db.execute(select(Account).where(Account.user_id == test_user.id))).scalars().all()
+    natures = {account.name: account.nature and account.nature.value for account in accounts}
+    assert {
+        name: nature for name, nature in natures.items() if name.startswith(("Income", "Expense", "Loans", "Inv"))
+    } == {
+        "Income - Salary": "operating_income",
+        "Income - Sales": "operating_income",
+        "Income - Grants and Donations": "operating_income",
+        "Income - Interest": "interest_income",
+        "Income - Investment": "investment_gain",
+        "Income - Refunds": "operating_income",
+        "Income - Other": "operating_income",
+        "Expense - Dining": "operating_expense",
+        "Expense - Groceries": "operating_expense",
+        "Expense - Transport": "operating_expense",
+        "Expense - Housing": "operating_expense",
+        "Expense - Utilities": "operating_expense",
+        "Expense - Shopping": "operating_expense",
+        "Expense - Healthcare": "operating_expense",
+        "Expense - Entertainment": "operating_expense",
+        "Expense - Travel": "operating_expense",
+        "Expense - Education": "operating_expense",
+        "Expense - Insurance": "operating_expense",
+        "Expense - Fees": "operating_expense",
+        "Expense - Memberships": "operating_expense",
+        "Expense - Office and Services": "operating_expense",
+        "Expense - Customer Returns": "operating_expense",
+        "Expense - Interest": "interest_expense",
+        "Expense - Income Tax": "operating_expense",
+        "Expense - Other": "operating_expense",
+        "Loans Payable (SGD)": "loan",
+        "Investments (SGD)": "listed_security",
+        # What the rows were before the person named them.
+        "Expense - To Confirm": "operating_expense",
+        "Income - To Confirm": "operating_income",
+    }
+
+
+async def test_a_movement_of_another_user_is_not_seen_and_not_named(
+    client: AsyncClient, db: AsyncSession, test_database_url: str
+):
+    export = _bank_csv("2026-01-01", "2026-01-31", "100.00", "60.00", [("2026-01-05", "XK 4471", "40.00", "")])
+    statement = await _upload(client, "mine.csv", export, "DBS")
+    [mine] = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+    assert mine["event_id"] is not None
+
+    async with _attacker_client(db, test_database_url) as (other, _user):
+        assert (await _get(other, f"/book/rows?statement_id={statement}"))["items"] == []
+        said = await other.put("/book/judgements", json={"about": f"event {mine['event_id']}", "category": "DINING"})
+        assert said.status_code == 404, said.text
+
+    [after] = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+    assert (after["category"], after["by_person"]) == ("TO_CONFIRM", False)

@@ -37,7 +37,6 @@ from tests.factories import (
     UploadedDocumentFactory,
     UserFactory,
 )
-from tests.integration.test_user_case_journeys import _bank_csv, _upload
 
 EXEMPT_PARAMETERIZED_OPERATIONS: frozenset[tuple[str, str]] = frozenset()
 
@@ -428,7 +427,7 @@ async def test_openapi_parameterized_idor_matrix_covers_all_routes(
 async def test_foreign_body_id_mutations_denied_across_users(
     client: AsyncClient, db: AsyncSession, test_user: User, test_database_url: str
 ) -> None:
-    """Body-referenced foreign session, account, valuation target, book event, and asset IDs must fail."""
+    """Body-referenced foreign session, account, valuation target, and asset IDs must fail."""
     victim_bank = await AccountFactory.create_async(
         db, user_id=test_user.id, name="Victim Body Bank", type=AccountType.ASSET, currency="SGD"
     )
@@ -453,11 +452,6 @@ async def test_foreign_body_id_mutations_denied_across_users(
         },
     )
     assert trade_resp.status_code == 201
-    export = _bank_csv("2026-01-01", "2026-01-31", "100.00", "60.00", [("2026-01-05", "XK 4471", "40.00", "")])
-    statement = await _upload(client, "victim.csv", export, "DBS", account_id=str(victim_bank.id))
-    [row] = (await client.get("/book/rows", params={"statement_id": statement})).json()["items"]
-    event_id = row["event_id"]
-    assert event_id is not None
 
     async with _attacker_client(db, test_database_url) as (attacker, attacker_user):
         attacker_expense = await AccountFactory.create_async(
@@ -550,13 +544,6 @@ async def test_foreign_body_id_mutations_denied_across_users(
         assert ovr_body["results"][0]["success"] is False
         assert "not found for user" in ovr_body["results"][0]["message"].lower()
 
-        # 5. PUT /book/judgements that names a movement of the victim
-        assert (await attacker.get("/book/rows", params={"statement_id": statement})).json()["items"] == []
-        said = await attacker.put("/book/judgements", json={"about": f"event {event_id}", "category": "DINING"})
-        assert said.status_code == 404, said.text
-
-    [row] = (await client.get("/book/rows", params={"statement_id": statement})).json()["items"]
-    assert (row["category"], row["by_person"]) == ("TO_CONFIRM", False)
     db.expire_all()
     msg_count = await db.scalar(select(func.count(ChatMessage.id)).where(ChatMessage.session_id == victim_session_id))
     assert msg_count == 1

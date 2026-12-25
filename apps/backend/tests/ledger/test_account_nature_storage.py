@@ -33,7 +33,6 @@ from src.pricing import ManualValuationComponentType, ManualValuationLiquidityCl
 from src.pricing.extension.manual import record_manual_valuation
 from tests._support.portfolio_fixtures import _make_atomic_position
 from tests.api._statement_router_fixtures import add_statement, add_txn
-from tests.integration.test_user_case_journeys import _bank_csv, _get, _upload
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 DAY = date(2026, 5, 1)
@@ -226,62 +225,6 @@ async def test_every_automation_path_states_what_it_creates(db: AsyncSession, te
         select(Account).where(Account.user_id == uid, Account.name == "Statement Account (USD)")
     )
     assert (nameless_account.nature, nameless_account.suggested_nature) == (None, AccountNature.CASH)
-
-
-async def test_category_accounts_take_the_nature_of_their_category(client, db: AsyncSession, test_user):
-    """A person names each category that has an account of its own, one row each."""
-    spoken = [category for category in Category if CATEGORIES[category].account]
-    rows = [
-        ("2026-01-05", f"ROW {number}", "", "1.00")
-        if CATEGORIES[category].type is AccountType.INCOME
-        else ("2026-01-05", f"ROW {number}", "1.00", "")
-        for number, category in enumerate(spoken)
-    ]
-    closing = Decimal("1000.00") + sum(Decimal(row[3] or "0") - Decimal(row[2] or "0") for row in rows)
-    content = _bank_csv("2026-01-01", "2026-01-31", "1000.00", f"{closing:.2f}", rows)
-    statement = await _upload(client, "categories.csv", content, "DBS")
-    listed = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
-    events = {row["text"]: row["event_id"] for row in listed}
-    for number, category in enumerate(spoken):
-        about = f"event {events[f'ROW {number}']}"
-        said = await client.put("/book/judgements", json={"about": about, "category": category.value})
-        assert said.status_code == 204, said.text
-
-    natures = {name: nature for (name, _currency), nature in (await _natures(db, test_user.id)).items()}
-    assert {
-        name: nature for name, nature in natures.items() if name.startswith(("Income", "Expense", "Loans", "Inv"))
-    } == {
-        "Income - Salary": "operating_income",
-        "Income - Sales": "operating_income",
-        "Income - Grants and Donations": "operating_income",
-        "Income - Interest": "interest_income",
-        "Income - Investment": "investment_gain",
-        "Income - Refunds": "operating_income",
-        "Income - Other": "operating_income",
-        "Expense - Dining": "operating_expense",
-        "Expense - Groceries": "operating_expense",
-        "Expense - Transport": "operating_expense",
-        "Expense - Housing": "operating_expense",
-        "Expense - Utilities": "operating_expense",
-        "Expense - Shopping": "operating_expense",
-        "Expense - Healthcare": "operating_expense",
-        "Expense - Entertainment": "operating_expense",
-        "Expense - Travel": "operating_expense",
-        "Expense - Education": "operating_expense",
-        "Expense - Insurance": "operating_expense",
-        "Expense - Fees": "operating_expense",
-        "Expense - Memberships": "operating_expense",
-        "Expense - Office and Services": "operating_expense",
-        "Expense - Customer Returns": "operating_expense",
-        "Expense - Interest": "interest_expense",
-        "Expense - Income Tax": "operating_expense",
-        "Expense - Other": "operating_expense",
-        "Loans Payable (SGD)": "loan",
-        "Investments (SGD)": "listed_security",
-        # What the rows were before the person named them.
-        "Expense - To Confirm": "operating_expense",
-        "Income - To Confirm": "operating_income",
-    }
 
 
 async def test_automation_never_classifies_an_account_it_reuses(db: AsyncSession, test_user):
