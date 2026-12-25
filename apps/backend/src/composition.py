@@ -224,6 +224,12 @@ async def refresh_market_data_for_brokerage_import(
         )
 
 
+async def rebuild_book(db: AsyncSession, user_id: UUID) -> None:
+    """The last step of each change by hand: an entry, an opening balance, a category or the base currency."""
+    if settings.book_from_rows:
+        await rebuild(db, user_id)
+
+
 async def settle_transfers(db: AsyncSession, user_id: UUID, *, base_currency: str | None = None) -> None:
     """The last step of each operation that posts or voids a row, or changes which rows have a pair."""
     await settle_transfers_after_change(

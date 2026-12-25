@@ -29,6 +29,7 @@ from src.ledger import (
     lines_by_hand,
     replace_derived_entries,
 )
+from src.platform import ServiceUnavailableError
 from src.pricing import get_exchange_rate_series
 
 _OTHER_SIDES: dict[Side, tuple[str, AccountType, AccountNature]] = {
@@ -73,7 +74,9 @@ async def _rates(db: AsyncSession, base: str, days: dict[str, set[date]]) -> dic
     for currency in days.keys() - {base}:
         found = await get_exchange_rate_series(db, currency, base, sorted(days[currency]), lazy_load=True)
         if not found:
-            raise ValueError(f"No exchange rate from {currency} to {base} is known")
+            raise ServiceUnavailableError(
+                f"No exchange rate from {currency} to {base} is known yet. Nothing was changed."
+            )
         for day in days[currency]:
             nearest = min(found, key=lambda known, day=day: abs((known - day).days))
             rates[(currency, day)] = found[nearest].quantize(Decimal("0.000001"))
@@ -143,9 +146,14 @@ async def _judgements(db: AsyncSession, user_id: UUID) -> tuple[dict[tuple[str, 
     return payers, events
 
 
+async def lock_book(db: AsyncSession, user_id: UUID) -> None:
+    """One change of the books of a user at a time, until the commit."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"book:{user_id}", 0))))
+
+
 async def rebuild(db: AsyncSession, user_id: UUID) -> None:
     """Make the entries of the user follow from the rows of the approved statements. The caller commits."""
-    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"book:{user_id}", 0))))
+    await lock_book(db, user_id)
     await db.flush()
     await settle_accounts(db, user_id)
     rows, printed = await read_statement_rows(db, user_id)

@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 
-from tests.integration.test_core_journeys_books import _flows
+from tests.integration.test_core_journeys_books import _flows, _say
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
 from tests.integration.test_user_case_journeys import _account, _approve, _balances, _bank_csv, _get, _money, _upload
 
@@ -31,10 +31,8 @@ async def _to_confirm(client: AsyncClient, statement: str) -> tuple[list[str], d
     open_items = {item["code"]: item for item in (await _get(client, PACKAGE))["readiness"]["blockers"]}
     # The account of the best guesses is the product's own: nobody is asked to classify it.
     assert open_items["account_nature_unclassified"]["reason"].endswith(" right lines: DBS.")
-    return (
-        sorted(row["description"] for row in shown["transactions"] if row["to_confirm"]),
-        open_items.get("transactions_to_confirm"),
-    )
+    rows = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+    return sorted(row["text"] for row in rows if row["to_confirm"]), open_items.get("transactions_to_confirm")
 
 
 @pytest.mark.parametrize("unsure", ["it-guesses", "it-says-nothing"])
@@ -51,22 +49,16 @@ async def test_a_first_file_with_a_row_that_nobody_is_sure_of(client: AsyncClien
     marked, open_item = await _to_confirm(client, statement)
     assert marked == ["XK-4471"]
     assert open_item is not None
-    assert (open_item["count"], open_item["action_href"]) == (1, f"/statements/{statement}")
+    assert (open_item["count"], open_item["action_href"]) == (1, "/audit")
     assert "XK-4471 (20.00 SGD)" in open_item["reason"]
 
 
 async def test_the_mark_goes_when_a_person_decides(client: AsyncClient, model_names_rows) -> None:
     model_names_rows({"PAY ACME": "SALARY", "HAWKER": "DINING", "XK-4471": "SHOPPING"}, unsure_of={"XK-4471"})
     statement = await _upload(client, "dbs.csv", FILE, "DBS")
-    [row] = [
-        row for row in (await _get(client, f"/statements/{statement}/review"))["transactions"] if row["to_confirm"]
-    ]
 
-    named = await client.post(
-        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "SHOPPING"}
-    )
+    await _say(client, statement, "XK-4471", "SHOPPING")
 
-    assert named.status_code == 201, named.text
     assert await _to_confirm(client, statement) == ([], None)
     assert await _flows(client) == _money("500.00", "120.00", "380.00")
 
@@ -79,6 +71,7 @@ async def _name(client: AsyncClient, row_id: str, account_id: str, **answer) -> 
     assert named.status_code == 200, named.text
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("unsure", [True, False], ids=["to-confirm", "the-model-is-sure"])
 async def test_a_person_names_the_card_that_a_booked_row_paid(client: AsyncClient, model_names_rows, unsure) -> None:
     """The bank file is in the books before anybody could say so, and no file lists the card yet."""

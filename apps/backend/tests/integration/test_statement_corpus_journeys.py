@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 from dataclasses import dataclass
 from datetime import date
@@ -9,10 +10,10 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from httpx import AsyncClient
 from src.extraction import TransactionDirection
-from tests._support.statement_fixtures import attach_reviewed_corpus_semantics
-from tests.api._statement_router_fixtures import approve_reviewed
-from tests.factories import AccountFactory, seed_parsed_statement
+from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
+from tests.integration.test_user_case_journeys import _approve, _bank_csv, _get, _upload
 
 pytestmark = [pytest.mark.integration]
 READINGS_DIR = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "readings"
@@ -89,37 +90,28 @@ def load_corpus_case(fingerprint: str) -> CorpusCase:
     )
 
 
-async def _seed_and_accept_case(client, db, user_id, case: CorpusCase, prefix: str) -> str:
-    seeded = await seed_parsed_statement(
-        db,
-        user_id,
-        institution=case.institution,
-        original_filename=f"{prefix}_{case.short_id}.pdf",
-        opening_balance=case.opening_balance,
-        transactions=[dict(r) for r in case.rows],
-    )
-    if case.rows:
-        seeded.statement.period_start, seeded.statement.period_end = (
-            min(r["date"] for r in case.rows),
-            max(r["date"] for r in case.rows),
-        )
-    await attach_reviewed_corpus_semantics(db, user_id, seeded.transactions)
-    stmt_id = str(seeded.id)
-    review_resp = await client.get(f"/statements/{stmt_id}/review")
-    assert (
-        review_resp.status_code == 200
-        and len(review_resp.json()["transactions"]) == len(case.rows)
-        and review_resp.json()["balance_validation_result"]["closing_match"] is True
-    )
-    approve_resp = await approve_reviewed(client, stmt_id, {"create_account_if_missing": True})
-    assert (
-        approve_resp.status_code == 200
-        and approve_resp.json()["journal_entries_created"] == len(case.rows)
-        and approve_resp.json()["account_id"]
-    )
-    run_resp = await client.post("/reconciliation/runs", json={"statement_id": stmt_id})
-    assert run_resp.status_code == 200 and run_resp.json()["unmatched"] == 0
-    return approve_resp.json()["account_id"]
+async def _upload_case(client: AsyncClient, case: CorpusCase) -> str:
+    """The rows and balances of the real reading, as the export of the bank. Returns the account that they are in."""
+    days = [row["date"] for row in case.rows]
+    rows = [
+        (row["date"].isoformat(), re.sub(r"[,\s]+", " ", row["description"]), f"{row['amount']:.2f}")
+        for row in case.rows
+    ]
+    listed = [
+        (day, text, amount, "") if row["direction"] is TransactionDirection.OUT else (day, text, "", amount)
+        for (day, text, amount), row in zip(rows, case.rows, strict=True)
+    ]
+    balances = (f"{case.opening_balance:.2f}", f"{case.opening_balance + case.net_movement:.2f}")
+    content = _bank_csv(min(days).isoformat(), max(days).isoformat(), *balances, listed)
+    statement = await _upload(client, f"{case.short_id}.csv", content, case.institution)
+    review = await _get(client, f"/statements/{statement}/review")
+    assert (len(review["transactions"]), review["balance_validated"]) == (len(case.rows), True)
+    if review["status"] != "approved":
+        confirmed = await client.post(f"/statements/{statement}/conflict-resolutions", json={})
+        assert confirmed.status_code == 200, confirmed.text
+        approved = await _approve(client, statement, create_account_if_missing=True)
+        assert approved.status_code == 200, approved.text
+    return (await _get(client, f"/statements/{statement}/review"))["account_id"]
 
 
 @pytest.mark.no_ledger_journey(reason="Checks the corpus manifest file")
@@ -143,13 +135,11 @@ def test_corpus_manifest_is_diverse():
     )
 
 
-@pytest.mark.parametrize("fingerprint", CORPUS_FINGERPRINTS, ids=lambda fp: fp[:8])
-async def test_corpus_statement_full_journey(client, db, test_user, fingerprint):
+@pytest.mark.parametrize("fingerprint", sorted({*CORPUS_FINGERPRINTS} - {ZERO_TXN_FINGERPRINT}), ids=lambda fp: fp[:8])
+async def test_corpus_statement_full_journey(client, model_places_nothing, fingerprint):
     case = load_corpus_case(fingerprint)
-    account_id = await _seed_and_accept_case(client, db, test_user.id, case, "corpus")
+    account_id = await _upload_case(client, case)
     assert (report := (await client.get("/reports/balance-sheet")).json())["is_balanced"] is True
-    if not case.rows:
-        return
     assert {line["account_id"]: Decimal(str(line["amount"])) for line in report["assets"]}[
         account_id
     ] == case.opening_balance + case.net_movement
@@ -173,9 +163,9 @@ async def test_corpus_statement_full_journey(client, db, test_user, fingerprint)
     )
 
 
-async def test_corpus_multi_statement_acceptance_same_user(client, db, test_user):
+async def test_corpus_multi_statement_acceptance_same_user(client, model_places_nothing):
     cases = [load_corpus_case(fp) for fp in MULTI_STATEMENT_FINGERPRINTS]
-    account_ids = [await _seed_and_accept_case(client, db, test_user.id, case, "corpus_multi") for case in cases]
+    account_ids = [await _upload_case(client, case) for case in cases]
     all_dates, expected_total = (
         [r["date"] for c in cases for r in c.rows],
         sum((c.net_movement for c in cases), Decimal("0")),

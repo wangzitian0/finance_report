@@ -159,6 +159,12 @@ def disable_external_market_data_fetch(monkeypatch):
     monkeypatch.setattr(settings, "market_data_lazy_fetch_enabled", False, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def posting_path(request, monkeypatch):
+    if request.node.get_closest_marker("old_path"):
+        monkeypatch.setattr(settings, "book_from_rows", False)
+
+
 @pytest.fixture
 def review_path(monkeypatch):
     monkeypatch.setattr(settings, "auto_accept_ai_suggestions", False, raising=False)

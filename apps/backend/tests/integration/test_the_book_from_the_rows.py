@@ -245,3 +245,36 @@ async def test_a_file_stays_in_the_account_that_a_person_chose(client: AsyncClie
         True,
         True,
     ]
+
+
+async def test_a_payment_that_a_person_splits_by_hand_counts_once(client: AsyncClient, asked) -> None:
+    """The bank shows one amount. The person types its two parts, and takes the entry back later."""
+    bank = await _account(client, "DBS Savings", "ASSET")
+    await _upload(client, "february.csv", FILES["february"][1], "DBS", account_id=bank)
+    parts = [await _account(client, name, "EXPENSE") for name in ("School Fees", "School Bus")]
+    assert await _flows(client) == _money("0.00", "70.00", "-70.00")
+    lines = [
+        {"account_id": account, "direction": side, "amount": amount, "currency": "SGD"}
+        for account, side, amount in (
+            (parts[0], "DEBIT", "35.00"),
+            (parts[1], "DEBIT", "5.00"),
+            (bank, "CREDIT", "40.00"),
+        )
+    ]
+    draft = await client.post("/journal-entries", json={"entry_date": "2026-02-10", "memo": "School", "lines": lines})
+    assert draft.status_code == 201, draft.text
+    posted = await client.post(f"/journal-entries/{draft.json()['id']}/postings")
+    assert posted.status_code == 200, posted.text
+
+    assert await _flows(client) == _money("0.00", "70.00", "-70.00")
+    balances = await _balances(client)
+    assert [balances[name] for name in ("DBS Savings", "School Fees", "School Bus")] == [
+        Decimal("1310.00"),
+        Decimal("35.00"),
+        Decimal("5.00"),
+    ]
+
+    voided = await client.post(f"/journal-entries/{draft.json()['id']}/voidings", json={"reason": "Wrong"})
+    assert voided.status_code == 200, voided.text
+    assert await _flows(client) == _money("0.00", "70.00", "-70.00")
+    assert (await _balances(client))["DBS Savings"] == Decimal("1310.00")

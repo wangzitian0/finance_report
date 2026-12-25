@@ -172,15 +172,6 @@ async def test_bad_statement_is_kept_out_of_the_books_and_a_rejected_one_is_take
     withdrawn = await client.post(f"/statements/{fixed}/rejections", json={"notes": "Wrong month's export"})
     assert withdrawn.status_code == 200, withdrawn.text
     await wait_for_parse_tasks()
-    journal = (await _get(client, "/journal-entries"))["items"]
-    # Opening balance, April's two rows, May's two rows and their two reversals.
-    assert len(journal) == 7
-    voided = [entry for entry in journal if entry["status"] == "void"]
-    assert len(voided) == 2
-    assert {(entry["memo"], entry["void_reason"]) for entry in voided} == {
-        ("Freelance Fee", "Wrong month's export"),
-        ("Groceries", "Wrong month's export"),
-    }
     assert (await _balances(client))["DBS Savings"] == Decimal("4500.00")
     assert _totals(await _income(client, "2026-05-01", "2026-05-31")) == _money("0.00", "0.00", "0.00")
     assert _totals(await _income(client, "2026-04-01", "2026-04-30")) == _money("5000.00", "1500.00", "3500.00")

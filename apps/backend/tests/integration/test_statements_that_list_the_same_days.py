@@ -24,7 +24,7 @@ from src.extraction.extension.statement_validation import resolve_statement_tran
 from src.extraction.orm.statement_summary import StatementSummary
 from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from tests.integration.test_an_entry_must_be_the_same_money import _manual_entry, _run_matching
-from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows
+from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows, _say
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
 from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
 from tests.integration.test_transfers_of_the_whole_book import _a_dollar_is_worth_1_35, _in_transit
@@ -71,10 +71,6 @@ CUTS = {
         _file("2026-05-01", "2026-05-31", 0, 3),
         _file("2026-05-31", "2026-06-30", 2, 6, worded=" REF 7"),
     ],
-    "the-second-goes-on-during-that-day": [
-        _file("2026-05-01", "2026-05-31", 0, 3),
-        _file("2026-05-31", "2026-06-30", 3, 6, worded=" REF 7"),
-    ],
     "a-month-and-the-quarter": [MAY, _file("2026-05-01", "2026-06-30", 0, 6, worded=" REF 7")],
     "the-same-month-twice": [
         MAY,
@@ -89,6 +85,7 @@ CUTS = {
     "from-the-middle-of-may": [MAY, _file("2026-05-15", "2026-06-30", 1, 6, worded=" REF 7")],
 }
 SHARED_DAY = CUTS["both-list-the-last-day"]
+GOES_ON = [_file("2026-05-01", "2026-05-31", 0, 3), _file("2026-05-31", "2026-06-30", 3, 6, worded=" REF 7")]
 
 
 async def _confirm_and_approve(client: AsyncClient, statement: str) -> None:
@@ -135,12 +132,25 @@ async def test_the_books_do_not_show_how_the_history_was_cut(
     await _assert_the_history_is_booked_once(client)
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("backwards", [False, True], ids=["in-order", "backwards"])
-@pytest.mark.parametrize("cut", sorted(CUTS.keys() - {"the-second-goes-on-during-that-day", "the-same-month-twice"}))
+async def test_the_second_file_goes_on_during_the_last_day_of_the_first(
+    client: AsyncClient, model_names_rows, backwards: bool
+) -> None:
+    """Only the printed balances say that the KOPI of the second file is another one."""
+    model_names_rows(CATEGORIES)
+
+    await _upload_all(client, GOES_ON[:: -1 if backwards else 1])
+
+    await _assert_the_history_is_booked_once(client)
+
+
+@pytest.mark.parametrize("backwards", [False, True], ids=["in-order", "backwards"])
+@pytest.mark.parametrize("cut", sorted(CUTS.keys() - {"the-same-month-twice"}))
 async def test_files_that_word_the_rows_alike_give_the_same_books(
     client: AsyncClient, model_names_rows, cut: str, backwards: bool
 ) -> None:
-    """A row that both files word alike is stored once. Left out: two events stored as one row, and two equal files."""
+    """A row that both files word alike is stored once. Left out: two equal files."""
     model_names_rows(CATEGORIES)
     alike = [content.replace(b" REF 7", b"") for content in CUTS[cut]]
 
@@ -201,6 +211,9 @@ async def test_rows_that_auto_fill_took_are_booked_once_too(client: AsyncClient,
     await _assert_the_history_is_booked_once(client)
 
 
+@pytest.mark.no_ledger_journey(
+    reason="Both statements are gone at the end, and so are the entries that followed from them"
+)
 @pytest.mark.parametrize("removed", [(0, 1), (1, 0)], ids=["the-first-goes", "the-second-goes"])
 async def test_a_removed_statement_takes_only_what_no_other_one_lists(
     client: AsyncClient, model_names_rows, removed: tuple[int, int]
@@ -235,14 +248,10 @@ async def test_the_category_that_a_person_gives_counts_on_either_statement(
     """The rent is on the statement of May and on the one from the middle of May."""
     model_names_rows(CATEGORIES)
     statements = await _upload_all(client, CUTS["from-the-middle-of-may"])
-    row = await _row(client, statements[corrected], ["RENT", "RENT REF 7"][corrected])
     before = await _spent_on(client)
 
-    answer = await client.post(
-        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "TRAVEL"}
-    )
+    await _say(client, statements[corrected], ["RENT", "RENT REF 7"][corrected], "TRAVEL")
 
-    assert answer.status_code == 201, answer.text
     after = await _spent_on(client)
     [moved_to] = after.keys() - before.keys()
     assert after[moved_to] == Decimal("1000.00") and sum(after.values()) == Decimal("1100.00")
@@ -256,6 +265,7 @@ async def _void(client: AsyncClient, memo: str) -> None:
     assert voided.status_code == 200, voided.text
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("before_the_second", [True, False], ids=["before-the-second", "after-it"])
 async def test_an_event_that_a_person_voided_does_not_come_back_with_another_statement(
     client: AsyncClient, model_names_rows, before_the_second: bool
@@ -274,6 +284,7 @@ async def test_an_event_that_a_person_voided_does_not_come_back_with_another_sta
     assert await _flows(client) == _money("3010.00", "100.00", "2910.00")
 
 
+@pytest.mark.old_path
 async def test_the_entry_that_the_books_took_back_waits_for_the_other_statement_to_go(
     client: AsyncClient, model_names_rows
 ) -> None:
@@ -292,6 +303,7 @@ async def test_the_entry_that_the_books_took_back_waits_for_the_other_statement_
     assert (await _balances(client))["DBS Savings"] == Decimal("2910.00")
 
 
+@pytest.mark.old_path
 async def test_a_person_can_say_that_two_rows_are_two_events(client: AsyncClient, model_names_rows) -> None:
     """It stays so when the row gets another entry, and when another statement comes."""
     model_names_rows(CATEGORIES)
@@ -314,6 +326,7 @@ async def test_a_person_can_say_that_two_rows_are_two_events(client: AsyncClient
     assert await _flows(client) == _money("3010.00", "2110.00", "900.00")
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("voided", ["RENT", "RENT REF 7"], ids=["the-first", "the-second"])
 async def test_a_void_of_one_of_two_payments_leaves_the_other(
     client: AsyncClient, model_names_rows, voided: str
@@ -336,6 +349,7 @@ async def test_a_void_of_one_of_two_payments_leaves_the_other(
     assert await _flows(client) == _money("3010.00", "2100.00", "910.00")
 
 
+@pytest.mark.old_path
 async def test_a_refused_approval_books_nothing(client: AsyncClient, model_places_nothing) -> None:
     """The second file holds a row that a person voided. Until they decide it, no other row of that file counts."""
     account = await _account(client, "DBS Savings", "ASSET")
@@ -366,6 +380,7 @@ async def test_a_refused_approval_books_nothing(client: AsyncClient, model_place
     assert (await _balances(client))["DBS Savings"] == Decimal("805.00")
 
 
+@pytest.mark.old_path
 async def test_a_void_of_a_typed_entry_gives_the_row_its_own_entry_back(client: AsyncClient, model_names_rows) -> None:
     """The first file is booked, the person types the rent in too and matches it with the row of the second file."""
     model_names_rows(CATEGORIES)
@@ -400,6 +415,7 @@ async def test_a_void_of_a_typed_entry_gives_the_row_its_own_entry_back(client: 
     assert await _flows(client) == once
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("bills", [1, 2])
 async def test_a_void_of_a_card_payment_reaches_every_bill_that_lists_it(
     client: AsyncClient, model_places_nothing, bills: int
@@ -454,24 +470,20 @@ async def test_a_person_can_take_a_category_of_a_card_payment_back(
     paid = _money("0.00", "0.00", "0.00")
     assert await _flows(client) == paid
 
-    async def say(memo: str, category: str) -> None:
-        row = await _row(client, files[memo], memo)
-        answer = await client.post(
-            "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": category}
-        )
-        assert answer.status_code == 201, answer.text
-
-    await say("FAST CARD 12", "SHOPPING")
-    assert await _flows(client) == _money("500.00", "500.00", "0.00")
-    await say("PAID OUT" if bank_file == "first" else "FAST CARD 12", "CARD_REPAYMENT")
+    # What the card received is still a payment, from an account that is not in these books.
+    shopping = _money("0.00", "500.00", "-500.00")
+    await _say(client, files["FAST CARD 12"], "FAST CARD 12", "SHOPPING")
+    assert await _flows(client) == shopping
+    memo = "PAID OUT" if bank_file == "first" else "FAST CARD 12"
+    await _say(client, files[memo], memo, "CARD_REPAYMENT")
 
     assert await _flows(client) == paid
     balances = await _balances(client)
     assert (balances["DBS Savings"], balances["Citi Card"]) == (Decimal("500.00"), Decimal("200.00"))
     assert await _in_transit(client) == Decimal("0.00")
     # What was said last counts, also when it is the category again.
-    await say("PAID OUT", "SHOPPING")
-    assert await _flows(client) == _money("500.00", "500.00", "0.00")
+    await _say(client, files["PAID OUT"], "PAID OUT", "SHOPPING")
+    assert await _flows(client) == shopping
 
 
 async def _account_id(client: AsyncClient, name: str) -> str:
@@ -524,15 +536,11 @@ async def test_a_person_names_one_row_of_a_transfer_that_was_matched(
     ):
         content = _bank_csv(start, end, opening, closing, [row])
         statement_of[row[1]] = await _post(client, f"{row[1]}.csv", content, bank, account)
-        await _run_matching(client)
-    row = await _row(client, statement_of[corrected], corrected)
+    assert await _flows(client) == _money("0.00", "0.00", "0.00")
 
-    answer = await client.post(
-        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": "DINING"}
-    )
+    await _say(client, statement_of[corrected], corrected, "DINING")
 
-    assert answer.status_code == 201, answer.text
-    assert await _flows(client) == _money("500.00", "500.00", "0.00")
+    assert await _flows(client) == _money("0.00", "500.00", "-500.00")
     balances = await _balances(client)
     assert (balances["DBS Savings"], balances["OCBC Savings"]) == (Decimal("500.00"), Decimal("700.00"))
     assert await _in_transit(client) == Decimal("0.00")
@@ -550,10 +558,10 @@ async def test_the_difference_of_an_exchange_is_booked_while_the_exchange_stands
     model_names_rows({"FX OUT": "TRANSFER", "FX OUT REF 7": "TRANSFER", "FX IN": "TRANSFER"})
     sgd = await _account(client, "DBS Savings", "ASSET")
     usd = await client.post("/accounts", json={"name": "Citi Dollars", "type": "ASSET", "currency": "USD"})
-    dollars = _bank_csv("2026-03-01", "2026-03-05", "100.00", "600.00", [("2026-03-05", "FX IN", "", "500.00")])
+    dollars = _bank_csv("2026-03-01", "2026-03-31", "100.00", "600.00", [("2026-03-05", "FX IN", "", "500.00")])
     first, again = (
         _bank_csv(start, end, "1000.00", "320.00", [("2026-03-05", name, "680.00", "")])
-        for start, end, name in (("2026-03-01", "2026-03-05", "FX OUT"), ("2026-03-05", "2026-03-31", "FX OUT REF 7"))
+        for start, end, name in (("2026-03-01", "2026-03-15", "FX OUT"), ("2026-03-05", "2026-03-31", "FX OUT REF 7"))
     )
     await _post(client, "first.csv", first, "DBS", sgd)
     await _post(client, "dollars.csv", dollars.replace(b"SGD,", b"USD,"), "Citi", usd.json()["id"])
@@ -561,16 +569,13 @@ async def test_the_difference_of_an_exchange_is_booked_while_the_exchange_stands
     an_exchange = _money("0.00", "5.00", "-5.00")
     assert (await _in_transit(client), await _flows(client)) == (Decimal("0.00"), an_exchange)
 
-    row = await _row(client, second, "FX OUT REF 7")
-    named = await client.post(
-        "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": category}
-    )
+    await _say(client, second, "FX OUT REF 7", category)
 
-    assert named.status_code == 201, named.text
     assert (await _in_transit(client), await _flows(client)) == (Decimal("0.00"), _money(*flows))
+    # The first file lists the same event, so what the person said stays when the second one goes.
     removed = await client.delete(f"/statements/{second}")
     assert removed.status_code == 204, removed.text
-    assert (await _in_transit(client), await _flows(client)) == (Decimal("0.00"), an_exchange)
+    assert (await _in_transit(client), await _flows(client)) == (Decimal("0.00"), _money(*flows))
 
 
 async def test_a_card_payment_on_two_statements_of_the_bank_is_paid_once(client: AsyncClient, model_names_rows) -> None:
@@ -632,6 +637,7 @@ async def test_a_row_that_was_typed_in_by_hand_is_on_neither_statement_twice(
     assert (await _balances(client))["DBS Savings"] == Decimal("900.00")
 
 
+@pytest.mark.old_path
 async def test_one_entry_that_was_typed_in_for_two_rows_stands_for_both(client: AsyncClient, model_names_rows) -> None:
     model_names_rows({"BULK KOPI": "DINING", "BULK KOPI SHOP": "DINING"})
     dbs, food = await _account(client, "DBS Savings", "ASSET"), await _account(client, "Food", "EXPENSE")
@@ -647,6 +653,7 @@ async def test_one_entry_that_was_typed_in_for_two_rows_stands_for_both(client: 
         assert (await _balances(client))["DBS Savings"] == Decimal("990.00")
 
 
+@pytest.mark.old_path
 async def test_a_refund_is_not_matched_with_what_the_books_took_back(client: AsyncClient, model_names_rows) -> None:
     model_names_rows(CATEGORIES)
     account = await _account(client, "DBS Savings", "ASSET")
@@ -669,6 +676,7 @@ async def test_a_refund_is_not_matched_with_what_the_books_took_back(client: Asy
     assert (await _balances(client))["DBS Savings"] == Decimal("1005.00")
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("approved_first", [True, False], ids=["the-second-is-approved", "the-second-waits"])
 async def test_matching_does_not_take_a_row_for_the_other_statements_entry(
     client: AsyncClient, model_names_rows, approved_first: bool
@@ -692,6 +700,7 @@ async def test_matching_does_not_take_a_row_for_the_other_statements_entry(
     assert (await _balances(client))["DBS Savings"] == Decimal("2910.00")
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     ("start", "opening", "closing", "spent"),
     [("2026-05-31", "995.00", "985.00", "15.00"), ("2026-05-01", "1000.00", "990.00", "10.00")],
@@ -725,6 +734,7 @@ SAME_DAYS_AGAIN = {
 }
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("matching_runs", [True, False], ids=["matching-first", "approval-alone"])
 @pytest.mark.parametrize("fills", [True, False], ids=["auto-fill", "plain"])
 @pytest.mark.parametrize("category", ["TRANSFER", "GROCERIES"])
@@ -757,6 +767,7 @@ async def test_only_an_approval_that_compared_the_statements_books_a_row(
     assert (await _balances(client))["DBS Savings"] == Decimal("945.00")
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("as_a_batch", [True, False], ids=["batch", "one"])
 @pytest.mark.parametrize("bill_first", [True, False], ids=["bill-first", "second-file-first"])
 async def test_an_entry_that_is_a_card_payment_too_stays(
@@ -826,6 +837,7 @@ async def test_an_entry_that_is_a_card_payment_too_stays(
         await assert_paid_once()
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("fills", [True, False], ids=["auto-fill", "plain"])
 async def test_statements_whose_balances_disagree_are_not_joined(
     client: AsyncClient, model_names_rows, fills: bool

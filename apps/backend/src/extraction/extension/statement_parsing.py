@@ -750,6 +750,12 @@ async def _materialize_non_split_results(
         )
 
 
+def _books_itself(statement: StatementSummary) -> bool:
+    """A proven reading needs no click. The statement that a person rejected is read again and waits for the person."""
+    rejected = statement.stage1_status is Stage1Status.REJECTED and statement.stage1_reviewed_at is not None
+    return is_high_confidence_auto_approve_candidate(statement) and not rejected
+
+
 async def _persist_statement_ingestion_phase(
     session_maker: async_sessionmaker[AsyncSession],
     *,
@@ -945,8 +951,8 @@ async def _persist_statement_ingestion_phase(
                 },
             }
 
-            candidate = is_high_confidence_auto_approve_candidate(statement)
-            if candidate:
+            candidate = _books_itself(statement)
+            if is_high_confidence_auto_approve_candidate(statement):
                 statement.status = BankStatementStatus.PARSED
                 statement.stage1_status = Stage1Status.PENDING_REVIEW
             primary_summary: dict[str, Any] = {AUTO_APPROVE_CANDIDATE: candidate}
@@ -1036,8 +1042,8 @@ async def _persist_statement_ingestion_phase(
                             "prompt_template_version": PARSING_PROMPT_TEMPLATE_VERSION,
                         },
                     }
-                    sib_candidate = is_high_confidence_auto_approve_candidate(sibling)
-                    if sib_candidate:
+                    sib_candidate = _books_itself(sibling)
+                    if is_high_confidence_auto_approve_candidate(sibling):
                         sibling.status = BankStatementStatus.PARSED
                         sibling.stage1_status = Stage1Status.PENDING_REVIEW
                     sib_extract_run = await create_run(

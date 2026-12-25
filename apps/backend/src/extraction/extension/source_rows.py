@@ -22,7 +22,7 @@ from src.extraction.orm.reviewed_statement_envelope import StatementExtractionRe
 from src.extraction.orm.source_row import SourceRow
 from src.extraction.orm.statement_run import RunKind, RunState, StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import AccountType, account_service
+from src.ledger import AccountType, list_user_accounts
 
 #: The statements whose rows a person can see. Only the approved ones are in the reports.
 READ = (BankStatementStatus.PARSED, BankStatementStatus.APPROVED)
@@ -171,13 +171,14 @@ async def read_statement_rows(
     for row in stored:
         currencies[row.statement_id].add(row.currency)
 
+    accounts = {account.id: account for account in await list_user_accounts(db, user_id)}
     printed: list[PrintedBalance] = []
     own: dict[tuple[UUID, str], UUID] = {}
     cards: set[UUID] = set()
     for statement in sorted(statements.values(), key=StatementSummary.chain_sort_key):
         if statement.account_id is None:
             continue
-        account = await account_service.get_account(db, user_id, statement.account_id)
+        account = accounts[statement.account_id]
         if account.type is AccountType.LIABILITY:
             cards.add(statement.id)
         balances = _balances(statement)

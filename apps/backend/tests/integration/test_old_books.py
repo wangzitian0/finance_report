@@ -25,6 +25,12 @@ async def test_old_books_are_worked_out_again(
     monkeypatch.setattr(settings, "book_from_rows", False)
     bank = await _account(client, "DBS Savings", "ASSET")
     card = await _account(client, "Citi Card", "LIABILITY")
+    loan = await _account(client, "Home Loan", "LIABILITY")
+    # One entry that a person typed, for the bank and for a loan without statements.
+    typed = await client.post(
+        "/accounts/opening-balances", json={"entry_date": "2025-12-31", "balances": {bank: "1000.00", loan: "9000.00"}}
+    )
+    assert typed.status_code == 201, typed.text
     statements = {}
     for name, account, of in (("january", bank, "DBS"), ("card", card, "Citi"), ("february", bank, "DBS")):
         statements[name] = await _upload(client, f"{name}.csv", FILES[name][1], of, account_id=account)
@@ -38,7 +44,11 @@ async def test_old_books_are_worked_out_again(
     )
     assert said.status_code == 201, said.text
     old = await _balances(client)
-    assert (old["DBS Savings"], old["Citi Card"]) == (Decimal("1310.00"), Decimal("60.00"))
+    assert [old[name] for name in ("DBS Savings", "Citi Card", "Home Loan")] == [
+        Decimal("1310.00"),
+        Decimal("60.00"),
+        Decimal("9000.00"),
+    ]
 
     monkeypatch.setattr(settings, "book_from_rows", True)
     for _ in range(2):
@@ -47,7 +57,11 @@ async def test_old_books_are_worked_out_again(
         # Salary 500.00, and spending of 30.00 for food, 60.00 for shoes and the 40.00 that a person named.
         assert await _flows(client) == _money("500.00", "130.00", "370.00")
         new = await _balances(client)
-        assert (new["DBS Savings"], new["Citi Card"]) == (Decimal("1310.00"), Decimal("60.00"))
+        assert [new[name] for name in ("DBS Savings", "Citi Card", "Home Loan")] == [
+            Decimal("1310.00"),
+            Decimal("60.00"),
+            Decimal("9000.00"),
+        ]
         assert new["Expense - Utilities"] == Decimal("40.00")
         [named] = [of for of in (await _get(client, "/book/payers"))["items"] if of["by_person"]]
         assert (named["payer"], named["category"]) == ("out XK", "UTILITIES")

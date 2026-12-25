@@ -59,8 +59,11 @@ def model_names_rows(monkeypatch: pytest.MonkeyPatch):
 
         async def of_payers(_site, _role, prompt: str, **_options) -> str:
             asked = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
+            sure = {
+                text: category for text, category in categories.items() if confidence > 30 and text not in unsure_of
+            }
             return json.dumps(
-                [{"index": row["index"], "category": categories.get(row["text"]) or "TO_CONFIRM"} for row in asked]
+                [{"index": row["index"], "category": sure.get(row["text"]) or "TO_CONFIRM"} for row in asked]
             )
 
         monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
@@ -86,6 +89,14 @@ async def _approve_if_waiting(client: AsyncClient, statement: str) -> None:
 async def _post(client: AsyncClient, filename: str, content: bytes, institution: str, account: str) -> None:
     statement = await _upload(client, filename, content, institution, account_id=account)
     await _approve_if_waiting(client, statement)
+
+
+async def _say(client: AsyncClient, statement: str, text: str, category: str) -> None:
+    """The person says on the page of the statement what one of its rows was."""
+    rows = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+    about = next(f"event {row['event_id']}" for row in rows if row["text"] == text)
+    said = await client.put("/book/judgements", json={"about": about, "category": category})
+    assert said.status_code == 204, said.text
 
 
 async def _flows(client: AsyncClient) -> tuple[Decimal, Decimal, Decimal]:

@@ -114,7 +114,7 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     assert (await approve_info.value).status == 200
     await expect(
         page.get_by_text(
-            re.compile(r"Statement approved\. \d+ journal entries created\.")
+            "Statement approved. Its transactions are in your reports.", exact=True
         )
     ).to_be_visible(timeout=15000)
 
