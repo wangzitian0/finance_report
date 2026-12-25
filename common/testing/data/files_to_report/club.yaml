@@ -8,10 +8,10 @@ currency: USD
 start: 2024-09-01
 end: 2024-10-16
 files:
-  checking: {pages: [3, 4]}
+  checking: {pages: [3, 4, 5]}
   card: {pages: [6, 7, 8], card: true}
   savings: {pages: [16, 17, 18]}
-  second-checking: {pages: [19, 20]}
+  second-checking: {pages: [19, 20, 21]}
   third-checking: {pages: [23, 24]}
 report:
   assets: "59030.84"

@@ -7,11 +7,11 @@ currency: USD
 start: 2024-12-01
 end: 2025-01-01
 files:
-  checking: {pages: [3, 4, 5]}
+  checking: {pages: [3, 4, 5, 6]}
   card: {pages: [7, 8], card: true}
   savings: {pages: [9, 10]}
-  second-checking: {pages: [37]}
-  third-checking: {pages: [42, 43]}
+  second-checking: {pages: [37, 38]}
+  third-checking: {pages: [42, 43, 44]}
 report:
   assets: "75640.76"
   liabilities: "8521.77"
