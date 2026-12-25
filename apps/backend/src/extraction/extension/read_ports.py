@@ -75,6 +75,8 @@ async def batch_latest_atomic_positions_by_asset(
     filters = [
         AtomicPosition.user_id == user_id,
         AtomicPosition.asset_identifier.in_(unique_assets),
+        # A broker that no longer holds it states no price.
+        AtomicPosition.quantity != 0,
     ]
     if max_snapshot_date is not None:
         filters.append(AtomicPosition.snapshot_date <= max_snapshot_date)
