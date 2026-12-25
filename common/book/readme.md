@@ -1,6 +1,6 @@
 # `book` — from statement rows to entries (domain package)
 
-> Backend implementation: [`apps/backend/src/book`](../../apps/backend/src/book). Off until `BOOK_FROM_ROWS` is on.
+> Backend implementation: [`apps/backend/src/book`](../../apps/backend/src/book). `BOOK_FROM_ROWS=false` brings the old path back, until it is deleted.
 
 A user uploads statements of several accounts. The book reads all rows of all accounts together and works out the entries that the reports add up. The same rows give the same entries in any order of upload.
 

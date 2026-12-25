@@ -63,7 +63,7 @@ export default function StatementDetailPage() {
   const [importResult, setImportResult] = useState<BrokerageImportResponse | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importLoading, setImportLoading] = useState(false);
-  const [approvedEntries, setApprovedEntries] = useState<number | null>(null);
+  const [approvedHere, setApprovedHere] = useState(false);
   const [approveDialogOpen, setApproveDialogOpen] = useState(false);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
@@ -78,7 +78,7 @@ export default function StatementDetailPage() {
   const consecutiveErrorsRef = useRef(0);
   const requestSequenceRef = useRef(0);
   const activeRequestRef = useRef<{ controller: AbortController; requestId: number } | null>(null);
-  const approvedNow = approvedEntries !== null && statement?.status === "approved";
+  const approvedNow = approvedHere && statement?.status === "approved";
   const isParsed = statement?.status === "parsed";
   const isApproved = statement?.status === "approved";
   const bookRows = useBookRows(statementId, isApproved).data?.items ?? [];
@@ -154,7 +154,7 @@ export default function StatementDetailPage() {
     setEconomicReviewRequired(false);
     setConflictsResolved(false);
     setReviewingTxn(null);
-    setApprovedEntries(null);
+    setApprovedHere(false);
     setEnvelopeDraft({ accountId: "", currency: "", periodStart: "", periodEnd: "", openingBalance: "", closingBalance: "", rationale: "" });
     void fetchStatement();
     return () => {
@@ -312,13 +312,12 @@ export default function StatementDetailPage() {
         },
       },
     ),
-    onSuccess: (result) => {
+    onSuccess: () => {
       setEconomicReviewRequired(false);
-      const createdCount = result.journal_entries_created ?? 0;
       track(ANALYTICS_EVENTS.REVIEW_APPROVED, { statement_id: statementId });
-      showToast(`Statement approved. ${createdCount} journal entries posted.`, "success");
+      showToast("Statement approved.", "success");
       setApproveDialogOpen(false);
-      setApprovedEntries(createdCount);
+      setApprovedHere(true);
       void refreshAfterReview();
       if (fromAttention) router.push(ATTENTION_RETURN_HREF);
     },
@@ -671,7 +670,7 @@ export default function StatementDetailPage() {
       )}
       {approvedNow && (
         <div className="mb-4 p-4 border border-[var(--success)]/30 bg-[var(--success-muted)] rounded-lg">
-          <p className="font-medium text-[var(--success)]">Statement approved. {approvedEntries} journal entries created.</p>
+          <p className="font-medium text-[var(--success)]">Statement approved. Its transactions are in your reports.</p>
           <div className="mt-2 flex items-center gap-2"><Link href="/journal" className="btn-secondary text-sm">View in Journal</Link><Link href="/reports" className="btn-secondary text-sm">Go to Reports</Link></div>
         </div>
       )}

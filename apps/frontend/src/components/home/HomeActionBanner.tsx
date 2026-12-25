@@ -38,7 +38,7 @@ export function pickHomeAction(status: WorkflowStatusResponse | null, queue: rea
   if (queue.length > 0) {
     const stage1 = queue.find((item) => item.kind === "statement_review");
     const first =
-      stage1 && (queue[0].kind !== "unmatched_transactions" || status?.primary_state === "needs_action")
+      stage1 && (queue[0].kind !== "payers_to_confirm" || status?.primary_state === "needs_action")
         ? stage1
         : queue[0];
     return {

@@ -547,6 +547,7 @@ async def test_extraction_3029_classify_prompt_digest_includes_few_shot_examples
     assert before.prompt_digest != after.prompt_digest
 
 
+@pytest.mark.old_path
 async def test_execute_classify_run_skips_auto_approve_when_disabled(db, test_user, monkeypatch) -> None:
     """SKIPPED_DISABLED classify runs must finish directly without acquiring statement_summaries lock in auto-approve."""
     from unittest.mock import AsyncMock

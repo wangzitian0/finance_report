@@ -100,6 +100,7 @@ async def create_correction(
         **_pkg.compose_correction_callbacks(),
     )
     await db.flush()
+    await _pkg.keep_correction(db, user_id, correction.transaction_id, correction.corrected_category)
     return CorrectionResponse(
         id=correction.id,
         transaction_id=correction.transaction_id,

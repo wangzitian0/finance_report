@@ -326,7 +326,7 @@ from src.extraction.extension.source_document_links import (
     list_atomic_txn_source_document_ids,
     list_atomic_txn_source_document_ids_batch,
 )
-from src.extraction.extension.statement_classification_run import execute_classify_run
+from src.extraction.extension.statement_classification_run import execute_classify_run, judge_new_payers
 from src.extraction.extension.statement_workflow import (
     analyze_tenant_tables,
     approve_statement_workflow,
@@ -396,6 +396,7 @@ __all__ = [
     "StatementFile",
     "StatementRow",
     "is_another",
+    "judge_new_payers",
     "listing_goes_on",
     "read_statement_files",
     "is_reading_statements",

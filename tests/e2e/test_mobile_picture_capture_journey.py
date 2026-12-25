@@ -1,4 +1,4 @@
-"""A phone user photographs a bank slip, reviews what was read off it and approves it (UC-12).
+"""A phone user photographs a bank slip and sees in the books what was read off it (UC-12).
 
 The picture carries its own statement, with amounts of this run, and the stubbed
 model reads it from the bytes it received (``_stub_llm.picture_of_statement``).
@@ -27,9 +27,7 @@ def _random_amount(floor: int) -> Decimal:
 
 @pytest.mark.uc("UC-12")
 @pytest.mark.e2e
-async def test_phone_camera_picture_is_read_reviewed_and_posted(
-    mobile_authenticated_page_unique: Page, record_property
-) -> None:
+async def test_phone_camera_picture_is_read_and_booked(mobile_authenticated_page_unique: Page, record_property) -> None:
     page = mobile_authenticated_page_unique
     await assert_pinned_via_page(page, record_property)
 
@@ -86,27 +84,20 @@ async def test_phone_camera_picture_is_read_reviewed_and_posted(
     assert upload.status in (200, 201, 202), await upload.text()
     statement_id = (await upload.json())["id"]
 
-    parsed = await poll_statement_via_page(page, statement_id, timeout_ms=60000, poll_ms=1000)
-    assert parsed["status"] == "parsed", parsed.get("validation_error")
+    parsed = await poll_statement_via_page(
+        page, statement_id, timeout_ms=60000, poll_ms=1000, target_statuses=("approved",)
+    )
+    # The picture proves itself, so it is in the books without a click.
+    assert parsed["status"] == "approved", parsed.get("validation_error")
     mark = picture_mark(picture)
     assert sorted(
         (t["txn_date"], t["description"], Decimal(str(t["amount"])), t["direction"]) for t in parsed["transactions"]
     ) == [(day, f"{description} {mark}", amount, direction) for day, description, amount, direction, _ in rows]
 
     await page.locator(f'a[href="/statements/{statement_id}"]').filter(has_text=name).tap()
-    review = page.get_by_test_id("stage1-mobile-transaction-list")
+    review = page.get_by_role("region", name="Transactions")
     for _, description, _, _, _ in rows:
         await expect(review.get_by_text(f"{description} {mark}")).to_be_visible(timeout=20000)
-    approve = page.get_by_role("button", name="Approve", exact=True)
-    await expect(approve).to_be_enabled(timeout=30000)
-    async with page.expect_response(
-        lambda r: f"/api/statements/{statement_id}/approvals" in r.url and r.request.method == "POST"
-    ) as approval_info:
-        await approve.tap()
-        dialog = page.locator('[role="dialog"]')
-        await expect(dialog).to_be_visible(timeout=5000)
-        await dialog.get_by_role("button", name="Approve", exact=True).tap()
-    assert (await approval_info.value).status == 200
 
     sheet = await page.request.get(
         get_url("/api/reports/balance-sheet"), params={"as_of_date": PERIOD_END, "currency": "SGD"}

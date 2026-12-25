@@ -42,6 +42,7 @@ from tests.extraction._statement_run_helpers import (
 from tests.factories import StatementSummaryFactory
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     "case", ["missing_fields", "missing_provider", "provider_failure", "invalid_rate", "valid_rate"]
 )
@@ -251,6 +252,7 @@ async def test_extraction_2832_reconcile_chain_helpers(db, test_user, verify):
     await verify(db, test_user)
 
 
+@pytest.mark.old_path
 async def test_multicurrency_secondary_chain_gap_and_retire_zeroes_both_chains(db, test_user):
     """Secondary currency chain uses its own closing balance and retire zeroes both primary and secondary 3199/3198."""
     sgd_acc = await make_account(db, test_user.id, name="MultiCcy Bank SGD", currency="SGD")

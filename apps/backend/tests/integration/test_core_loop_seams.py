@@ -71,6 +71,7 @@ def _pdf_bytes_for_statement() -> bytes:
     return buf.getvalue()
 
 
+@pytest.mark.old_path
 async def test_seam1_edit_accept_posts_on_approval_and_rejects_duplicate_feedback(
     client: AsyncClient, db: AsyncSession, test_user
 ) -> None:
@@ -138,7 +139,6 @@ async def test_seam1_edit_accept_posts_on_approval_and_rejects_duplicate_feedbac
     assert detail.get("status") == ClassificationStatus.APPLIED.value
 
 
-@pytest.mark.no_ledger_journey(reason="Parse retry: nothing is approved or posted")
 async def test_seam2_real_extraction_service_transient_llm_error_triggers_auto_retry(
     db: AsyncSession, test_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -68,6 +68,7 @@ async def _dormant(db, user_id, amount=Decimal("1000")):
     return account, document, statement, result, record, command
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("amount", [Decimal("1000"), Decimal("0")])
 async def test_complete_dormant_source_human_confirmation(client, db, test_user, amount):
     account, document, statement, result, record, command = await _dormant(db, test_user.id, amount)
@@ -123,6 +124,19 @@ async def test_complete_dormant_source_human_confirmation(client, db, test_user,
     assert str(document.id) in {
         n["entity_id"] for n in lineage.json()["nodes"] if n["entity_type"] == "uploaded_document"
     }
+
+
+async def test_a_confirmed_month_without_activity_is_in_the_balance_sheet(client, db, test_user):
+    """Nothing is booked before the person confirms the balances. After that the reports show them."""
+    _, _, statement, _, _, command = await _dormant(db, test_user.id, Decimal("1000"))
+    query = {"as_of_date": "2025-01-31", "currency": "SGD"}
+    before = await client.get("/reports/balance-sheet", params=query)
+    confirmation = await client.post(f"/statements/{statement.id}/review-envelopes", json=command)
+    approved = await approve_reviewed(client, statement.id, {})
+    after = await client.get("/reports/balance-sheet", params=query)
+
+    assert (confirmation.status_code, approved.status_code) == (200, 200)
+    assert (Decimal(before.json()["total_assets"]), Decimal(after.json()["total_assets"])) == (0, 1000)
 
 
 @pytest.mark.parametrize(

@@ -7,8 +7,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from src.book import CATEGORIES, Category, read_book_rows, read_payers, rebuild, say
-from src.config import settings
+from src.book import CATEGORIES, Category, read_book_rows, read_payers, say
+from src.composition import rebuild_book
 from src.deps import Ctx, ReadCtx
 from src.ledger import AccountType
 from src.platform import ResourceNotFoundError
@@ -91,5 +91,4 @@ async def put_judgement(body: JudgementRequest, ctx: Ctx) -> None:
     """Say what a payer is, or what one movement was. It wins over the model, and the reports follow."""
     if not await say(ctx.db, ctx.user_id, body.about, body.category):
         raise ResourceNotFoundError("No such payer or movement")
-    if settings.book_from_rows:
-        await rebuild(ctx.db, ctx.user_id)
+    await rebuild_book(ctx.db, ctx.user_id)

@@ -1,22 +1,20 @@
 // Make confidence a first-class, navigable concept.
 //
 // Today "what needs my attention" is scattered across statement confidence
-// scores, balance validation, reconciliation review, unmatched transactions,
+// scores, balance validation, payers that nobody has named,
 // and stalled processing transfers — each with its own page and vocabulary.
 // This module folds those existing read-API signals into one list ranked by
 // confidence (lower = more uncertain = higher in the queue), which is exactly
 // the low-confidence tail Axiom B says a human should look at.
 
-import type {
-  ProcessingPendingItem,
-  ReconciliationStatsResponse,
-} from "@/lib/types";
+import type { Schemas } from "@/lib/api-schema";
+import type { ProcessingPendingItem } from "@/lib/types";
+import { NEEDS_YOU_HREF } from "@/lib/workflow/attentionNavigation";
 import { percentNumberFromPercentValue } from "@/lib/audit/ratio/format";
 
 export type AttentionKind =
   | "statement_review"
-  | "reconciliation_review"
-  | "unmatched_transactions"
+  | "payers_to_confirm"
   | "processing_stalled"
   | "report_readiness_blocker";
 
@@ -55,10 +53,9 @@ export interface AttentionSources {
     balance_validated?: boolean | null;
     original_filename: string;
   }> | null;
-  stats?: ReconciliationStatsResponse | null;
   processing?: ProcessingPendingItem[] | null;
-  /** The newest unmatched row. Its description names the unmatched item (#2646). */
-  firstUnmatched?: { description?: string | null } | null;
+  /** The payers whose money nobody knows the purpose of, most money first. */
+  payers?: Schemas["PayerListResponse"] | null;
   /** Authoritative readiness blockers published by reporting (`PackageAssembler`). */
   readiness?: AttentionReadinessSource | null;
 }
@@ -106,45 +103,18 @@ export function buildAttentionItems(
     });
   }
 
-  const stats = sources.stats;
-
-  // Stage 2 — reconciliation matches awaiting review. Confidence tracks the
-  // overall match rate for the batch they belong to. `match_rate` is already a
-  // 0–100 percentage from the backend (matched / total * 100), not a fraction.
-  if (stats && stats.pending_review > 0) {
+  // Money that is in the reports as "To Confirm": its text does not say what it was.
+  const payers = sources.payers;
+  if (payers && payers.total > 0) {
+    const first = payers.items[0].text;
     items.push({
-      id: "reconciliation:pending",
-      kind: "reconciliation_review",
-      title: `${stats.pending_review} match${stats.pending_review > 1 ? "es" : ""} need review`,
-      detail: "Reconciliation review",
-      reason:
-        "Auto-matched to ledger entries but below the confidence bar to post without a human check — confirm or correct each match.",
-      confidence: clampConfidence(stats.match_rate ?? 0),
-      // The matches tab of the workbench. `/reconciliation` alone opens Unmatched when a row is
-      // unmatched (#2646), so the link names its tab.
-      href: "/reconciliation?tab=matches",
-    });
-  }
-
-  // Unmatched transactions have no ledger match at all — the lowest confidence.
-  if (stats && stats.unmatched_transactions > 0) {
-    const count = stats.unmatched_transactions;
-    const countText = `${count} unmatched transaction${count > 1 ? "s" : ""}`;
-    const description = sources.firstUnmatched?.description?.trim();
-    items.push({
-      id: "reconciliation:unmatched",
-      kind: "unmatched_transactions",
-      // The row description tells the user which transaction it is, so it leads the title.
-      title: description
-        ? count > 1
-          ? `${description} and ${count - 1} more`
-          : description
-        : countText,
-      detail: description ? `${countText} · no ledger match yet` : "No ledger match yet",
-      reason:
-        "These transactions have no matching ledger entry at all — either new activity you haven't recorded yet, or a reference the matcher couldn't link.",
+      id: "book:payers",
+      kind: "payers_to_confirm",
+      title: payers.total > 1 ? `${first} and ${payers.total - 1} more` : first,
+      detail: `${payers.total} payer${payers.total > 1 ? "s" : ""} to confirm`,
+      reason: "The statement does not say what this money was. One answer covers every row of the payer.",
       confidence: 0,
-      href: "/reconciliation?tab=unmatched",
+      href: NEEDS_YOU_HREF,
     });
   }
 

@@ -98,7 +98,7 @@ async def test_document_type_flow(
                 statement_id,
                 timeout_ms=PARSE_WAIT_MS,
                 poll_seconds=3,
-                target_statuses=("parsed",),
+                target_statuses=("parsed", "approved"),
                 require_transactions=True,
                 base_url=app_url,
             )
@@ -114,25 +114,28 @@ async def test_document_type_flow(
             )
             classify_runs = [run for run in runs if run["kind"] == "classify"]
 
-            approval = await approve_statement_with_fixture_review(
-                client,
-                api_url=lambda path: api_url(path, app_url),
-                statement_id=statement_id,
-                transactions=rows,
-                dispositions={
-                    row["description"]: _MEANING_BY_DIRECTION[row["direction"]]
-                    for row in rows
-                },
-                envelope=FixtureEnvelope(
-                    currency=case.currency,
-                    period_start=case.period_start,
-                    period_end=case.period_end,
-                    opening_balance=case.opening_balance,
-                    closing_balance=case.closing_balance,
-                    rationale="The synthetic document declares these source facts.",
-                ),
-            )
-            assert approval["status"] == "approved", approval
+            # A file that proves itself is booked when its run ends. Another one waits for the person.
+            read = await get_json(client, f"/statements/{statement_id}", base_url=app_url)
+            if read["status"] != "approved":
+                approval = await approve_statement_with_fixture_review(
+                    client,
+                    api_url=lambda path: api_url(path, app_url),
+                    statement_id=statement_id,
+                    transactions=rows,
+                    dispositions={
+                        row["description"]: _MEANING_BY_DIRECTION[row["direction"]]
+                        for row in rows
+                    },
+                    envelope=FixtureEnvelope(
+                        currency=case.currency,
+                        period_start=case.period_start,
+                        period_end=case.period_end,
+                        opening_balance=case.opening_balance,
+                        closing_balance=case.closing_balance,
+                        rationale="The synthetic document declares these source facts.",
+                    ),
+                )
+                assert approval["status"] == "approved", approval
 
             if case.brokerage:
                 count, holdings = await import_brokerage_and_holdings(
@@ -174,8 +177,8 @@ async def test_document_type_flow(
                 > 0
             ), income
 
-            # The review above brings its own dispositions, so it posts and reports even
-            # when the model classified nothing: only the run says so.
+            # The books and the review above post and report even when the model
+            # classified nothing: only the run says so.
             document = f"{case.case_id} ({case.filename}), statement {statement_id}"
             assert classify_runs, f"{document}: no classification run: {runs}"
             failed = [

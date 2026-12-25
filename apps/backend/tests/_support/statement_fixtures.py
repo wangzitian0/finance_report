@@ -311,38 +311,45 @@ async def uploaded_pdf(client, db, test_user, monkeypatch):
         ("statement_disposition_mode", "enforce"),
     ):
         monkeypatch.setattr(settings, attr, val)
-    sent = install_fake_model(
-        monkeypatch,
-        json.dumps(
-            {
-                "institution": "Generated Checkpoint Bank",
-                "account_last4": "1234",
-                "currency": "SGD",
-                "period_start": "2026-01-01",
-                "period_end": "2026-01-31",
-                "opening_balance": "1000.00",
-                "closing_balance": "1400.00",
-                "transactions": [
-                    {
-                        "date": "2026-01-05",
-                        "description": "Salary",
-                        "amount": "500.00",
-                        "direction": "IN",
-                        "currency": "SGD",
-                        "balance_after": "1500.00",
-                    },
-                    {
-                        "date": "2026-01-10",
-                        "description": "Grocery purchase",
-                        "amount": "100.00",
-                        "direction": "OUT",
-                        "currency": "SGD",
-                        "balance_after": "1400.00",
-                    },
-                ],
-            }
-        ),
+    reading = json.dumps(
+        {
+            "institution": "Generated Checkpoint Bank",
+            "account_last4": "1234",
+            "currency": "SGD",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "opening_balance": "1000.00",
+            "closing_balance": "1400.00",
+            "transactions": [
+                {
+                    "date": "2026-01-05",
+                    "description": "Salary",
+                    "amount": "500.00",
+                    "direction": "IN",
+                    "currency": "SGD",
+                    "balance_after": "1500.00",
+                },
+                {
+                    "date": "2026-01-10",
+                    "description": "Grocery purchase",
+                    "amount": "100.00",
+                    "direction": "OUT",
+                    "currency": "SGD",
+                    "balance_after": "1400.00",
+                },
+            ],
+        }
     )
+    payers = {"Salary": "SALARY", "Grocery purchase": "GROCERIES"}
+
+    def reply(content):
+        """The reading of the file, and then what each payer of its rows is."""
+        if not isinstance(content, str) or '{"index"' not in content:
+            return reading
+        asked = [json.loads(line) for line in content.splitlines() if line.startswith('{"index"')]
+        return json.dumps([{"index": row["index"], "category": payers[row["text"]]} for row in asked])
+
+    sent = install_fake_model(monkeypatch, reply)
     monkeypatch.setattr(
         transaction_classification,
         "propose_categories",

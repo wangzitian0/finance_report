@@ -139,8 +139,9 @@ def _render_statement_pdf(
 
 
 def _posted_entries_for(entries: list[dict], statement: dict) -> list[dict]:
-    txn_ids = {t["id"] for t in statement["transactions"]}
-    return [e for e in entries if e["source_id"] in txn_ids and e["status"] == "posted"]
+    """The entries of the books that carry the text of a row of the statement."""
+    texts = {t["description"] for t in statement["transactions"]}
+    return [e for e in entries if e["source_type"] == "book" and e["memo"] in texts and e["status"] == "posted"]
 
 
 async def _wait_for_auto_accept(
@@ -222,9 +223,7 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
         assert_statement_rows_equal(clean["transactions"], EXPECTED_EVENTS)
         assert (
             len(posted) == len(FIXTURE_ROWS)
-            and {e["source_id"] for e in posted}
-            == {t["id"] for t in clean["transactions"]}
-            and all(e["decision_anchor_id"] for e in posted)
+            and Counter(e["memo"] for e in posted) == Counter(t["description"] for t in clean["transactions"])
         )
         assert Counter(
             (ln["direction"], Decimal(str(ln["amount"])))
@@ -300,9 +299,8 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
         entries_after_broken = (await get_json(client, "/journal-entries?limit=100"))[
             "items"
         ]
-        assert _posted_entries_for(entries_after_broken, reviewed) == [] and {
-            e["id"] for e in entries_after_broken
-        } == {e["id"] for e in entries_after_clean}
+        # The broken file has the same rows, so the books are compared as a whole.
+        assert {e["id"] for e in entries_after_broken} == {e["id"] for e in entries_after_clean}
         for k, v in {
             "clean_statement_id": clean_id,
             "clean_confidence_score": clean["confidence_score"],

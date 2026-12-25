@@ -887,7 +887,8 @@ async def test_every_llm_error_of_the_stream_becomes_a_status_of_the_advisor(
     assert raised.value.status_code == 503 and "no provider" not in str(raised.value)
 
 
-async def test_get_financial_context_user_isolation_rollforward_and_active_month(db: AsyncSession, test_user) -> None:
+@pytest.mark.old_path
+async def test_get_financial_context_counts_only_the_matches_of_the_user(db: AsyncSession, test_user) -> None:
     other_id, today = (await UserFactory.create_async(db)).id, date.today()
     await _seed_ledger(
         db,
@@ -945,6 +946,9 @@ async def test_get_financial_context_user_isolation_rollforward_and_active_month
         ctx["match_rate"],
     ) == ("SGD 500.00", "SGD 200.00", "0", "1", "50.0%")
 
+
+async def test_get_financial_context_shows_a_historical_month_and_the_rollforward(db: AsyncSession) -> None:
+    today = date.today()
     u_hist, u_roll = (await UserFactory.create_async(db)).id, (await UserFactory.create_async(db)).id
     await _seed_ledger(
         db,

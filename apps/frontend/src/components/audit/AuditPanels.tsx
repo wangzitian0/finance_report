@@ -412,7 +412,7 @@ export function TemporalTimelineGrid({ timeline }: { timeline: MonthContinuityBu
   );
 }
 
-const KIND_TERM: Partial<Record<AttentionKind, GlossaryTerm>> = { statement_review: "needs_review", reconciliation_review: "match_score" };
+const KIND_TERM: Partial<Record<AttentionKind, GlossaryTerm>> = { statement_review: "needs_review" };
 const confidenceVariant = (c: number): BadgeVariant => (c < 40 ? "error" : c < 70 ? "warning" : "info");
 
 /**

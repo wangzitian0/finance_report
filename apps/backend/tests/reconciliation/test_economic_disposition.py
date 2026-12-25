@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,6 +40,7 @@ def _atomic(
     )
 
 
+@pytest.mark.old_path
 async def test_reconciliation_economic_disposition_1_normal_precedes_transfer(db: AsyncSession, test_user) -> None:
     uid = test_user.id
     txn = await AtomicTransactionFactory.create_async(

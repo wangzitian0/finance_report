@@ -29,6 +29,7 @@ from src.ledger import (
     lines_by_hand,
     replace_derived_entries,
 )
+from src.platform import ServiceUnavailableError
 from src.pricing import get_exchange_rate_series
 
 _OTHER_SIDES: dict[Side, tuple[str, AccountType, AccountNature]] = {
@@ -73,7 +74,9 @@ async def _rates(db: AsyncSession, base: str, days: dict[str, set[date]]) -> dic
     for currency in days.keys() - {base}:
         found = await get_exchange_rate_series(db, currency, base, sorted(days[currency]), lazy_load=True)
         if not found:
-            raise ValueError(f"No exchange rate from {currency} to {base} is known")
+            raise ServiceUnavailableError(
+                f"No exchange rate from {currency} to {base} is known yet. Nothing was changed."
+            )
         for day in days[currency]:
             nearest = min(found, key=lambda known, day=day: abs((known - day).days))
             rates[(currency, day)] = found[nearest].quantize(Decimal("0.000001"))
@@ -108,24 +111,21 @@ async def _account(db: AsyncSession, user_id: UUID, base: str, of: Side | Catego
 async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Entry]) -> list[DerivedEntry]:
     accounts: dict[tuple[Side | Category, str], UUID] = {}
 
-    async def line(of: Line, event_type: str | None) -> DerivedLine:
+    async def line(of: Line, event_type: str | None, gap: tuple[str, str] | None) -> DerivedLine:
         if isinstance(of.account, UUID):
-            return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, event_type=event_type)
+            return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, None, event_type, gap)
         key = (of.account, of.currency)
         if key not in accounts:
             accounts[key] = await _account(db, user_id, base, *key)
         category = of.account.value if isinstance(of.account, Category) else None
-        return DerivedLine(accounts[key], of.direction, of.amount, of.currency, of.rate, category, event_type)
+        return DerivedLine(accounts[key], of.direction, of.amount, of.currency, of.rate, category, event_type, gap)
 
-    return [
-        DerivedEntry(
-            entry.id,
-            entry.on,
-            fit_journal_memo(entry.memo),
-            tuple([await line(of, _event_type(entry)) for of in entry.lines]),
-        )
-        for entry in entries
-    ]
+    derived = []
+    for entry in entries:
+        gap = None if entry.gap is None else (entry.gap[0].isoformat(), entry.gap[1].isoformat())
+        lines = tuple([await line(of, _event_type(entry), gap) for of in entry.lines])
+        derived.append(DerivedEntry(entry.id, entry.on, fit_journal_memo(entry.memo), lines, entry.source))
+    return derived
 
 
 async def _judgements(db: AsyncSession, user_id: UUID) -> tuple[dict[tuple[str, bool], Category], dict[UUID, Category]]:
@@ -142,9 +142,14 @@ async def _judgements(db: AsyncSession, user_id: UUID) -> tuple[dict[tuple[str, 
     return payers, events
 
 
+async def lock_book(db: AsyncSession, user_id: UUID) -> None:
+    """One change of the books of a user at a time, until the commit."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"book:{user_id}", 0))))
+
+
 async def rebuild(db: AsyncSession, user_id: UUID) -> None:
     """Make the entries of the user follow from the rows of the approved statements. The caller commits."""
-    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"book:{user_id}", 0))))
+    await lock_book(db, user_id)
     await db.flush()
     await settle_accounts(db, user_id)
     rows, printed = await read_statement_rows(db, user_id)

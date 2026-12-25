@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.old_path]
 from sqlalchemy import select
 from src.audit import (
     SqlTraceRecordRepository,

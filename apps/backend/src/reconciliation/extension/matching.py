@@ -28,6 +28,7 @@ from src.ledger import (
 )
 from src.llm import ModelCallFailed, ai_semantic_score
 from src.observability import get_logger, record_reconciliation_match_outcome
+from src.config import settings
 from src.reconciliation.base.config import (
     MatchCandidate,
     ReconciliationConfig,
@@ -493,7 +494,9 @@ async def execute_matching(
     repository: ReconciliationRepository | None = None,
     release_session_for_llm: bool = True,
 ) -> list[ReconciliationMatch]:
-    """Execute reconciliation matching for pending transactions."""
+    """Execute reconciliation matching for pending transactions. The book has no use for a match of a row."""
+    if settings.book_from_rows:
+        return []
     caller_in_tx = db.in_transaction()
     caller_has_uncommitted_state = bool(db.new or db.dirty or db.deleted)
     base_config = load_reconciliation_config()

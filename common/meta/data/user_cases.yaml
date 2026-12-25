@@ -61,7 +61,7 @@ user_cases:
 - id: UC-15
   title: "Cross-Statement Overlapping Transaction Deduplication"
   level: edge
-  domain: extraction
+  domain: book
 - id: UC-16
   title: "Low Quality Document Triage and Rejection Recovery"
   level: edge
@@ -109,19 +109,19 @@ user_cases:
 - id: UC-27
   title: "Inter-Account Transfer Automatic Pairing"
   level: core
-  domain: reconciliation
+  domain: book
 - id: UC-28
   title: "Cross-Period In-Transit Processing Funds Visibility"
   level: edge
-  domain: ledger
+  domain: book
 - id: UC-29
   title: "Credit Card Repayment & Refund Clearing"
   level: edge
-  domain: reconciliation
+  domain: book
 - id: UC-30
   title: "Multi-Currency Transfer Realized FX Gain/Loss Decomposition"
   level: edge
-  domain: reconciliation
+  domain: book
 - id: UC-31
   title: "Reconciliation Immaterial Adjustment & Penny Rounding Write-Off"
   level: edge

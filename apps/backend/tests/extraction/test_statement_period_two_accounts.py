@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
 from fastapi import status
 from httpx import AsyncClient
 from sqlalchemy import select
-from src.audit import STATEMENT_SOURCE_TYPES
+from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.composition import compose_statement_posting_dependencies
 from src.database import create_session_maker_from_db
 from src.extraction import (
@@ -34,13 +35,14 @@ from src.extraction.extension.statement_workflow import approve_statement_workfl
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import STAGE1_CONFLICT_RESOLUTION_META_KEY, StatementSummary
 from src.identity import create_access_token
-from src.ledger import AccountType
+from src.ledger import AccountType, JournalEntryStatus
 from src.ledger.orm.journal import JournalEntry
 from src.platform import ConflictError, ValidationFailedError
 from tests.api._statement_router_fixtures import (
     add_reviewed_disposition_rule,
     add_statement,
     add_txn,
+    approve_reviewed,
     create_statement_account,
 )
 from tests.factories import UserFactory, seed_parsed_statement
@@ -50,12 +52,62 @@ pytestmark = pytest.mark.asyncio
 ROWS = ((date(2025, 1, 3), "10.00"), (date(2025, 1, 9), "20.00"), (date(2025, 1, 21), "30.00"))
 
 
+def _reading(stmt, transactions) -> StatementExtractionResult:
+    return StatementExtractionResult.create(
+        producer_version="test@1",
+        source_content_digest=sha256(stmt.file_hash.encode()).hexdigest(),
+        source_type=StatementSourceType.BANK,
+        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
+        institution=stmt.institution,
+        account_last4=stmt.account_last4,
+        period_start=stmt.period_start,
+        period_end=stmt.period_end,
+        balances=(
+            StatementBalanceFact(
+                currency="SGD",
+                opening=stmt.opening_balance or Decimal("0"),
+                closing=stmt.closing_balance or Decimal("0"),
+            ),
+        ),
+        transactions=tuple(
+            ExtractedTransactionFact(
+                fact_id=txn.dedup_hash,
+                transaction_date=txn.txn_date,
+                description=txn.description,
+                amount=txn.amount,
+                direction=txn.direction.value if hasattr(txn.direction, "value") else str(txn.direction),
+                currency=txn.currency,
+                balance_after=txn.balance_after,
+                confidence=Decimal("0.95"),
+            )
+            for txn in transactions
+        ),
+        positions=(),
+        confidence=Decimal("0.95"),
+        balance_validated=True,
+        warnings=(),
+        review_reasons=(),
+        provenance=SourceProvenance(
+            intake_mode="pdf", method=ExtractionMethod.DETERMINISTIC, provider="test", model="test@1"
+        ),
+        statement_currency="SGD",
+    )
+
+
+async def _keep_reading(db, statement, transactions) -> None:
+    """Store the reading of a seeded statement: the book reads rows. Each statement here opens with 100."""
+    statement.opening_balance = Decimal("100.00")
+    await persist_statement_extraction_result(
+        db, statement=statement, result=_reading(statement, transactions), source_trace_record_id=uuid4()
+    )
+
+
 async def _month_on_account(db, user_id, file_hash: str, account_name: str, *, suffix: str, last4: str | None):
     account = await create_statement_account(db, user_id, account_name)
     statement = await add_statement(
         db, user_id, file_hash, confidence=89, account_id=account.id, closing="40.00", account_last4=last4
     )
-    for txn_date, amount in ROWS:
+    transactions = [
         await add_txn(
             db,
             statement,
@@ -64,13 +116,20 @@ async def _month_on_account(db, user_id, file_hash: str, account_name: str, *, s
             amount=Decimal(amount),
             direction="OUT",
         )
+        for txn_date, amount in ROWS
+    ]
+    await _keep_reading(db, statement, transactions)
     return statement
 
 
 async def _entry_count(db, user_id) -> int:
+    """The entries of statement rows. All rows of these statements are PayNow payments."""
     rows = await db.execute(
         select(JournalEntry).where(
-            JournalEntry.user_id == user_id, JournalEntry.source_type.in_(STATEMENT_SOURCE_TYPES)
+            JournalEntry.user_id == user_id,
+            JournalEntry.source_type.in_((*STATEMENT_SOURCE_TYPES, JournalEntrySourceType.BOOK)),
+            JournalEntry.status != JournalEntryStatus.VOID,
+            JournalEntry.memo.startswith("PAYNOW"),
         )
     )
     return len(rows.scalars().all())
@@ -80,17 +139,18 @@ async def _entry_count(db, user_id) -> int:
 async def test_same_month_on_a_second_account_needs_review_before_it_posts(client: AsyncClient, db, test_user):
     pdf_month = await _month_on_account(db, test_user.id, "hash_2917_pdf", "DBS From PDF", suffix="", last4="1234")
     csv_month = await _month_on_account(
-        db, test_user.id, "hash_2917_csv", "DBS From CSV", suffix=" REF 7781", last4=None
+        db, test_user.id, "hash_2917_csv", "DBS From CSV", suffix=" REF 7781", last4="5678"
     )
     await add_reviewed_disposition_rule(
         db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
     )
     await db.commit()
 
-    first = await client.post(f"/statements/{pdf_month.id}/approvals")
-    assert first.status_code == status.HTTP_200_OK and first.json()["journal_entries_created"] == 3
+    first = await approve_reviewed(client, pdf_month.id)
+    assert first.status_code == status.HTTP_200_OK
+    assert await _entry_count(db, test_user.id) == 3
 
-    blocked = await client.post(f"/statements/{csv_month.id}/approvals")
+    blocked = await approve_reviewed(client, csv_month.id)
     assert blocked.status_code == status.HTTP_400_BAD_REQUEST
     assert "DBS From PDF" in blocked.json()["detail"]
     assert await _entry_count(db, test_user.id) == 3
@@ -103,7 +163,7 @@ async def test_same_month_on_a_second_account_needs_review_before_it_posts(clien
     assert (
         await client.post(f"/statements/{csv_month.id}/conflict-resolutions", json={})
     ).status_code == status.HTTP_200_OK
-    confirmed = await client.post(f"/statements/{csv_month.id}/approvals")
+    confirmed = await approve_reviewed(client, csv_month.id)
     assert confirmed.status_code == status.HTTP_200_OK
     assert confirmed.json()["status"] == BankStatementStatus.APPROVED.value
     assert await _entry_count(db, test_user.id) == 6
@@ -113,19 +173,22 @@ async def test_two_matching_rows_of_another_account_do_not_block(client: AsyncCl
     pdf_month = await _month_on_account(db, test_user.id, "hash_2917_a", "DBS Main", suffix="", last4="1234")
     other = await create_statement_account(db, test_user.id, "DBS Second")
     statement = await add_statement(
-        db, test_user.id, "hash_2917_b", confidence=89, account_id=other.id, closing="65.00", account_last4=None
+        db, test_user.id, "hash_2917_b", confidence=89, account_id=other.id, closing="65.00", account_last4="5678"
     )
-    for txn_date, amount in (*ROWS[:2], (date(2025, 1, 25), "5.00")):
+    transactions = [
         await add_txn(
             db, statement, txn_date=txn_date, description="PAYNOW CAFE", amount=Decimal(amount), direction="OUT"
         )
+        for txn_date, amount in (*ROWS[:2], (date(2025, 1, 25), "5.00"))
+    ]
+    await _keep_reading(db, statement, transactions)
     await add_reviewed_disposition_rule(
         db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
     )
     await db.commit()
 
-    assert (await client.post(f"/statements/{pdf_month.id}/approvals")).status_code == status.HTTP_200_OK
-    assert (await client.post(f"/statements/{statement.id}/approvals")).status_code == status.HTTP_200_OK
+    assert (await approve_reviewed(client, pdf_month.id)).status_code == status.HTTP_200_OK
+    assert (await approve_reviewed(client, statement.id)).status_code == status.HTTP_200_OK
     assert await _entry_count(db, test_user.id) == 6
 
 
@@ -220,8 +283,8 @@ async def test_a_quarter_after_an_approved_month_needs_review_before_it_posts(cl
     )
     await db.commit()
 
-    assert (await client.post(f"/statements/{month.id}/approvals")).status_code == status.HTTP_200_OK
-    blocked = await client.post(f"/statements/{quarter.id}/approvals")
+    assert (await approve_reviewed(client, month.id)).status_code == status.HTTP_200_OK
+    blocked = await approve_reviewed(client, quarter.id)
     assert blocked.status_code == status.HTTP_400_BAD_REQUEST
     assert "3 of 9 rows" in blocked.json()["detail"] and "DBS Month" in blocked.json()["detail"]
     assert await _entry_count(db, test_user.id) == 3
@@ -231,7 +294,7 @@ async def test_a_confirmation_does_not_cover_a_statement_approved_after_it(clien
     """#2917: the reviewer confirmed before the other account held an approved month."""
     pdf_month = await _month_on_account(db, test_user.id, "hash_2917_late_a", "DBS Late PDF", suffix="", last4="1234")
     csv_month = await _month_on_account(
-        db, test_user.id, "hash_2917_late_b", "DBS Late CSV", suffix=" REF 7781", last4=None
+        db, test_user.id, "hash_2917_late_b", "DBS Late CSV", suffix=" REF 7781", last4="5678"
     )
     await add_reviewed_disposition_rule(
         db, user_id=test_user.id, keyword="paynow", account_type=AccountType.EXPENSE, category="TRANSFER_OUT"
@@ -241,9 +304,9 @@ async def test_a_confirmation_does_not_cover_a_statement_approved_after_it(clien
     confirm_url = f"/statements/{csv_month.id}/conflict-resolutions"
     assert (await client.post(confirm_url, json={})).status_code == status.HTTP_200_OK
     assert (await client.get(f"/statements/{csv_month.id}/conflicts")).json()["resolved"] is True
-    assert (await client.post(f"/statements/{pdf_month.id}/approvals")).status_code == status.HTTP_200_OK
+    assert (await approve_reviewed(client, pdf_month.id)).status_code == status.HTTP_200_OK
 
-    blocked = await client.post(f"/statements/{csv_month.id}/approvals")
+    blocked = await approve_reviewed(client, csv_month.id)
     assert blocked.status_code == status.HTTP_400_BAD_REQUEST
     assert "DBS Late PDF" in blocked.json()["detail"]
     assert await _entry_count(db, test_user.id) == 3
@@ -251,7 +314,7 @@ async def test_a_confirmation_does_not_cover_a_statement_approved_after_it(clien
 
     assert (await client.post(confirm_url, json={})).status_code == status.HTTP_200_OK
     assert (await client.get(f"/statements/{csv_month.id}/conflicts")).json()["resolved"] is True
-    assert (await client.post(f"/statements/{csv_month.id}/approvals")).status_code == status.HTTP_200_OK
+    assert (await approve_reviewed(client, csv_month.id)).status_code == status.HTTP_200_OK
     assert await _entry_count(db, test_user.id) == 6
 
 
@@ -336,49 +399,7 @@ async def test_resolve_statement_conflicts_guards_status_digest_and_persists_sib
     pdf_id, csv_id = pdf_month.id, csv_month.id
     pdf_month.account_id, csv_month.account_id = acct_a.id, acct_b.id
 
-    def _build_res(seeded) -> StatementExtractionResult:
-        stmt = seeded.statement
-        return StatementExtractionResult.create(
-            producer_version="test@1",
-            source_content_digest=stmt.file_hash,
-            source_type=StatementSourceType.BANK,
-            evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
-            institution=stmt.institution,
-            account_last4=stmt.account_last4,
-            period_start=stmt.period_start,
-            period_end=stmt.period_end,
-            balances=(
-                StatementBalanceFact(
-                    currency="SGD",
-                    opening=stmt.opening_balance or Decimal("0"),
-                    closing=stmt.closing_balance or Decimal("0"),
-                ),
-            ),
-            transactions=tuple(
-                ExtractedTransactionFact(
-                    fact_id=txn.dedup_hash,
-                    transaction_date=txn.txn_date,
-                    description=txn.description,
-                    amount=txn.amount,
-                    direction=txn.direction.value if hasattr(txn.direction, "value") else str(txn.direction),
-                    currency=txn.currency,
-                    balance_after=txn.balance_after,
-                    confidence=Decimal("0.95"),
-                )
-                for txn in seeded.transactions
-            ),
-            positions=(),
-            confidence=Decimal("0.95"),
-            balance_validated=True,
-            warnings=(),
-            review_reasons=(),
-            provenance=SourceProvenance(
-                intake_mode="pdf", method=ExtractionMethod.DETERMINISTIC, provider="test", model="test@1"
-            ),
-            statement_currency="SGD",
-        )
-
-    res_pdf, res_csv = _build_res(seeded_a), _build_res(seeded_b)
+    res_pdf, res_csv = _reading(pdf_month, seeded_a.transactions), _reading(csv_month, seeded_b.transactions)
     await persist_statement_extraction_result(db, statement=pdf_month, result=res_pdf, source_trace_record_id=uuid4())
     await persist_statement_extraction_result(db, statement=csv_month, result=res_csv, source_trace_record_id=uuid4())
     pdf_month.status = BankStatementStatus.APPROVED
@@ -422,7 +443,7 @@ async def test_resolve_statement_conflicts_guards_status_digest_and_persists_sib
     assert conflict_resolution_is_current(csv_month_row, "c" * 64) is False
 
 
-async def test_concurrent_cross_account_approvals_serialize_on_user_advisory_lock(db, test_user):
+async def test_concurrent_cross_account_approvals_serialize_on_user_advisory_lock(client, db, test_user):
     """#2966: concurrent approvals across two accounts with identical rows serialize and block the second."""
     user_id = test_user.id
     s1 = await _month_on_account(db, user_id, "hash_2966_conc_a", "Concurrent Acct A", suffix="", last4="3301")
@@ -435,12 +456,18 @@ async def test_concurrent_cross_account_approvals_serialize_on_user_advisory_loc
 
     maker = create_session_maker_from_db(db)
 
+    digests = {
+        stmt_id: (await client.get(f"/statements/{stmt_id}/review")).json()["source_result_digest"]
+        for stmt_id in (s1_id, s2_id)
+    }
+
     async def _approve(stmt_id):
         async with maker() as session:
             return await approve_statement_workflow(
                 session,
                 stmt_id,
                 user_id,
+                expected_source_result_digest=digests[stmt_id],
                 dependencies=compose_statement_posting_dependencies(),
             )
 

@@ -12,7 +12,7 @@ from httpx import AsyncClient
 from src.config import settings
 from src.extraction.base.validation import split_multi_account_extraction
 from src.extraction.extension.service import ExtractionService
-from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows
+from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows, _say
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
 from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
 from tests.integration.test_user_case_journeys import (
@@ -99,21 +99,14 @@ async def test_what_a_person_decided_stays(client: AsyncClient, model_names_rows
     dbs = await _account(client, "DBS Savings", "ASSET")
     statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
     await _approve_if_waiting(client, statement)
-    [meal] = [
-        row
-        for row in (await _get(client, f"/statements/{statement}/review"))["transactions"]
-        if row["description"] == "HAWKER"
-    ]
-    named = await client.post(
-        "/statements/corrections", json={"transaction_id": meal["id"], "corrected_category": "TRAVEL"}
-    )
-    assert named.status_code == 201, named.text
+    await _say(client, statement, "HAWKER", "TRAVEL")
 
     async def expenses() -> dict[str, str]:
         shown = await _get(client, "/reports/income-statement?start_date=2026-01-01&end_date=2026-12-31")
         return {line["name"]: line["amount"] for line in shown["expenses"]}
 
     corrected = await expenses()
+    assert corrected == {"Expense - Travel": "50.00"}
     await _remove(client, statement)
 
     again = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
@@ -122,6 +115,7 @@ async def test_what_a_person_decided_stays(client: AsyncClient, model_names_rows
     assert await expenses() == corrected
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("model_names_it", [True, False], ids=["then-the-model-is-sure", "the-model-places-nothing"])
 @pytest.mark.parametrize("split", [True, False], ids=["in-two-parts", "in-one"])
 async def test_a_row_that_a_person_booked_by_hand_is_booked_so_again(
@@ -166,6 +160,7 @@ async def test_a_row_that_a_person_booked_by_hand_is_booked_so_again(
     assert (await _balances(client))["DBS Savings"] == Decimal("1450.00")
 
 
+@pytest.mark.old_path
 async def test_a_category_given_after_the_second_upload_is_the_one_that_counts(
     client: AsyncClient, model_places_nothing
 ) -> None:
@@ -193,6 +188,7 @@ async def test_a_category_given_after_the_second_upload_is_the_one_that_counts(
     assert {line["name"]: line["amount"] for line in shown["expenses"]} == {"Expense - Dining": "50.00"}
 
 
+@pytest.mark.old_path
 async def test_an_entry_that_the_person_voided_does_not_come_back(client: AsyncClient, model_places_nothing) -> None:
     dbs = await _account(client, "DBS Savings", "ASSET")
     trip = await _account(client, "Bali trip", "EXPENSE")

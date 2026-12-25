@@ -56,6 +56,7 @@ from tests.ledger._ledger_helpers import make_account
 from tests.statement_ingestion import parse_and_load_statement_projection, posting_dependencies
 
 
+@pytest.mark.old_path
 async def test_manual_approval_posts_opening_and_pins_category(db, test_user) -> None:
     bank = await make_account(db, test_user.id, "Starting account")
     seeded = await seed_parsed_statement(
@@ -262,6 +263,7 @@ async def test_stale_authority_and_void_opening_behavior(db, test_user) -> None:
     assert len(pos) == 1 and pos[0].state == "unproven" and pos[0].decision is None
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("opening", ["1000", "0"])
 async def test_source_opening_retains_pdf_ancestor(db, test_user, opening: str) -> None:
     payload = {

@@ -142,6 +142,7 @@ async def test_stage2_queue_checks_and_resolution(db, test_user):
     assert (resolved.status, resolved.resolution_note) == (CheckStatus.APPROVED, "Looks fine")
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     ("txns_spec", "closing"),
     [

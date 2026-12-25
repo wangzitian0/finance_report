@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import select
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.old_path]
 from src.extraction import BankStatementStatus, DocumentSource
 from src.reconciliation import ClassificationStatus, RuleType
 from src.extraction.extension.service import ExtractionService

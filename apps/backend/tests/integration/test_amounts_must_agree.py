@@ -16,7 +16,7 @@ from src.reconciliation.orm.reconciliation import ReconciliationTransferPair
 
 from tests.integration.test_user_case_journeys import _account, _approve, _balances, _bank_csv, _get, _upload
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.old_path]
 
 
 async def _manual_entry(client: AsyncClient, memo: str, debit: str, credit: str, amount: str) -> None:

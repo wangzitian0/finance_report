@@ -367,7 +367,7 @@ const RUN_EXTRA = {
 };
 const REV_EXTRA = {
   prevUrl: "/reconciliation?tab=unmatched&statement_id=s1&return_to=%2Fstatements%2Fs1", aiUrl: "/audit?tab=needs-you&statement_id=s1&return_to=%2Fstatements%2Fs1#ai-suggestions",
-  autoFillBtn: "Auto-Fill Default Categories & Approve", approvedMsg: "Statement approved. 2 journal entries created.",
+  autoFillBtn: "Auto-Fill Default Categories & Approve", approvedMsg: "Statement approved. Its transactions are in your reports.",
   confMsg: /Statement details confirmed and linked to the current extraction result/i, unsupMsg: /positions cannot be confirmed by a cash statement check/i,
   dormantMsg: /needs your confirmation before it can be used/i, reparseBody: { kind: "extract", hints: { keywords: [], note: null } },
 };

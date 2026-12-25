@@ -26,7 +26,7 @@ from src.advisor import register_fx_pairs_read
 from src.boot import Bootloader, BootMode
 from src.composition import market_data_scopes, observed_fx_pairs
 from src.config import LOCAL_TIERS, build_env_manifest, settings
-from src.database import engine, get_db, get_test_session_maker
+from src.database import engine, get_db, get_session_maker, get_test_session_maker
 from src.extraction import (
     get_known_storage_paths,
     reap_stale_parsing_runs,
@@ -46,6 +46,7 @@ from src.observability import (
     record_rate_limit_rejected,
     safe_error_message,
 )
+from src.old_books import convert_old_books
 from src.platform import (
     BaseAppException,
     RateLimitConfig,
@@ -170,8 +171,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # compiled bytecode. On the first `/health` it held the event loop, and each check of that answer timed out.
     importlib.import_module("prefect.client.orchestration")
     log_observability_startup(logger)
+    conversion = asyncio.create_task(convert_old_books(get_session_maker())) if settings.book_from_rows else None
     logger.info("Application started", version=APP_VERSION)
     yield
+    if conversion is not None:
+        conversion.cancel()
     logger.info("Application shutting down")
 
 

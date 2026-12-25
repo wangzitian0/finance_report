@@ -436,8 +436,8 @@ async def test_multicaliber_four_page_end_to_end_persists_all_calibers_and_folds
     assert refreshed_run.extraction_result_id == reconciled_rec.id
     assert refreshed_stmt.balance_validated is True
     assert refreshed_stmt.confidence_score is not None and refreshed_stmt.confidence_score >= 95
-    assert refreshed_stmt.status == BankStatementStatus.PARSED
-    assert refreshed_stmt.stage1_status == Stage1Status.PENDING_REVIEW
+    # The reading is proven, so it goes into the books without a click.
+    assert refreshed_stmt.status == BankStatementStatus.APPROVED
 
 
 async def _read_pages(db, test_user, pages: int, fake_model) -> tuple[StatementSummary, StatementRun, int]:

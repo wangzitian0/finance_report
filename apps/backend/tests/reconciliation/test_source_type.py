@@ -81,6 +81,7 @@ async def _add_stmt_txn(db: AsyncSession, uid, desc: str, amt: Decimal, directio
     )
 
 
+@pytest.mark.old_path
 async def test_source_type_stamped_on_create_and_auto_match(client: AsyncClient, db: AsyncSession, test_user) -> None:
     bank, income, _ = await _add_accounts(db, test_user.id)
     await db.commit()

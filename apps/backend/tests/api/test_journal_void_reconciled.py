@@ -75,6 +75,7 @@ async def _unmatched_ids(client: AsyncClient) -> set[str]:
     return {item["id"] for item in response.json()["items"]}
 
 
+@pytest.mark.old_path
 @pytest.mark.uc("UC-26")
 async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unmatched(
     client: AsyncClient, db, test_user, monkeypatch
@@ -150,6 +151,7 @@ async def test_void_of_a_reconciled_transfer_leg_returns_its_transaction_to_unma
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("held_by_a_suggestion", [False, True], ids=["no-match", "suggestion"])
 async def test_void_of_an_entry_that_approval_posted_is_not_posted_again(
     client: AsyncClient, db, test_user, monkeypatch, held_by_a_suggestion
@@ -392,6 +394,7 @@ async def test_void_of_an_independent_entry_frees_its_row_but_never_offers_the_r
     assert str(txn_id) not in await _matched_txn_ids(db)
 
 
+@pytest.mark.old_path
 async def test_void_of_one_paired_leg_frees_its_row_for_another_pair(client: AsyncClient, db, test_user):
     """The run paired the wrong rows: after the void, the person can pair the freed row with another one."""
     user_id = test_user.id
@@ -527,6 +530,7 @@ async def test_void_of_a_settled_fx_leg_voids_its_settlement(client: AsyncClient
     assert await get_processing_balance(db, user_id, currency="SGD") == Decimal("-1365.00")
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("voided", [False, True], ids=["nothing-voided", "row-voided"])
 async def test_automatic_approval_leaves_a_statement_with_a_voided_row_to_the_person(
     client: AsyncClient, db, test_user, monkeypatch, voided

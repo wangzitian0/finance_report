@@ -99,6 +99,7 @@ CARD_REPAID = [("DEBIT", "card", "1000.00"), ("CREDIT", "dbs", "1000.00")]
 CARD_PURCHASE = [("DEBIT", "rent", "1000.00"), ("CREDIT", "card", "1000.00")]
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     "entry,statement_account,out,into,is_the_same_money",
     [
@@ -134,6 +135,7 @@ async def test_an_entry_is_taken_for_a_row_only_on_the_same_account_the_same_way
     assert len(unmatched) == (0 if is_the_same_money else 1)
 
 
+@pytest.mark.old_path
 @pytest.mark.known_invariant_gap(
     "articulation: cash_flow_bridge_failed (delta 100.00; unclassified cash 100.00, discrepancy 0.00)",
     reason="The cash-flow statement cannot yet split one expense paid partly in cash and partly on a card",
@@ -154,6 +156,7 @@ async def test_only_the_part_on_the_account_counts(client: AsyncClient) -> None:
     assert accepted.status_code == 400, accepted.text
 
 
+@pytest.mark.old_path
 async def test_money_out_and_money_in_do_not_add_up_to_a_payment(client: AsyncClient) -> None:
     books = await _books(client)
     await _manual_entry(client, books, [("DEBIT", "rent", "600.00"), ("CREDIT", "dbs", "600.00")])
@@ -164,6 +167,7 @@ async def test_money_out_and_money_in_do_not_add_up_to_a_payment(client: AsyncCl
     assert await _entry_statuses(client) == ["posted", "posted"]
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("matching_ran", [True, False], ids=["after a matching run", "approval alone"])
 @pytest.mark.parametrize(
     "decision,dbs_after",
@@ -205,6 +209,7 @@ async def test_approval_waits_while_a_hand_recorded_entry_may_be_the_row(
     assert (await _balances(client))["DBS Savings"] == Decimal(dbs_after)
 
 
+@pytest.mark.old_path
 async def test_a_held_suggestion_can_be_accepted_after_the_approval_linked_an_account(client: AsyncClient) -> None:
     """The statement names no account when it is matched; the held approval then creates one."""
     books = await _books(client)
@@ -276,6 +281,7 @@ REPAYS_TWO_CARDS = [
 ]
 
 
+@pytest.mark.old_path
 async def test_each_card_of_a_split_payment_is_matched_and_neither_is_paid_twice(client: AsyncClient) -> None:
     """3000.00 from the bank repays 2000.00 on one card and 1000.00 on another, and both cards show their receipt."""
     books = await _paid_from_dbs_in_parts(client, "3000.00", "2000.00", REPAYS_TWO_CARDS)
@@ -308,6 +314,7 @@ async def test_each_card_of_a_split_payment_is_matched_and_neither_is_paid_twice
     )
 
 
+@pytest.mark.old_path
 async def test_a_card_receipt_matches_its_part_of_a_payment_that_also_paid_a_fee(client: AsyncClient) -> None:
     books = await _paid_from_dbs_in_parts(
         client,
@@ -325,6 +332,7 @@ async def test_a_card_receipt_matches_its_part_of_a_payment_that_also_paid_a_fee
     assert await _unmatched(client, citi) == []
 
 
+@pytest.mark.old_path
 async def test_a_suggestion_for_the_smaller_part_of_a_split_can_be_accepted(client: AsyncClient) -> None:
     books = await _paid_from_dbs_in_parts(client, "3000.00", "2000.00", REPAYS_TWO_CARDS)
     amex = await _statement_of(client, books["amex"], "0.00", "1000.00", [("2026-05-12", "THANK YOU", "", "1000.00")])
@@ -338,6 +346,7 @@ async def test_a_suggestion_for_the_smaller_part_of_a_split_can_be_accepted(clie
     assert await _unmatched(client, amex) == []
 
 
+@pytest.mark.old_path
 async def test_one_side_of_a_split_payment_holds_one_row(client: AsyncClient) -> None:
     """The Amex shows two receipts of 1000.00 and the bank a second 3000.00: the split is one of each, not two."""
     books = await _paid_from_dbs_in_parts(client, "3000.00", "2000.00", REPAYS_TWO_CARDS)
@@ -367,6 +376,7 @@ async def test_one_side_of_a_split_payment_holds_one_row(client: AsyncClient) ->
     assert await _unmatched(client, again) == ["CARD PAYMENTS TWO"]
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("receiving_first", [False, True], ids=["paying-statement-first", "receiving-statement-first"])
 async def test_a_hand_recorded_transfer_is_the_row_of_both_accounts(client: AsyncClient, receiving_first: bool) -> None:
     books = await _books(client)
@@ -388,6 +398,7 @@ async def test_a_hand_recorded_transfer_is_the_row_of_both_accounts(client: Asyn
     assert (balances["DBS Savings"], balances["OCBC Savings"]) == (Decimal("4000.00"), Decimal("1000.00"))
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("categories", ["chosen by the user", "filled by default"])
 async def test_approval_alone_does_not_book_a_hand_recorded_payment_again(client: AsyncClient, categories: str) -> None:
     """Nobody ran matching. The two ways an approval posts rows must both look at the books first."""
@@ -460,6 +471,7 @@ async def test_a_row_without_a_known_posting_account_is_not_compared(
     assert await match_rows_with_hand_entries(db, user_id=test_user.id, transactions=[row], currency="SGD") == []
 
 
+@pytest.mark.old_path
 async def test_a_category_correction_posts_the_row_again_whatever_was_typed_in_since(client: AsyncClient) -> None:
     """The row is booked already. A payment typed in later is another payment, and a correction is not the place
     to merge the two."""
@@ -479,6 +491,7 @@ async def test_a_category_correction_posts_the_row_again_whatever_was_typed_in_s
     assert (await _balances(client))["DBS Savings"] == Decimal("3000.00")
 
 
+@pytest.mark.old_path
 async def test_nothing_of_a_statement_is_posted_while_one_row_waits_for_a_decision(client: AsyncClient) -> None:
     """One hand entry, two rows that could be it. The row posted beside a waiting suggestion would be the second
     booking if the person then says that the suggestion names the wrong row."""
@@ -513,6 +526,7 @@ _WAITING_FOR_AN_ADVISORY_LOCK = text(
 )
 
 
+@pytest.mark.old_path
 async def test_an_approval_waits_for_a_matching_run_that_started_first(
     client: AsyncClient, db_engine: AsyncEngine, test_user: User
 ) -> None:
@@ -590,6 +604,7 @@ async def _paid_from_dbs_in_parts_of_one(client: AsyncClient) -> dict[str, str]:
     return books
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     "setup", [_transfer_on_both_statements, _repayment_on_both_statements], ids=["hand-transfer", "card-repayment"]
 )
@@ -617,6 +632,7 @@ async def test_a_correction_does_not_void_an_entry_that_is_also_another_row(clie
     assert corrected.status_code == 201, corrected.text
 
 
+@pytest.mark.old_path
 async def test_a_matched_row_of_an_overlapping_statement_is_booked_once(client: AsyncClient) -> None:
     """The same purchase under another description, recognized by the matching run."""
     books = await _books(client)
@@ -638,6 +654,7 @@ async def test_a_matched_row_of_an_overlapping_statement_is_booked_once(client: 
     assert (balances["DBS Savings"], balances["General Expense (SGD)"]) == (Decimal("950.00"), Decimal("50.00"))
 
 
+@pytest.mark.old_path
 async def test_a_statement_that_starts_on_the_day_the_approved_one_ends_is_filled(client: AsyncClient) -> None:
     """Banks print the boundary day on both statements. No row is shared, so June is booked."""
     books = await _books(client)
@@ -656,6 +673,7 @@ async def test_a_statement_that_starts_on_the_day_the_approved_one_ends_is_fille
     assert len(await _entry_statuses(client)) == 3
 
 
+@pytest.mark.old_path
 async def test_a_card_receipt_stands_on_its_own_when_the_payment_it_was_matched_to_goes(
     client: AsyncClient, model_places_nothing
 ) -> None:

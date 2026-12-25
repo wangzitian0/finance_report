@@ -259,6 +259,7 @@ async def _approve_and_count(client: AsyncClient, db_engine, statement_id: str) 
     return response.json(), statements
 
 
+@pytest.mark.old_path
 async def test_extraction_statement_approve_2_3_sql_budget_and_scaling(
     client: AsyncClient, db: AsyncSession, db_engine, test_user: User
 ) -> None:

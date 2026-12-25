@@ -24,6 +24,7 @@ from tests.integration.test_user_case_journeys import (
     _get,
     _income,
     _money,
+    _say,
     _totals,
     _upload,
 )
@@ -59,8 +60,11 @@ def model_names_rows(monkeypatch: pytest.MonkeyPatch):
 
         async def of_payers(_site, _role, prompt: str, **_options) -> str:
             asked = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
+            sure = {
+                text: category for text, category in categories.items() if confidence > 30 and text not in unsure_of
+            }
             return json.dumps(
-                [{"index": row["index"], "category": categories.get(row["text"]) or "TO_CONFIRM"} for row in asked]
+                [{"index": row["index"], "category": sure.get(row["text"]) or "TO_CONFIRM"} for row in asked]
             )
 
         monkeypatch.setattr(transaction_classification, "propose_categories", proposals)

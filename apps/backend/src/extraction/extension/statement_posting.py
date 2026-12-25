@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -133,7 +133,9 @@ class StatementPostingDependencies:
     settle_transfers: TransferSettler | None = None
     # Makes the entries follow from all rows. With it, nothing here posts, joins or settles.
     rebuild_book: Callable[[AsyncSession, UUID], Awaitable[None]] | None = None
-    ask_payers: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]] | None = None
+    ask_payers: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[tuple[bool, Mapping[str, int]]]] | None = (
+        None
+    )
     # Says which own account a file without an account number is of, from all files together.
     settle_accounts: AccountSettler | None = None
 

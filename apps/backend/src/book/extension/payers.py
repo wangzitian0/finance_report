@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from uuid import UUID, uuid4
 
@@ -81,14 +81,15 @@ def _answers(reply: str) -> dict[int, dict]:
     return found
 
 
-async def ask_payers(session_maker: async_sessionmaker[AsyncSession], user_id: UUID) -> bool:
+async def ask_payers(session_maker: async_sessionmaker[AsyncSession], user_id: UUID) -> tuple[bool, Counter[str]]:
     """Ask for the payers that nobody has judged. The last statement of an upload asks for all of them.
 
     A failed call leaves them to confirm, and the next statement asks again. The call holds no transaction.
+    Returns whether the model answered a call, and how many calls failed of each kind.
     """
     async with session_maker() as db:
         if await is_reading_statements(db, user_id):
-            return False
+            return False, Counter()
         rows, _ = await read_statement_rows(
             db, user_id, statuses=(BankStatementStatus.PARSED, BankStatementStatus.APPROVED)
         )
@@ -99,7 +100,7 @@ async def ask_payers(session_maker: async_sessionmaker[AsyncSession], user_id: U
         by_payer[(payer(row.text), row.money_in)].append(row)
     largest = sorted(by_payer.items(), key=lambda each: (-sum(row.amount for row in each[1]), each[0]))
     new = [each for each in largest if subject(each[0]) not in known]
-    said = False
+    answered, failures = False, Counter[str]()
     for start in range(0, len(new), AT_ONCE):
         part = new[start : start + AT_ONCE]
         beside = [each for each in largest if each not in part][: AT_ONCE - len(part)]
@@ -116,10 +117,12 @@ async def ask_payers(session_maker: async_sessionmaker[AsyncSession], user_id: U
                 decoding=DecodingSpec(decoding_version="book.payers.v1", thinking="high", timeout=170.0),
                 max_attempts=2,
             )
-        except ModelCallFailed:
+        except ModelCallFailed as exc:
+            failures[exc.kind.value] += 1
             continue
-        said |= await _keep(session_maker, user_id, part, _answers(reply))
-    return said
+        answered = True
+        await _keep(session_maker, user_id, part, _answers(reply))
+    return answered, failures
 
 
 def subject(of: Payer) -> str:
@@ -132,7 +135,7 @@ async def _keep(
     user_id: UUID,
     payers: Sequence[tuple[Payer, list[StatementRow]]],
     answers: dict[int, dict],
-) -> bool:
+) -> None:
     judged = []
     for number, (of, _) in enumerate(payers):
         name = str(answers.get(number, {}).get("category"))
@@ -155,4 +158,3 @@ async def _keep(
         async with session_maker() as db:
             await db.execute(insert(Judgement).values(judged).on_conflict_do_nothing())
             await db.commit()
-    return bool(judged)

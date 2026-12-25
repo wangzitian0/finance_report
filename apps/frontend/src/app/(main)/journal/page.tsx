@@ -183,7 +183,7 @@ export default function JournalPage() {
                         </button>
                       </div>
                     )}
-                    {(entry.status === "posted" || entry.status === "reconciled") && !entry.is_reversal && (
+                    {entry.source_type !== "book" && (entry.status === "posted" || entry.status === "reconciled") && !entry.is_reversal && (
                       <button
                         onClick={(e) => { e.stopPropagation(); voidDialog.open(entry.id); }}
                         className="btn-secondary text-xs py-1 px-2 text-[var(--error)] border-[var(--error)]/30 hover:bg-[var(--error-muted)]"

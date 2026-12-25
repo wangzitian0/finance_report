@@ -391,8 +391,8 @@ async def compute_personal_data_quality(
         recon_summary = f"{stats.pending_review} reconciliation item(s) pending review"
         recon_detail = "Review suggested matches to confirm liability clearing."
     elif stats.unmatched_transactions > 0:
-        recon_summary = f"{stats.unmatched_transactions} unmatched transaction(s) require reconciliation"
-        recon_detail = "Match statement transactions against journal entries to verify cash clearance."
+        recon_summary = f"{stats.unmatched_transactions} transaction(s) wait for a category"
+        recon_detail = "They are in the reports as To Confirm, because their text does not say what they were."
     else:
         recon_summary = f"{recon_delta} ledger entry(s) have zero bank statement reconciliation coverage"
         recon_detail = "Upload bank statements and run matching to verify cash and liability clearance."
@@ -596,13 +596,13 @@ async def compute_personal_data_quality(
     elif stats.unmatched_transactions > 0:
         action_items.append(
             _action(
-                "reconcile_unmatched_transactions",
+                "confirm_transactions",
                 "P2",
-                f"Reconcile {stats.unmatched_transactions} Unmatched Transaction(s)",
-                "Match or classify unmatched statement transactions in the reconciliation workbench.",
+                f"Say What {stats.unmatched_transactions} Transaction(s) Were",
+                "One answer covers every transaction of the same payer.",
                 min(15, max(2, 20 - recon_pts)),
                 "RECONCILE_TRANSACTIONS",
-                "/reconciliation?tab=unmatched",
+                "/audit",
             )
         )
 

@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import date
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src import reconciliation
 from src.book.extension import payers
 from src.config import settings
+from src.extraction.orm.statement_run import StatementRun
+from src.llm import ModelCallFailed, ModelFailureKind
 from src.pricing.orm.market_data import FxRate
+from tests.api._statement_router_fixtures import approve_reviewed
 from tests.integration.test_core_journeys_books import _flows
 from tests.integration.test_files_without_an_account_number import FILES as FILES_OF_TWO_ACCOUNTS
 from tests.integration.test_files_without_an_account_number import MIXED, _assert_two_accounts, _file
-from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _upload
+from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _say, _upload
 
 pytestmark = [pytest.mark.integration, pytest.mark.uc("UC-11")]
 
@@ -245,3 +253,268 @@ async def test_a_file_stays_in_the_account_that_a_person_chose(client: AsyncClie
         True,
         True,
     ]
+
+
+async def test_a_payment_that_a_person_splits_by_hand_counts_once(client: AsyncClient, asked) -> None:
+    """The bank shows one amount. The person types its two parts, and takes the entry back later."""
+    bank = await _account(client, "DBS Savings", "ASSET")
+    await _upload(client, "february.csv", FILES["february"][1], "DBS", account_id=bank)
+    parts = [await _account(client, name, "EXPENSE") for name in ("School Fees", "School Bus")]
+    assert await _flows(client) == _money("0.00", "70.00", "-70.00")
+    lines = [
+        {"account_id": account, "direction": side, "amount": amount, "currency": "SGD"}
+        for account, side, amount in (
+            (parts[0], "DEBIT", "35.00"),
+            (parts[1], "DEBIT", "5.00"),
+            (bank, "CREDIT", "40.00"),
+        )
+    ]
+    draft = await client.post("/journal-entries", json={"entry_date": "2026-02-10", "memo": "School", "lines": lines})
+    assert draft.status_code == 201, draft.text
+    posted = await client.post(f"/journal-entries/{draft.json()['id']}/postings")
+    assert posted.status_code == 200, posted.text
+
+    assert await _flows(client) == _money("0.00", "70.00", "-70.00")
+    balances = await _balances(client)
+    assert [balances[name] for name in ("DBS Savings", "School Fees", "School Bus")] == [
+        Decimal("1310.00"),
+        Decimal("35.00"),
+        Decimal("5.00"),
+    ]
+
+    voided = await client.post(f"/journal-entries/{draft.json()['id']}/voidings", json={"reason": "Wrong"})
+    assert voided.status_code == 200, voided.text
+    assert await _flows(client) == _money("0.00", "70.00", "-70.00")
+    assert (await _balances(client))["DBS Savings"] == Decimal("1310.00")
+
+
+JANUARY_PAYERS = {"in PAY ACME", "out CITI CARD PAYMENT", "out GROCER"}
+
+
+@pytest.mark.parametrize(
+    "fault,state,code,says",
+    [
+        pytest.param(
+            "refused", "failed", "classification_failed", "Every model call failed: unavailable x3.", id="all-refused"
+        ),
+        pytest.param("error", "failed", "classification_failed", "The classification failed.", id="error"),
+        pytest.param("no_answer", "failed", "classification_timeout", "ran past its deadline", id="no-answer-in-time"),
+        pytest.param("one_refused", "succeeded", None, None, id="some-answered"),
+    ],
+)
+async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
+    client: AsyncClient,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+    state: str,
+    code: str | None,
+    says: str | None,
+) -> None:
+    """The file is booked all the same, and the run says what became of the question about the payers."""
+    calls: list[str] = []
+
+    async def model(_site, _role, prompt: str, **_options) -> str:
+        calls.append(prompt)
+        if fault == "no_answer":
+            await asyncio.sleep(60)
+        if fault == "error":
+            raise RuntimeError("the model is gone")
+        if fault == "refused" or len(calls) == 1:
+            raise ModelCallFailed(ModelFailureKind.UNAVAILABLE, "the stub refuses")
+        rows = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
+        return json.dumps([{"index": row["index"], "category": SAYS.get(row["text"], "TO_CONFIRM")} for row in rows])
+
+    monkeypatch.setattr(payers, "complete_text", model)
+    # One payer in each question, so that three calls are made.
+    monkeypatch.setattr(payers, "AT_ONCE", 1)
+    monkeypatch.setattr(settings, "enable_ai_classification", True)
+    monkeypatch.setattr(reconciliation, "CLASSIFICATION_PHASE_DEADLINE_SECONDS", 0.5 if fault == "no_answer" else 30.0)
+
+    statement = await _upload(client, "january.csv", FILES["january"][1], "DBS")
+
+    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    # 500.00 in and 150.00 out, whether or not somebody knows what for.
+    assert await _flows(client) == _money("500.00", "150.00", "350.00")
+    unknown = (await _get(client, "/book/payers?to_confirm=true"))["items"]
+    assert {of["payer"] for of in unknown} == ({"in PAY ACME"} if state == "succeeded" else JANUARY_PAYERS)
+
+    runs = (await _get(client, f"/statements/{statement}/runs"))["items"]
+    classify = next(run for run in runs if run["kind"] == "classify")
+    assert (classify["state"], classify["error_code"]) == (state, code)
+    if says is None:
+        summary = await db.scalar(select(StatementRun.result_summary).where(StatementRun.id == UUID(classify["id"])))
+        assert summary == {"model_failures": {"unavailable": 1}}
+    else:
+        assert says in classify["error_message"]
+
+
+async def test_a_category_given_while_the_statement_waits_is_in_the_reports(client: AsyncClient) -> None:
+    """A file that prints no balances waits for the person, who may first say what a row was."""
+    rows = [("2026-01-05", "SUPERMARKET", "100.00", ""), ("2026-01-08", "CAR CO", "50.00", "")]
+    savings = await _account(client, "DBS Savings", "ASSET")
+    content = _bank_csv("2026-01-01", "2026-01-31", "", "", rows)
+    statement = await _upload(client, "jan.csv", content, "DBS", account_id=savings)
+    review = await _get(client, f"/statements/{statement}/review")
+    assert review["status"] == "parsed"
+    row = next(txn["id"] for txn in review["transactions"] if txn["description"] == "SUPERMARKET")
+    said = await client.post("/statements/corrections", json={"transaction_id": row, "corrected_category": "DINING"})
+    assert said.status_code == 201, said.text
+
+    confirmed = await client.post(
+        f"/statements/{statement}/review-envelopes",
+        json={
+            "source_result_digest": review["source_result_digest"],
+            "account_id": savings,
+            "currency": "SGD",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "opening_balance": "500.00",
+            "closing_balance": "350.00",
+            "rationale": "The balances as the statement shows them.",
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    approved = await approve_reviewed(client, statement, {})
+
+    assert approved.status_code == 200, approved.text
+    balances = await _balances(client)
+    assert (balances["Expense - Dining"], balances["Expense - To Confirm"]) == (Decimal("100.00"), Decimal("50.00"))
+
+
+@pytest.mark.parametrize("arrived,outside", [("1000.00", "0.00"), ("950.00", "50.00")])
+async def test_two_sides_of_a_transfer_clear_each_other_only_for_the_same_amount(
+    client: AsyncClient, arrived: str, outside: str
+) -> None:
+    """A difference of two amounts in one currency is never booked as a gain or loss on exchange."""
+    for filename, name, opening, closing, out, into in [
+        ("current.csv", "DBS Current", "5000.00", "4000.00", "1000.00", ""),
+        ("savings.csv", "DBS Savings", "0.00", arrived, "", arrived),
+    ]:
+        bank = await _account(client, name, "ASSET")
+        export = _bank_csv("2026-05-01", "2026-05-31", opening, closing, [("2026-05-08", "FAST TRANSFER", out, into)])
+        statement = await _upload(client, filename, export, "DBS", account_id=bank)
+        await _say(client, statement, "FAST TRANSFER", "TRANSFER")
+
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert not [entry for entry in entries if entry["memo"].startswith("Realized FX")]
+    report = await _get(client, "/reports/income-statement?start_date=2026-05-01&end_date=2026-05-31")
+    assert (Decimal(report["total_income"]), Decimal(report["total_expenses"])) == (0, 0)
+    balances = await _balances(client)
+    assert (balances["DBS Current"], balances["DBS Savings"]) == (Decimal("4000.00"), Decimal(arrived))
+    # What left one account and reached no other one is of an account that these books do not hold.
+    assert abs(balances.get("Own Accounts Outside These Books", Decimal(0))) == Decimal(outside)
+
+
+@pytest.mark.uc("UC-04")
+async def test_the_first_statement_of_an_account_opens_it_once(client: AsyncClient) -> None:
+    """The bank printed 51730.82 before the first row. The next month goes on from the last closing balance."""
+    june = [("2026-06-05", "LOAN PRINCIPAL PAYMENT", "48800.00", ""), ("2026-06-30", "INTEREST", "", "22.32")]
+    july = [("2026-07-15", "SALARY CREDIT", "", "100.00")]
+    bank = await _account(client, "GXS Savings", "ASSET")
+
+    content = _bank_csv("2026-06-01", "2026-06-30", "51730.82", "2953.14", june)
+    statement = await _upload(client, "june.csv", content, "GXS", account_id=bank)
+    await _say(client, statement, "LOAN PRINCIPAL PAYMENT", "LOAN_PRINCIPAL")
+    content = _bank_csv("2026-07-01", "2026-07-31", "2953.14", "3053.14", july)
+    await _upload(client, "july.csv", content, "GXS", account_id=bank)
+
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert [entry["memo"] for entry in entries].count("Opening balance") == 1
+    assert len(entries) == 4  # the opening balance and the three rows
+    assert (await _balances(client))["GXS Savings"] == Decimal("3053.14")
+    report = await _get(client, "/reports/income-statement?start_date=2026-06-01&end_date=2026-06-30")
+    assert (Decimal(report["total_income"]), Decimal(report["total_expenses"])) == (Decimal("22.32"), 0)
+
+
+async def test_an_account_that_opens_with_nothing_has_no_opening_entry(client: AsyncClient) -> None:
+    rows = [("2026-06-05", "SALARY CREDIT", "", "100.00")]
+    bank = await _account(client, "GXS Savings", "ASSET")
+
+    await _upload(
+        client, "june.csv", _bank_csv("2026-06-01", "2026-06-30", "0.00", "100.00", rows), "GXS", account_id=bank
+    )
+
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert [entry["memo"] for entry in entries] == ["SALARY CREDIT"]
+    assert (await _balances(client))["GXS Savings"] == Decimal("100.00")
+
+
+async def test_the_money_that_no_file_shows_is_marked_again_when_its_file_is_removed(client: AsyncClient) -> None:
+    """March says that the account held 55.00 before it. Without February, no row leads there from 70.00."""
+    bank = await _account(client, "DBS Savings", "ASSET")
+    statements = {}
+    for month, opening, closing, amount in [
+        ("01", "100.00", "70.00", "30.00"),
+        ("03", "55.00", "50.00", "5.00"),
+        ("02", "70.00", "55.00", "15.00"),
+    ]:
+        rows = [(f"2026-{month}-10", f"SHOP {month}", amount, "")]
+        content = _bank_csv(f"2026-{month}-01", f"2026-{month}-28", opening, closing, rows)
+        statements[month] = await _upload(client, f"{month}.csv", content, "DBS", account_id=bank)
+    memo = "Balance that no statement row explains"
+    assert memo not in [entry["memo"] for entry in (await _get(client, "/journal-entries"))["items"]]
+
+    removed = await client.delete(f"/statements/{statements['02']}")
+
+    assert removed.status_code == 204, removed.text
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert [entry["memo"] for entry in entries if entry["status"] != "void"].count(memo) == 1
+    assert (await _balances(client))["DBS Savings"] == Decimal("50.00")
+
+
+@pytest.mark.uc("UC-19")
+async def test_a_proven_statement_is_booked_with_the_answers_of_the_model_without_a_click(
+    client: AsyncClient, asked: list[str]
+) -> None:
+    """With the model off, the money is booked all the same, and waits for the person as To Confirm."""
+    bank = await _account(client, "DBS Savings", "ASSET")
+    paid = [("2026-01-05", "PAY ACME", "", "500.00"), ("2026-01-09", "GROCER", "30.00", "")]
+    first = _bank_csv("2026-01-01", "2026-01-31", "100.00", "570.00", paid)
+    statement = await _upload(client, "01.csv", first, "DBS", account_id=bank)
+
+    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    balances = await _balances(client)
+    assert (balances["Income - Salary"], balances["Expense - Groceries"]) == (Decimal("500.00"), Decimal("30.00"))
+
+    off = await client.patch("/users/me/settings", json={"enable_ai_classification": False})
+    assert off.status_code == 200, off.text
+    asked.clear()
+    second = _bank_csv("2026-02-01", "2026-02-28", "570.00", "510.00", [("2026-02-09", "SHOES", "60.00", "")])
+    await _upload(client, "02.csv", second, "DBS", account_id=bank)
+
+    assert asked == []
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Expense - To Confirm"]) == (Decimal("510.00"), Decimal("60.00"))
+
+
+@pytest.mark.uc("UC-06")
+async def test_the_months_that_no_file_covers_are_named_until_their_files_arrive(client: AsyncClient) -> None:
+    """January ends at 130.00 and April starts at 190.00: 60.00 moved in February and March."""
+    bank = await _account(client, "DBS Savings", "ASSET")
+    files = {
+        "01": ("2026-01-31", "100.00", "130.00"),
+        "02": ("2026-02-28", "130.00", "160.00"),
+        "03": ("2026-03-31", "160.00", "190.00"),
+        "04": ("2026-04-30", "190.00", "220.00"),
+    }
+
+    async def upload(month: str) -> None:
+        end, opening, closing = files[month]
+        paid = [(f"2026-{month}-10", "PAY ACME", "", "30.00")]
+        content = _bank_csv(f"2026-{month}-01", end, opening, closing, paid)
+        await _upload(client, f"{month}.csv", content, "DBS", account_id=bank)
+
+    async def bridge() -> dict:
+        return (await _get(client, "/reports/cash-flow?start_date=2026-01-01&end_date=2026-04-30"))["cash_bridge"]
+
+    await upload("01")
+    await upload("04")
+    assert (await bridge())["opening_gap_months"] == ["2026-02", "2026-03"]
+
+    await upload("02")
+    assert (await bridge())["opening_gap_months"] == ["2026-03"]
+
+    await upload("03")
+    assert "opening_gap_months" not in await bridge()
+    assert (await _balances(client))["DBS Savings"] == Decimal("220.00")

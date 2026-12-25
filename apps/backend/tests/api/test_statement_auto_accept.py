@@ -83,6 +83,7 @@ async def _install_and_classify(db, monkeypatch, statement, answers, *, fail: bo
     return model
 
 
+@pytest.mark.old_path
 async def test_one_approval_posts_every_row_of_the_statement(client: AsyncClient, db, test_user, monkeypatch):
     statement, bank = await create_statement_with_bank(db, test_user.id, "auto_all", closing="550.00", confidence=70)
     txns = [
@@ -123,6 +124,7 @@ async def test_one_approval_posts_every_row_of_the_statement(client: AsyncClient
     ) == {JournalEntrySourceType.AUTO_PARSED}
 
 
+@pytest.mark.old_path
 @pytest.mark.uc("UC-19")
 async def test_an_approval_while_the_model_is_down_books_the_row_and_marks_it(
     client: AsyncClient, db, test_user, monkeypatch
@@ -140,6 +142,7 @@ async def test_an_approval_while_the_model_is_down_books_the_row_and_marks_it(
     assert await _to_confirm(db, test_user.id) == ["Lunch"]
 
 
+@pytest.mark.old_path
 @pytest.mark.uc("UC-19")
 @pytest.mark.parametrize("case", ["setting_off", "observe"])
 async def test_setting_off_and_observe_mode_do_not_post(client: AsyncClient, db, test_user, monkeypatch, case: str):
@@ -181,6 +184,7 @@ async def test_policy_threshold_follows_the_setting(db, test_user, monkeypatch):
     ) == (True, False)
 
 
+@pytest.mark.old_path
 async def test_transfers_loans_and_trades_post_without_a_click(client: AsyncClient, db, test_user, monkeypatch):
     statement, bank = await create_statement_with_bank(
         db, test_user.id, "auto_balance_sheet", closing="330.00", confidence=70
@@ -229,6 +233,7 @@ async def test_transfers_loans_and_trades_post_without_a_click(client: AsyncClie
     }
 
 
+@pytest.mark.old_path
 async def test_weak_loan_posts_to_suspense_and_never_to_income_or_expense(
     client: AsyncClient, db, test_user, monkeypatch
 ):
@@ -260,6 +265,7 @@ async def test_weak_loan_posts_to_suspense_and_never_to_income_or_expense(
     ).first() is None
 
 
+@pytest.mark.old_path
 @pytest.mark.uc("UC-19")
 async def test_high_confidence_statement_posts_when_parsed(db, test_user, monkeypatch):
     statement, bank = await create_statement_with_bank(
@@ -285,6 +291,7 @@ async def test_high_confidence_statement_posts_when_parsed(db, test_user, monkey
     )
 
 
+@pytest.mark.old_path
 async def test_a_row_without_an_answer_does_not_keep_the_transfer_out_of_the_books(
     client: AsyncClient, db, test_user, monkeypatch
 ):
@@ -320,6 +327,7 @@ async def test_a_row_without_an_answer_does_not_keep_the_transfer_out_of_the_boo
     assert await _to_confirm(db, test_user.id) == ["Lunch"]
 
 
+@pytest.mark.old_path
 async def test_corrected_suggestion_posts_as_manual_decision(client: AsyncClient, db, test_user, monkeypatch):
     statement, bank = await create_statement_with_bank(
         db, test_user.id, "auto_corrected", closing="85.00", confidence=70
@@ -367,6 +375,7 @@ async def _async_proposals(txns, proposal):
     return [proposal for _ in txns]
 
 
+@pytest.mark.old_path
 async def test_zero_confidence_and_generic_fallback_are_booked_and_marked(client: AsyncClient, db, test_user) -> None:
     statement, _bank = await create_statement_with_bank(
         db, test_user.id, "zero_conf_block", closing="85.00", confidence=80
@@ -423,6 +432,7 @@ async def test_zero_confidence_and_generic_fallback_are_booked_and_marked(client
     assert await _to_confirm(db, test_user.id) == ["Fallback Item", "Zero Conf Coffee"]
 
 
+@pytest.mark.old_path
 async def test_card_liability_custody_and_investment_trade_anchor(
     client: AsyncClient, db, test_user, monkeypatch
 ) -> None:

@@ -2,8 +2,7 @@
 
 from fastapi import APIRouter
 
-from src.book import rebuild
-from src.config import settings
+from src.composition import rebuild_book
 from src.deps import Ctx, ReadCtx
 from src.extraction import (
     auto_accept_preference,
@@ -73,9 +72,8 @@ async def update_base_currency(
 ) -> BaseCurrencyResponse:
     """Persist the caller's own base currency. Invalid ISO 4217 code -> HTTP 422."""
     stored = await set_base_currency(ctx.db, payload.base_currency, user_id=ctx.user_id)
-    if settings.book_from_rows:
-        # The entries of the book hold the rates to the base currency.
-        await rebuild(ctx.db, ctx.user_id)
+    # The entries of the book hold the rates to the base currency.
+    await rebuild_book(ctx.db, ctx.user_id)
     return BaseCurrencyResponse(base_currency=stored)
 
 

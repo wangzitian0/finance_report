@@ -10,6 +10,7 @@ import { useApiQuery } from "@/hooks/useApiQuery";
 import { apiOperation } from "@/lib/api";
 import type { Schemas } from "@/lib/api-schema";
 import { formatCurrencyLocale } from "@/lib/audit/money";
+import { PAYERS_TO_CONFIRM_QUERY_KEY, PAYERS_TO_CONFIRM_REQUEST } from "@/lib/sharedQueries";
 
 export type BookRow = Schemas["BookRowResponse"];
 type Category = Schemas["Category"];
@@ -115,7 +116,7 @@ export function BookRowTable({ rows }: { rows: BookRow[] }) {
 
 /** The money that nobody knows the purpose of, one line for each payer, most money first. */
 export function PayersToConfirm() {
-  const { data } = useApiQuery(["book", "payers"], "list_payers_book_payers_get", { query: { to_confirm: true } });
+  const { data } = useApiQuery(PAYERS_TO_CONFIRM_QUERY_KEY, "list_payers_book_payers_get", PAYERS_TO_CONFIRM_REQUEST);
   if (!data?.items.length) return null;
   return (
     <section aria-label="What was this money?" className="card overflow-hidden">

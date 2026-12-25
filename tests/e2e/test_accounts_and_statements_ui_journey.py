@@ -4,7 +4,7 @@ import pytest
 from playwright.async_api import Page, expect
 from tests.benchmarks.statement_generators import generate_standard_operations_csv
 
-from tests.e2e._journey_helpers import get_url, setup_runner_page
+from tests.e2e._journey_helpers import get_url, setup_runner_page, take_out_of_the_books
 
 
 @pytest.mark.uc("UC-03")
@@ -52,6 +52,8 @@ async def test_statement_detail_and_review_surface(page: Page) -> None:
         (("Operating Cash", "ASSET"),),
         csv_bytes=generate_standard_operations_csv(),
     )
+    # The file proves itself, so it is in the books. The review surface is that of a statement that waits.
+    await take_out_of_the_books(page, stmt_id)
     await page.goto(get_url(f"/statements/{stmt_id}"), wait_until="domcontentloaded")
     assert "/login" not in page.url
     await expect(page.locator("body")).to_be_visible(timeout=15000)

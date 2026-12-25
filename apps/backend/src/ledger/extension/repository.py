@@ -394,6 +394,8 @@ async def void_journal_entry(
     allowed_statuses = (
         (JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED) if allow_reconciled else (JournalEntryStatus.POSTED,)
     )
+    if entry.source_type is JournalEntrySourceType.BOOK:
+        raise ValidationError("This entry follows from a statement. Change its category on the page of the statement")
     if entry.status not in allowed_statuses:
         raise ValidationError("Can only void posted entries")
     if await list_reversal_entry_ids(db, user_id=user_id, entry_ids=[entry.id]):

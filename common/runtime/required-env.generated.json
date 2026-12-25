@@ -572,7 +572,7 @@
       "sensitive": false
     },
     {
-      "description": "Work out the entries from the rows of all statements together (the package book) instead of posting row by row. Off until the old path is deleted.",
+      "description": "Work out the entries from the rows of all statements together (the package book) instead of posting row by row. The switch goes with the old path.",
       "empty_ok": false,
       "env": "BOOK_FROM_ROWS",
       "field": "book_from_rows",

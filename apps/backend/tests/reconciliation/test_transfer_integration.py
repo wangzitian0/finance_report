@@ -32,6 +32,8 @@ from tests._support.reconciliation_fixtures import _seed_statement, _seed_txn
 from tests.factories import AccountFactory
 from tests.statement_ingestion import parse_and_load_statement_projection
 
+pytestmark = pytest.mark.old_path  # matching of rows with entries
+
 
 async def _lines_for(db: AsyncSession, account_id, entry_id=None) -> list[JournalLine]:
     q = select(JournalLine).where(JournalLine.account_id == account_id)

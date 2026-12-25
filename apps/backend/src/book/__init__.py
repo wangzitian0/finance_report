@@ -1,9 +1,10 @@
 """``book`` — from the rows of all statements to the entries that the reports add up."""
 
 from src.book.base.categories import CATEGORIES, Category
+from src.book.base.resolution import payer
 from src.book.extension.accounts import settle_accounts
-from src.book.extension.payers import ask_payers
-from src.book.extension.rebuild import rebuild
+from src.book.extension.payers import ask_payers, subject
+from src.book.extension.rebuild import lock_book, rebuild
 from src.book.extension.words import BookRow, PayerTotal, read_book_rows, read_payers, say
 
 __all__ = [
@@ -12,11 +13,14 @@ __all__ = [
     "Category",
     "PayerTotal",
     "ask_payers",
+    "lock_book",
+    "payer",
     "read_book_rows",
     "read_payers",
     "rebuild",
     "say",
     "settle_accounts",
+    "subject",
 ]
 
 
