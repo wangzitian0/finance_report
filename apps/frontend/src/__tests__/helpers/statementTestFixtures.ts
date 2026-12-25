@@ -430,7 +430,7 @@ export async function runRejectChecks(api: ApiMock, ui: React.ReactElement, cdlg
   await wFor(() => mObj(callsOf(api, OP.REJECT)[0][1], RUN.rejReq)); v2.unmount();
   const { rerender, unmount } = ren(React.cloneElement(cdlg, { input: { label: "Reason", maxLength: 12 } }));
   hasAttr(box(), "maxlength", "12"); rerender(React.cloneElement(cdlg, { input: { label: "Reason" } })); expect(box()).not.toHaveAttribute("maxlength"); unmount();
-  runMount(api, { status: "approved", runs: () => [mkUserRun({ seq: 1 })] }, ui); await fTid(RUN.attemptsId); isNull(screen.queryByTestId(RUN.panel)); noBtn("Retry Parse");
+  runMount(api, { status: "approved", runs: () => [mkUserRun({ seq: 1 })] }, ui); await fTid(RUN.attemptsId); await fTid(RUN.panel); noBtn("Retry Parse");  // A file in the books can be read again.
 }
 export async function upErrStorageChecks(ui: React.ReactElement, up: ReturnType<typeof vi.fn>, tr: ReturnType<typeof vi.fn>, evFailed: string, put: (f: File | File[], k?: string) => Promise<void>) {
   up.mockRejectedValueOnce(new Error("Server Error")); ren(ui); await put(UP.pdf()); clk(/upload & parse/i);

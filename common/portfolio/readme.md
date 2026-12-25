@@ -8,7 +8,7 @@ Holdings follow from the approved broker files, like the book. Every rebuild der
 
 - A file's list is the whole content of that account on its date. The account is the one the book settles for the file. Of two files of one account and date, the one uploaded last counts.
 - On each date a broker has a list, its holdings are each account's latest list up to that date, added up. An asset that is gone gets a snapshot of 0, which disposes of the position from that date.
-- A file approves itself when its holdings add up and, where it prints an opening and a closing, its rows lead from one to the other; the closing of a file of one currency may also be the total of its holdings. Another file waits for a person, who is asked for no balances. A holding that cannot be stored is named on the file, and the others enter.
+- A broker file is in the books when it is read. Where it prints an opening and a closing that its rows do not lead between, or holdings that do not add up, the file says so; the closing of a file of one currency may also be the total of its holdings. A holding that cannot be stored is named on the file, and the others enter.
 - A printed balance of such a file is cash only when opening and rows add up to the closing and the closing is not the total of the holdings.
 - Trade rows of a broker file are booked on the broker's securities account: the one its positions are on, whatever it is called. A securities account whose holdings all come from lists is valued as its latest list plus what was traded since, at cost. An account that also has a typed trade is valued by what was paid for its holdings.
 

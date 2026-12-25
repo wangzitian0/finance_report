@@ -1,4 +1,4 @@
-"""Stage 1 statement posting guards and auto-approval helpers."""
+"""Putting a read statement into the books."""
 
 from __future__ import annotations
 
