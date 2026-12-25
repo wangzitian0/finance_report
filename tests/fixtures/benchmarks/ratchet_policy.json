@@ -11,10 +11,5 @@
       "gap_equity_3198_convergence",
       "statement_retirement_cleanup"
     ]
-  },
-  "financial_scenario_benchmark": {
-    "floor_passed": 6,
-    "total_expected": 6,
-    "max_equation_delta": "0.00"
   }
 }

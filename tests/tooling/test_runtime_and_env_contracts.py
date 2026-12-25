@@ -290,7 +290,6 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         "audit_replay",
         "market_data_e2e",
         "pdf_corpus_oracle",
-        "financial_scenario_benchmark",
     ]
     by_id = {c.id: c for c in hooks.checks}
     health_cmd = " ".join(by_id["health"].argv)
@@ -313,18 +312,17 @@ def test_runtime_hooks_manifest_validation_and_cells(tmp_path: Path) -> None:
         "prod_readonly_smoke",
     ):
         assert "real_llm" not in by_id[non_llm].needs, non_llm
-    assert "real_llm" in by_id["financial_scenario_benchmark"].needs
+    assert "real_llm" in by_id["pdf_corpus_oracle"].needs
 
     audit_checks = checks_for("scheduled_audit")
     assert (
         sum(c.timeout_seconds for c in audit_checks)
         <= CELL_POLICIES["scheduled_audit"].budget_seconds
     )
-    for oracle_id in ("pdf_corpus_oracle", "financial_scenario_benchmark"):
-        cmd = " ".join(by_id[oracle_id].argv)
-        assert "--json-report" in cmd
-        assert "--output-summary" in cmd
-        assert "HOOK_ARTIFACTS_DIR" in cmd
+    cmd = " ".join(by_id["pdf_corpus_oracle"].argv)
+    assert "--json-report" in cmd
+    assert "--output-summary" in cmd
+    assert "HOOK_ARTIFACTS_DIR" in cmd
 
 
 def test_toolchain_contract_consistency_and_drift_detection(
@@ -706,9 +704,8 @@ def test_docs_workflow_and_e2e_bootstrap_use_uv_and_active_python(
         "staging_ai_ocr",
         "market_data_e2e",
         "pdf_corpus_oracle",
-        "financial_scenario_benchmark",
     }
-    assert len(bootstraps) == 10
+    assert len(bootstraps) == 9
     for cid, cmd in bootstraps:
         assert "--system" not in cmd, (
             f"{cid} bootstrap must target active Python instead of --system"

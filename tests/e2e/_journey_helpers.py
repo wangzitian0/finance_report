@@ -25,10 +25,6 @@ from urllib.parse import urlparse
 import httpx
 import pytest
 from common.testing import money_amount
-from tests.benchmarks.run_financial_scenario_benchmark import (
-    AI_OFF_SETTINGS,
-    ScenarioBenchmarkRunner,
-)
 
 if TYPE_CHECKING:
     from playwright.async_api import BrowserContext, Page
@@ -36,11 +32,10 @@ from tests.fixtures.provider_review import (
     FixtureDisposition,
     FixtureEnvelope,
     approve_statement_with_fixture_review,
-    wait_for_statement_runs_sync,
+    wait_for_statement_runs,
 )
 
 from tests.e2e.auth_cookie import build_auth_cookie, redact_playwright_auth_headers
-from tests.e2e.bench_ui_bridge import BenchUiBridge
 from tests.e2e.deployment_pin import (
     assert_pinned_deployment,
     expected_version_from_env,
@@ -56,6 +51,14 @@ APP_URL = os.getenv("APP_URL", "http://localhost:3000").rstrip("/")
 PARSING_TIMEOUT_MS = int(os.getenv("PARSING_TIMEOUT_MS", "480000"))
 PAGE_TEXT_MAX_BYTES = 4096
 _NODEID_UNSAFE_RE = re.compile("[^A-Za-z0-9._-]+")
+#: Settings patch of a test user that must make no real model call. One definition for every
+#: deterministic E2E user (finance_report#3454); a test that needs the model opts in explicitly.
+#: ``tests/tooling/test_smoke_and_e2e_harness.py`` pins its keys to ``AiSettingsDefaults``.
+AI_OFF_SETTINGS: dict[str, bool] = {
+    "enable_ai_reconciliation": False,
+    "enable_ai_classification": False,
+    "auto_accept_ai_suggestions": False,
+}
 
 
 class AuthState:
@@ -286,6 +289,17 @@ def release_ephemeral_e2e_user(state: AuthState) -> None:
     state.access_token = None
 
 
+async def _sign_in(context: BrowserContext, state: AuthState, base_url: str) -> None:
+    try:
+        cookie = build_auth_cookie(base_url, str(state.access_token))
+    except ValueError as exc:
+        pytest.fail(str(exc))
+    await context.add_cookies([cookie])
+    await context.add_init_script(
+        f"localStorage.setItem('finance_user_id', {json.dumps(str(state.user_id))});localStorage.setItem('finance_user_email', {json.dumps(state.email)});"
+    )
+
+
 async def open_authenticated_page(
     context: BrowserContext,
     request: pytest.FixtureRequest,
@@ -297,14 +311,7 @@ async def open_authenticated_page(
     page = await context.new_page()
     request.node._e2e_pages.append(page)
     page.set_default_timeout(timeout_ms)
-    try:
-        cookie = build_auth_cookie(base_url, str(state.access_token))
-    except ValueError as exc:
-        pytest.fail(str(exc))
-    await context.add_cookies([cookie])
-    await context.add_init_script(
-        f"localStorage.setItem('finance_user_id', {json.dumps(str(state.user_id))});localStorage.setItem('finance_user_email', {json.dumps(state.email)});"
-    )
+    await _sign_in(context, state, base_url)
     await page.goto(f"{base_url}/", wait_until="domcontentloaded")
     await page.wait_for_load_state("domcontentloaded")
     if "/login" in page.url:
@@ -604,17 +611,29 @@ async def setup_runner_page(
 ) -> str | None:
     # The user is on the explicit review path, as the user of authenticated_page_unique:
     # auto-accept would approve the statement while the page reads it (#3359).
-    runner = ScenarioBenchmarkRunner(base_url=base_url, timeout=120.0, enable_ai=False)
-    client, _, _ = runner.create_ephemeral_client(prefix)
-    for name, acc_type in accounts:
-        runner.create_account(client, name=name, type=acc_type, currency="SGD")
+    state = await register_e2e_user(base_url, prefix, disable_auto_accept=True)
     stmt_id = None
-    if csv_bytes is not None:
-        stmt_id = runner.upload_statement(client, csv_bytes, "operations.csv")
-        runner.wait_for_statement_parsed(client, stmt_id)
-        wait_for_statement_runs_sync(client, f"/api/statements/{stmt_id}/runs")
-    assert runner.last_auth_context is not None
-    await BenchUiBridge.inject_runner_session_to_browser(page, runner.last_auth_context, base_url)
+    async with httpx.AsyncClient(
+        verify=e2e_tls_verify(base_url),
+        timeout=120.0,
+        headers={"Authorization": f"Bearer {state.access_token}"},
+    ) as client:
+        for name, acc_type in accounts:
+            await create_account(client, name, account_type=acc_type, base_url=base_url)
+        if csv_bytes is not None:
+            account_id = await create_account(client, "Operating Cash Account", base_url=base_url)
+            stmt_id = await upload_statement(
+                client,
+                filename="operations.csv",
+                content=csv_bytes,
+                content_type="text/csv",
+                institution="Operating",
+                account_id=account_id,
+                base_url=base_url,
+            )
+            await wait_for_statement(client, stmt_id, poll_seconds=1.0, base_url=base_url)
+            await wait_for_statement_runs(client, None, api_url(f"/statements/{stmt_id}/runs", base_url))
+    await _sign_in(page.context, state, base_url)
     return stmt_id
 
 

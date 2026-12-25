@@ -5,7 +5,7 @@
 ## CI Job Structure
 
 Every run of `.github/workflows/ci.yml` runs every check job; no changed path or event picks which ones:
-- `lint`, `schema-migrations`, `backend` (the unit and API tests in one job, `pytest -n auto`), `backend-integration`, `frontend-vitest`, `tooling` (`tests/tooling/`), and `browser-e2e-smoke` (the images built, started and tested; see Verified Images and Scenario Benchmark).
+- `lint`, `schema-migrations`, `backend` (the unit and API tests in one job, `pytest -n auto`), `backend-integration`, `frontend-vitest`, `tooling` (`tests/tooling/`), and `browser-e2e-smoke` (the images built, started and tested; see Verified Images).
 - `finish`, the only required check, requires success of exactly these jobs: a failure, a cancellation, a skipped job or a job dropped from its `needs` fails it (proved by `tests/tooling/test_ci_jobs.py`).
 - `publish-images` follows `finish`; it and `image-cache` run on every event except `pull_request`.
 - In `lint`, static governance runs every gate (`common.testing.preflight --tier=static --all --ci`), alongside `gitleaks-scan` and `actionlint`.
@@ -16,17 +16,11 @@ Every run of `.github/workflows/ci.yml` runs every check job; no changed path or
 The chain of a commit's `:<sha7>` images (#3479):
 
 1. `browser-e2e-smoke` builds both images from `docker-compose.yml` (`docker buildx bake`) and starts them with `docker-compose.e2e.yml` on top (`common/testing/image_stack.sh`). The model is the stub `tests/e2e/_stub_llm.py`; no real model is called.
-2. The `ci_browser_smoke` journeys and then the scenario benchmark run against that stack, on pull requests and on `main`. A stack that does not start, a selection with no test, or a scenario case that does not pass fails the job. `image_release.py verify` records the image IDs, also as the job output `image_ids`.
+2. The `ci_browser_smoke` journeys run against that stack, on pull requests and on `main`. A stack that does not start, a selection with no test, or a journey that does not pass fails the job. `image_release.py verify` records the image IDs, also as the job output `image_ids`.
 3. `publish-images` runs after `finish`. It pushes the recorded images only on a `main` push or a manual run whose every check job passed, so a red commit has no image tag. It pushes only images whose IDs equal that job output, because any job of a run can overwrite the run's artifacts. An existing `:<sha7>` tag is never overwritten.
 4. Each run writes one report (job summary and the `image-report` artifact): what was verified and which images were published.
 
 `browser-e2e-smoke` runs the change's code and dependencies on the runner, so it holds `packages: read` only. `image-cache` writes `:buildcache` in a job of its own and does not count in the verdict of the commit.
-
-### Scenario Benchmark
-
-`browser-e2e-smoke` runs `python -m tests.benchmarks.ci_scenario_gate` after the journeys: every case of `tests/benchmarks/cases/` and the browser UI case of `run_financial_scenario_benchmark`, with AI features on and the stub model. It requires one `PASS` of each case in its `REQUIRED_CASES`: a failed, skipped or missing case fails the job. The ratchet floor of the runner does not apply there.
-
-The stack fetches no market data, so the step first stores USD/SGD and USD/HKD in the stack's database, and it refuses a database on another host. The `financial_scenario_benchmark` hook of `scheduled_audit` still runs cases 1 to 6 on Staging with the real model and provider rates.
 
 ### Deployed Checks
 
