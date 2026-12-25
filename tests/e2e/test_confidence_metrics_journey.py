@@ -137,7 +137,7 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
     for fname, status_label in (
         (valid_filename, "Approved"),
         (later_filename, "Approved"),
-        (low_filename, "Ready to review"),
+        (low_filename, "Approved"),
     ):
         row = page.locator(".relative.block").filter(has_text=fname)
         await expect(row).to_be_visible(timeout=30000)

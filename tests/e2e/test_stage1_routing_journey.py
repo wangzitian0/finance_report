@@ -34,11 +34,7 @@ INSTITUTION, CURRENCY = "Stage One Routing Bank", "SGD"
 PERIOD_START, PERIOD_END = date(2026, 5, 1), date(2026, 5, 31)
 OPENING_BALANCE, CLEAN_CLOSING_BALANCE = Decimal("2000.00"), Decimal("4837.50")
 BROKEN_CLOSING_BALANCE = CLEAN_CLOSING_BALANCE + Decimal("0.05")
-BROKEN_REVIEW_REASON = "Balance mismatch: expected 4837.50, got 4837.55"
-BROKEN_REVIEW_REASONS = (
-    BROKEN_REVIEW_REASON,
-    "Balance mismatch: delta=0.05 exceeds tolerance 0.001",
-)
+BROKEN_SENTENCE = "lead to 4837.50, but it prints 4837.55"
 
 
 @dataclass(frozen=True)
@@ -173,7 +169,7 @@ async def _wait_for_auto_accept(
 @pytest.mark.critical
 @pytest.mark.llm
 @pytest.mark.product_defaults
-async def test_stage1_accepts_clean_source_and_reviews_broken_source(
+async def test_a_clean_and_a_broken_source_are_both_booked_and_the_broken_one_says_so(
     authenticated_page_unique: Page, tmp_path: Path, record_property
 ) -> None:
     page = authenticated_page_unique
@@ -278,63 +274,40 @@ async def test_stage1_accepts_clean_source_and_reviews_broken_source(
             client,
             broken_id,
             poll_seconds=POLL_SECONDS,
-            target_statuses=("parsed", "approved", "rejected"),
+            target_statuses=("approved", "rejected"),
             fail_statuses=(),
         )
         await wait_for_no_active_statement_runs(client, broken_id)
-        reviewed = await get_json(client, f"/statements/{broken_id}")
+        broken = await get_json(client, f"/statements/{broken_id}")
         assert (
-            reviewed["status"] == "parsed"
-            and reviewed["balance_validated"] is False
-            and Decimal(str(reviewed["opening_balance"])) == OPENING_BALANCE
-            and Decimal(str(reviewed["closing_balance"])) == BROKEN_CLOSING_BALANCE
-            and (reviewed["validation_error"] or "") in BROKEN_REVIEW_REASONS
+            broken["status"] == "approved"
+            and broken["balance_validated"] is False
+            and Decimal(str(broken["opening_balance"])) == OPENING_BALANCE
+            and Decimal(str(broken["closing_balance"])) == BROKEN_CLOSING_BALANCE
+            and BROKEN_SENTENCE in (broken["validation_error"] or "")
         )
-        assert_statement_rows_equal(reviewed["transactions"], EXPECTED_EVENTS)
-        review = await get_json(client, f"/statements/{broken_id}/review")
-        assert (
-            review["stage1_status"] == "pending_review"
-            and review["balance_validated"] is False
-        )
-        entries_after_broken = (await get_json(client, "/journal-entries?limit=100"))[
-            "items"
+        assert_statement_rows_equal(broken["transactions"], EXPECTED_EVENTS)
+        assert not [
+            r for r in sent_requests if "/approvals" in r.path or "/review-envelopes" in r.path
         ]
-        # The broken file has the same rows, so the books are compared as a whole.
-        assert {e["id"] for e in entries_after_broken} == {e["id"] for e in entries_after_clean}
+
         for k, v in {
             "clean_statement_id": clean_id,
             "clean_confidence_score": clean["confidence_score"],
             "statement_approval_api_attempts": 0,
             "broken_statement_id": broken_id,
-            "broken_confidence_score": reviewed["confidence_score"],
+            "broken_confidence_score": broken["confidence_score"],
         }.items():
             record_property(k, v)
 
-        await page.goto(
-            get_url(f"/statements/{broken_id}"), wait_until="domcontentloaded"
+        await page.goto(get_url(f"/statements/{broken_id}"), wait_until="domcontentloaded")
+        await expect(page.get_by_test_id("statement-validation-warning")).to_contain_text(
+            BROKEN_SENTENCE, timeout=15000
         )
-        reject_btn = page.get_by_role("button", name="Reject", exact=True)
-        await expect(reject_btn).to_be_visible(timeout=15000)
-        await reject_btn.click()
-        dialog = page.get_by_role("dialog", name="Reject Statement", exact=True)
-        await expect(dialog).to_be_visible(timeout=15000)
-        await dialog.get_by_placeholder("Enter reason for rejection...").fill(
-            BROKEN_REVIEW_REASON
-        )
-        async with page.expect_response(
-            lambda r: f"/api/statements/{broken_id}/rejections" in r.url
-            and r.request.method == "POST"
-        ) as reject_resp:
-            await dialog.get_by_role("button", name="Reject", exact=True).click()
-        assert (await reject_resp.value).status == 200
-        await expect(dialog).to_be_hidden(timeout=15000)
-        rejected = await get_json(client, f"/statements/{broken_id}")
-        assert rejected["status"] == "parsing"
-        runs_payload = await get_json(client, f"/statements/{broken_id}/runs")
-        assert any(
-            run.get("trigger") == "rerun"
-            and run.get("kind") == "extract"
-            and (run.get("hints") or {}).get("note") == BROKEN_REVIEW_REASON
-            for run in runs_payload.get("items", [])
-        ), runs_payload
+        await expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
+        # A person can take the file out again, and the books are those of the clean one.
+        removed = await client.delete(api_url(f"/statements/{broken_id}"))
+        assert removed.status_code == 204, removed.text
+        entries_left = (await get_json(client, "/journal-entries?limit=100"))["items"]
+        assert {e["id"] for e in entries_left} == {e["id"] for e in entries_after_clean}
         checkpoint(record_property, "UC-14", "UC-19")

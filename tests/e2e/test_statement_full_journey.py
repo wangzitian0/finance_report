@@ -23,7 +23,6 @@ from tests.e2e.conftest import fail_or_skip_ai_ocr_gate
 from tests.e2e.pdf_fixture_paths import committed_fixture_pdf
 
 INSTITUTION_LABEL = "DBS E2E Full Journey"
-PARSED_STATUS_BADGE_RE = re.compile("^(Parsed|Ready to review)$", re.I)
 DBS_EXPECTED_PATH = (
     Path(__file__).resolve().parents[2]
     / "tests"
@@ -53,7 +52,9 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
 
     row = page.locator(".relative.block").filter(has_text=INSTITUTION_LABEL).first
     await expect(row).to_be_visible(timeout=15000)
-    last_statement = await poll_statement_via_page(page, statement_id, timeout_ms=120000, poll_ms=3000)
+    last_statement = await poll_statement_via_page(
+        page, statement_id, timeout_ms=120000, poll_ms=3000, target_statuses=("approved", "rejected")
+    )
     if (
         last_statement.get("status") == "rejected"
         or await row.locator("span.badge", has_text=re.compile("^Rejected$", re.I)).is_visible()
@@ -62,30 +63,12 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
             "Statement parsing failed (status=rejected) — AI service may be unavailable or misconfigured on the test environment.",
             statement=last_statement,
         )
-    await expect(
-        row.locator(
-            "span.badge",
-            has_text=PARSED_STATUS_BADGE_RE
-            if last_statement.get("status") == "parsed"
-            else re.compile("^Approved$", re.I),
-        )
-    ).to_be_visible(timeout=15000)
+    await expect(row.locator("span.badge", has_text=re.compile("^Approved$", re.I))).to_be_visible(timeout=15000)
 
     await page.goto(get_url(f"/statements/{statement_id}"))
     await expect(page).to_have_url(re.compile("/statements/[^/]+$"), timeout=15000)
     await expect(page.get_by_role("heading", name="Transactions", exact=True)).to_be_visible(timeout=10000)
     await expect(page.locator("table tbody tr").first).to_be_visible(timeout=10000)
-    if last_statement.get("status") != "approved":
-        await page.get_by_role("button", name="Approve", exact=True).click()
-        dialog = page.locator('[role="dialog"]')
-        await expect(dialog).to_be_visible(timeout=5000)
-        async with page.expect_response(
-            lambda r: r.url.endswith(f"/api/statements/{statement_id}/approvals")
-        ) as approval_info:
-            await dialog.get_by_role("button", name="Approve", exact=True).click()
-        approval_resp = await approval_info.value
-        assert approval_resp.status == 200, f"approve failed: {approval_resp.status}"
-        await expect(page).to_have_url(re.compile("/statements/[^/?]+(?:\\?.*)?$"), timeout=15000)
     await expect(page.locator("span.badge", has_text="approved")).to_be_visible(timeout=15000)
 
     await page.goto(get_url("/upload"))

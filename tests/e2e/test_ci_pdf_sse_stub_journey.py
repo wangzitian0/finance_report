@@ -14,7 +14,6 @@ from tests.e2e._journey_helpers import (
     assert_statement_rows_equal,
     get_url,
     poll_statement_via_page,
-    take_out_of_the_books,
     upload_statement_via_ui,
 )
 from tests.e2e.pdf_fixture_paths import committed_fixture_pdf
@@ -27,37 +26,19 @@ EXPECTED_PATH = (
 
 @pytest.mark.uc("UC-05", "UC-13", "UC-14")
 @pytest.mark.e2e
-async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
+async def test_ci_pdf_sse_stub_preview_and_a_misread_file_says_its_difference(
     authenticated_page_unique: Page, tmp_path: Path, record_property
 ) -> None:
-    """PR CI proof: PDF upload -> PyMuPDF -> SSE stub -> MinIO -> PdfPreviewPane blob: -> mismatch reject -> valid post."""
+    """PR CI proof: PDF upload -> PyMuPDF -> SSE stub -> MinIO -> PdfPreviewPane blob: -> a second, wrong reading."""
     page = authenticated_page_unique
     expected = json.loads(EXPECTED_PATH.read_text())
     await assert_pinned_via_page(page, record_property)
 
-    pdf = tmp_path / "gxs-ci-stub.pdf"
-    pdf.write_bytes(
-        committed_fixture_pdf("gxs_statement_fixture.pdf").read_bytes()
-        + f"\n% ci sse stub proof {uuid.uuid4()}\n".encode()
-    )
+    statement_id, _ = await _upload_gxs_pdf(page, tmp_path, "gxs-ci-stub.pdf")
+    booked = await page.request.get(get_url(f"/api/statements/{statement_id}"))
+    assert_statement_rows_equal((await booked.json())["transactions"], expected["events"])
 
-    statement_id = await upload_statement_via_ui(
-        page,
-        institution="GXS",
-        file_path=pdf,
-    )
-    parsed = await poll_statement_via_page(
-        page, statement_id, timeout_ms=60000, poll_ms=1000, target_statuses=("approved",)
-    )
-    # The file proves itself, so it is in the books without a click.
-    assert parsed["status"] == "approved", parsed.get("validation_error")
-    assert_statement_rows_equal(parsed["transactions"], expected["events"])
-
-    await take_out_of_the_books(page, statement_id)
-
-    await page.goto(
-        get_url(f"/statements/{statement_id}"), wait_until="domcontentloaded"
-    )
+    await page.goto(get_url(f"/statements/{statement_id}"), wait_until="domcontentloaded")
     preview_iframe = page.locator('iframe[title="Statement PDF preview"]')
     await expect(preview_iframe).to_be_visible(timeout=20000)
     iframe_src = await preview_iframe.get_attribute("src")
@@ -65,7 +46,7 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
         f"Unexpected PDF preview src: {iframe_src!r}"
     )
 
-    # Trigger balance-mismatch via RunAgainPanel note="MISMATCH" -> Approve disabled -> Reject.
+    # Read it again with the note that makes the stub misread it. The file stays in the books and says so.
     run_submit = page.get_by_test_id("run-again-submit")
     await expect(run_submit).to_be_enabled(timeout=30000)
     await page.get_by_placeholder("What should the parser look at?").fill("MISMATCH")
@@ -77,50 +58,19 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     assert (await mismatch_run_info.value).status == 202
 
     mismatched = await poll_statement_via_page(
-        page, statement_id, timeout_ms=60000, poll_ms=1000
+        page,
+        statement_id,
+        timeout_ms=60000,
+        poll_ms=1000,
+        target_statuses=("approved",),
+        idle=True,
     )
     assert mismatched["balance_validated"] is False
     await page.reload(wait_until="domcontentloaded")
-    await expect(page.get_by_text("Closing Mismatch")).to_be_visible(timeout=15000)
-    approve_btn = page.get_by_role("button", name="Approve", exact=True)
-    await expect(approve_btn).to_be_disabled(timeout=15000)
-
-    await page.get_by_role("button", name="Reject", exact=True).click()
-    reject_dialog = page.get_by_role("dialog", name="Reject Statement", exact=True)
-    await expect(reject_dialog).to_be_visible(timeout=5000)
-    async with page.expect_response(
-        lambda r: f"/api/statements/{statement_id}/rejections" in r.url
-        and r.request.method == "POST"
-    ) as reject_info:
-        await reject_dialog.get_by_role("button", name="Reject", exact=True).click()
-    reject_resp = await reject_info.value
-    assert reject_resp.status == 200
-    rejected_payload = await reject_resp.json()
-    assert rejected_payload["status"] in ("rejected", "parsing", "parsed")
-
-    # Reject enqueues an automatic valid re-parse (without the MISMATCH note). Wait for it to finish.
-    valid_stmt = await poll_statement_via_page(
-        page, statement_id, timeout_ms=60000, poll_ms=1000, target_statuses=("parsed",)
+    await expect(page.get_by_test_id("statement-validation-warning")).to_contain_text(
+        "Unexplained on statements", timeout=15000
     )
-    assert valid_stmt["balance_validated"] is True
-    await page.reload(wait_until="domcontentloaded")
-    await expect(page.get_by_text("Closing Valid")).to_be_visible(timeout=15000)
-    await expect(approve_btn).to_be_enabled(timeout=30000)
-
-    async with page.expect_response(
-        lambda r: f"/api/statements/{statement_id}/approvals" in r.url
-        and r.request.method == "POST"
-    ) as approve_info:
-        await approve_btn.click()
-        approve_dialog = page.locator('[role="dialog"]')
-        await expect(approve_dialog).to_be_visible(timeout=5000)
-        await approve_dialog.get_by_role("button", name="Approve", exact=True).click()
-    assert (await approve_info.value).status == 200
-    await expect(
-        page.get_by_text(
-            "Statement approved. Its transactions are in your reports.", exact=True
-        )
-    ).to_be_visible(timeout=15000)
+    await expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
 
     stmt_meta = expected["statement"]
     bs_resp = await page.request.get(
@@ -133,29 +83,9 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     assert bs_resp.status == 200, await bs_resp.text()
     bs = await bs_resp.json()
     assert bs["is_balanced"] is True
-    assert Decimal(str(bs["total_assets"])) == Decimal(stmt_meta["closing_balance"])
-
-    inc_resp = await page.request.get(
-        get_url("/api/reports/income-statement"),
-        params={
-            "start_date": stmt_meta["period_start"],
-            "end_date": stmt_meta["period_end"],
-            "currency": stmt_meta["currency"],
-        },
+    assert Decimal(str(bs["total_assets"])) == Decimal(
+        str(mismatched["closing_balance"])
     )
-    assert inc_resp.status == 200, await inc_resp.text()
-    inc = await inc_resp.json()
-    expected_income = sum(
-        (Decimal(r["amount"]) for r in expected["events"] if r["direction"] == "IN"),
-        Decimal("0"),
-    )
-    expected_expense = sum(
-        (Decimal(r["amount"]) for r in expected["events"] if r["direction"] == "OUT"),
-        Decimal("0"),
-    )
-    assert Decimal(str(inc["total_income"])) == expected_income
-    assert Decimal(str(inc["total_expenses"])) == expected_expense
-    assert Decimal(str(inc["net_income"])) == expected_income - expected_expense
 
 
 async def _upload_gxs_pdf(page: Page, tmp_path: Path, name: str) -> tuple[str, Path]:
@@ -224,18 +154,13 @@ async def test_balance_sheet_amount_leads_by_clicks_to_the_pdf_it_came_from(
 
 @pytest.mark.uc("UC-17")
 @pytest.mark.e2e
-@pytest.mark.no_ledger_journey(
-    reason="Asks the assistant about a statement row under review; nothing stays in the books"
-)
+@pytest.mark.no_ledger_journey(reason="Asks the assistant about a row; it books nothing")
 async def test_question_about_a_statement_row_survives_a_broken_assistant_stream(
-    authenticated_page_unique: Page, tmp_path: Path, record_property
+    authenticated_page_unique: Page, record_property
 ) -> None:
-    """Row on the statement page -> assistant with that row's facts -> two broken answers -> the same question, answered."""
+    """Assistant with the facts of a row -> two broken answers -> the same question, answered."""
     page = authenticated_page_unique
     await assert_pinned_via_page(page, record_property)
-    statement_id, _ = await _upload_gxs_pdf(page, tmp_path, "gxs-assistant.pdf")
-    # A row is asked about from the review table, which a statement has while it waits.
-    await take_out_of_the_books(page, statement_id)
     # The facts of the row as the fixture PDF prints them.
     question = (
         "Please analyze this transaction: 'PayNow to MERCHANT HAWKER', amount: 45.60 SGD (Expense) on 2025-03-14. "
@@ -249,16 +174,11 @@ async def test_question_about_a_statement_row_survives_a_broken_assistant_stream
         else None,
     )
 
-    await page.goto(
-        get_url(f"/statements/{statement_id}"), wait_until="domcontentloaded"
-    )
-    row = (
-        page.get_by_test_id("stage1-desktop-transaction-region")
-        .get_by_role("row")
-        .filter(has_text="PayNow to MERCHANT HAWKER")
-    )
-    await row.get_by_role("button", name="Review").click()
-    await page.get_by_role("button", name="Ask AI Assistant").click()
+    # What "Ask AI Assistant" on a row does: the question is handed to the chat and waits there.
+    await page.goto(get_url("/settings"), wait_until="domcontentloaded")
+    await page.evaluate("q => sessionStorage.setItem('ai_chat_pending_prompt', q)", question)
+    await page.goto(get_url("/chat"), wait_until="domcontentloaded")
+
 
     await expect(page).to_have_url(re.compile("/chat$"), timeout=15000)
     composer = page.get_by_placeholder(
