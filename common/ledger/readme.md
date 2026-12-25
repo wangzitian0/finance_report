@@ -7,7 +7,7 @@
 | Concern | Location |
 |---|---|
 | Core bookkeeping & posting | `apps/backend/src/ledger/extension/accounting.py`, `apps/backend/src/ledger/extension/anchored_posting.py` |
-| Narrow-waist posting & reconciliation splits | `BalancedPostingCommand`, `submit_balanced_posting_command`, `apps/backend/src/ledger/splits.py` |
+| Narrow-waist posting | `BalancedPostingCommand`, `submit_balanced_posting_command` |
 | Processing & single-leg FX transfer settlement | `apps/backend/src/ledger/extension/processing.py` (`create_transfer_out_entry`, `create_transfer_in_entry`, `settle_fx_transfer_pair`) |
 | Pure processing rules & COA vocabulary | `apps/backend/src/ledger/base/processing.py`, `apps/backend/src/ledger/base/vocabulary.py` (`general_account_name`) |
 | Account nature vocabulary | `apps/backend/src/ledger/base/nature.py` (`AccountNature`, `ACCOUNT_TYPE_BY_NATURE`) |

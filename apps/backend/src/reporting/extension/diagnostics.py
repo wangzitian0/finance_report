@@ -82,7 +82,7 @@ def diagnose_equation_imbalance(
             confidence=0.85,
             suggested_action=(
                 f"Multi-currency conversion created a penny drift of {delta}. "
-                "Record an immaterial rounding adjustment with POST /reconciliation/adjustments."
+                "Write it off with a journal entry against an income or expense account."
             ),
             details={"is_multicurrency": True, "threshold": str(FX_DRIFT_THRESHOLD)},
         )

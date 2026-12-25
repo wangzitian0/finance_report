@@ -278,16 +278,6 @@ def record_statement_parse_outcome(*, outcome: str, parser: str = "default") -> 
         _add_counter("statement_parse_outcome", counter, {"outcome": outcome, "parser": parser})
 
 
-def record_statement_classification_outcome(*, outcome: str) -> None:
-    if (counter := _instruments.get("statement_classification_outcome")) is not None:
-        _add_counter("statement_classification_outcome", counter, {"outcome": outcome})
-
-
-def record_reconciliation_match_outcome(*, outcome: str) -> None:
-    if (counter := _instruments.get("reconciliation_match_outcome")) is not None:
-        _add_counter("reconciliation_match_outcome", counter, {"outcome": outcome})
-
-
 def record_llm_call_failure(*, call_site: str, kind: str) -> None:
     """Count one failed model call. The entry point records it once, whatever the call site does with the failure."""
     if (counter := _instruments.get("llm_call_failed")) is not None:

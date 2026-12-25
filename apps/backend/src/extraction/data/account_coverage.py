@@ -204,23 +204,6 @@ def _coverage_issues(
     return issues
 
 
-async def approved_periods_by_account(db: AsyncSession, user_id: UUID) -> dict[UUID, list[tuple[date, date]]]:
-    """The days that the approved statements of each account cover."""
-    rows = await db.execute(
-        select(StatementSummary.account_id, StatementSummary.period_start, StatementSummary.period_end).where(
-            StatementSummary.user_id == user_id,
-            StatementSummary.status == BankStatementStatus.APPROVED,
-            StatementSummary.account_id.is_not(None),
-            StatementSummary.period_start.is_not(None),
-            StatementSummary.period_end.is_not(None),
-        )
-    )
-    periods: dict[UUID, list[tuple[date, date]]] = defaultdict(list)
-    for account_id, start, end in rows:
-        periods[account_id].append((start, end))
-    return dict(periods)
-
-
 async def get_account_statement_coverage(
     db: AsyncSession,
     user_id: UUID,

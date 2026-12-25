@@ -767,12 +767,6 @@ class AIAdvisorService:
     def _display_confidence_tier(self, value: str | None) -> str:
         return str(value).upper() if value else "DETERMINISTIC"
 
-    def _parse_positive_int(self, value: str | None) -> int:
-        try:
-            return max(int(str(value)), 0)
-        except (TypeError, ValueError):
-            return 0
-
     def _parse_advisor_context(self, raw: str | None) -> dict[str, Any]:
         if not raw:
             return {}

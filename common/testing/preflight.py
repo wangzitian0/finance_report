@@ -89,8 +89,6 @@ OPENAPI_INPUT_GLOBS: tuple[str, ...] = (
     "apps/backend/src/*/base/types/*.py",
     "apps/backend/src/*/orm/*.py",
     "apps/backend/src/audit/source_type_priority.py",
-    "apps/backend/src/reconciliation/extension/transaction_classification.py",
-    "apps/backend/src/ledger/splits.py",
     "apps/backend/src/main.py",
 )
 

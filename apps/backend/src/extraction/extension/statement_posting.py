@@ -9,7 +9,7 @@ from decimal import Decimal
 from itertools import combinations
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import (
@@ -38,7 +38,7 @@ from src.extraction.extension.reviewed_statement_envelope import get_current_sta
 from src.extraction.extension.read_ports import release_atomic_positions_for_statement
 from src.extraction.extension.source_document_links import list_atomic_txn_source_document_ids_batch
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
-from src.extraction.extension.shared_days import listings_of, statements_that_disagree
+from src.extraction.extension.shared_days import listings_of
 from src.extraction.extension.statement_validation import (
     BalanceChainValidationError,
     acquire_user_statement_approval_lock,
@@ -373,48 +373,6 @@ async def create_statement_account_from_confirmation(
     statement.account_id = created.id
     await db.flush()
     return created
-
-
-async def validate_statement_period_unique(
-    db: AsyncSession, statement: StatementSummary, user_id: UUID, account_id: UUID
-) -> None:
-    if statement.period_start is None or statement.period_end is None:
-        raise ValidationFailedError(
-            "Statement period required before posting. Confirm the source date range before posting."
-        )
-    if statement.period_start > statement.period_end:
-        raise ValidationFailedError("Statement period is invalid. Confirm the source date range before posting.")
-
-    currency = normalize_currency_code(statement.currency or "")
-    if not currency:
-        raise ValidationFailedError(
-            "Statement currency required before posting. Confirm the source currency before posting.",
-            error_id="missing_statement_currency",
-        )
-
-    overlapping = (
-        await db.execute(
-            select(StatementSummary.id)
-            .where(
-                StatementSummary.user_id == user_id,
-                StatementSummary.id != statement.id,
-                StatementSummary.account_id == account_id,
-                StatementSummary.status == BankStatementStatus.APPROVED,
-                func.upper(StatementSummary.currency) == currency,
-                StatementSummary.period_start.is_not(None),
-                StatementSummary.period_end.is_not(None),
-                StatementSummary.period_start <= statement.period_end,
-                StatementSummary.period_end >= statement.period_start,
-            )
-            .order_by(StatementSummary.period_start, StatementSummary.id)
-        )
-    ).scalars()
-    others = overlapping.all()
-    if others and await statements_that_disagree(db, user_id, statement.id, others):
-        raise ValidationFailedError(
-            "Statement period overlaps an approved statement for this account and currency, and the two do not "
-            "show the same rows and balances for those days. Resolve the duplicate source date range before posting."
-        )
 
 
 def _signed_line_amount(line: JournalLineLike, *, debit_normal: bool) -> Decimal:

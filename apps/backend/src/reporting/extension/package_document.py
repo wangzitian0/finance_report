@@ -244,14 +244,6 @@ def _package_notes(
     include_restricted: bool,
     untyped_holdings: Sequence[str] = (),
 ) -> PersonalReportPackageNotesResponse:
-    any_score_note = (
-        "At the time of this package the system accepts AI suggestions at any score for this user. "
-        "Entries posted under that setting carry a low confidence tier, and a row that the AI could "
-        "not place sits in a general account. The decision record of each entry names the policy "
-        "version that ran. "
-        if sdp.machine_confidence_threshold == 0
-        else ""
-    )
     notes = [
         (
             {
@@ -271,18 +263,16 @@ def _package_notes(
     notes.append(
         {
             "note_id": "statement-disposition-policy",
-            "label": "Statement Disposition Policy",
-            "owner_domain": "reconciliation",
+            "label": "Categories",
+            "owner_domain": "book",
             "basis": "immutable_statement_disposition_policy_snapshot",
             "source_state": "frozen_runtime_policy_snapshot",
             "applies_to_sections": ["balance_sheet", "income_statement", "cash_flow", "traceability_appendix"],
             "disclosure": (
-                f"Statement disposition policy {sdp.policy_version} ran in {sdp.mode} mode. "
-                f"Machine authority threshold is {sdp.machine_confidence_threshold}; "
-                f"P&L authority threshold is {sdp.pnl_effect_confidence_threshold}. "
-                f"Unknown and ambiguous intent route to review. Live LLM proposals are "
-                f"{'enabled' if sdp.live_llm_proposals_enabled else 'disabled'}. "
-                f"{any_score_note}Deployment commit: {sdp.deployment_git_sha}."
+                "A category comes from the answer of the model for each payer, or from the person, whose word wins. "
+                "Money whose purpose nobody knows is in the reports as To Confirm. "
+                f"The AI is {'on' if sdp.live_llm_proposals_enabled else 'off'} for this user. "
+                f"Deployment commit: {sdp.deployment_git_sha}."
             ),
         }
     )

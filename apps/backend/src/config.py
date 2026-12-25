@@ -2,7 +2,7 @@
 
 import os
 from functools import cached_property
-from typing import Any, Literal
+from typing import Any
 
 from infra2_sdk.config import EnvironmentManifest, EnvironmentTier, resolve_tier
 from infra2_sdk.llm import LlmSettings
@@ -32,7 +32,6 @@ EMPTY_FALLBACK_FIELDS = frozenset(
     ai_api_key cors_origins_str next_public_app_url otel_resource_attributes
     api_rate_limit_requests api_rate_limit_window register_rate_limit_requests
     s3_public_access_key s3_public_secret_key
-    reconciliation_auto_accept_threshold reconciliation_review_threshold
     """.split()
 )
 
@@ -92,12 +91,7 @@ otel_resource_attributes|obs|i|OpenTelemetry resource attributes (comma-separate
 openpanel_client_id|obs||Per-env OpenPanel project client-id for server-side events (empty = analytics off).
 openpanel_api_url|obs|i|OpenPanel API base URL (e.g. https://openpanel.zitian.party/api).
 openpanel_environment|obs||Canonical OpenPanel environment label (falls back to `environment`).
-enable_ai_reconciliation|ff||: enable AI-assisted reconciliation scoring (default true; a user can turn it off in the AI settings).
-reconciliation_auto_accept_threshold|ff||Optional override for reconciliation auto-accept score threshold.
-reconciliation_review_threshold|ff||Optional override for reconciliation pending-review score threshold.
 enable_ai_classification|ff||: enable AI-assisted transaction classification suggestions (default true). A user can turn it off in the AI settings.
-auto_accept_ai_suggestions|ff||Post every row of a statement without a person: the system accepts the AI suggestions at or above the review score, and a general account takes a row that the AI could not place (default true). A user can turn it off in the AI settings. Set false to turn it off for all users: this flag is a ceiling over the setting of each user. A compose file that does not set this variable keeps the code default. Needs enable_ai_classification.
-statement_disposition_mode|ff||Versioned statement-disposition rollout mode. It controls command application only; the shared policy still computes every decision.
 storage_sweep_grace_period_hours|ff||Grace period (hours) before an orphaned S3 object is eligible for the storage sweep. Objects younger than this are never deleted, to avoid racing with in-progress uploads (issue #356, default 24h).
 git_commit_sha|dep|i|Deployment commit SHA (set by CI, not manually).
 configuration_sha256|dep|i|SHA-256 of the deployed configuration. infra2 sets it at deploy time.
@@ -281,12 +275,7 @@ class Settings(BaseSettings):
     openpanel_client_id: str = _f("openpanel_client_id", "")
     openpanel_api_url: str = _f("openpanel_api_url", "")
     openpanel_environment: str = _f("openpanel_environment", "")
-    enable_ai_reconciliation: bool = _f("enable_ai_reconciliation", True)
-    reconciliation_auto_accept_threshold: int | None = _f("reconciliation_auto_accept_threshold", None)
-    reconciliation_review_threshold: int | None = _f("reconciliation_review_threshold", None)
     enable_ai_classification: bool = _f("enable_ai_classification", True)
-    auto_accept_ai_suggestions: bool = _f("auto_accept_ai_suggestions", True)
-    statement_disposition_mode: Literal["off", "observe", "enforce"] = _f("statement_disposition_mode", "enforce")
     storage_sweep_grace_period_hours: int = _f("storage_sweep_grace_period_hours", 24, ge=1)
     git_commit_sha: str = _f("git_commit_sha", "unknown")
     configuration_sha256: str = _f("configuration_sha256", "")
@@ -303,8 +292,6 @@ class Settings(BaseSettings):
 
     @field_validator(
         "ai_json_seed",
-        "reconciliation_auto_accept_threshold",
-        "reconciliation_review_threshold",
         "cors_origins_str",
         "otel_resource_attributes",
         mode="before",

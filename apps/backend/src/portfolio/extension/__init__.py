@@ -53,8 +53,6 @@ from src.portfolio.extension.portfolio_market import (
     split_cost_basis_and_residual,
 )
 from src.portfolio.extension.trade_matching import (
-    find_matching_posted_investment_trade_entry_id,
-    has_matching_posted_investment_trade,
     import_payload_brokerage_positions,
     known_user_asset_identifiers,
 )
@@ -71,11 +69,9 @@ __all__ = [
     "calculate_dividend_yield",
     "calculate_time_weighted_return",
     "calculate_xirr",
-    "find_matching_posted_investment_trade_entry_id",
     "get_asset_class_allocation",
     "get_geography_allocation",
     "get_sector_allocation",
-    "has_matching_posted_investment_trade",
     "held_on",
     "import_payload_brokerage_positions",
     "known_user_asset_identifiers",
