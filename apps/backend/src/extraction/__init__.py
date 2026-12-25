@@ -190,6 +190,7 @@ from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     assign_statement_account,
     book_read_statement,
+    create_statement_account,
     create_uploading_statement,
     resolve_statement_base_currency,
     set_statement_account,
@@ -244,6 +245,7 @@ from src.extraction.extension.uploaded_document_reads import (
 )
 
 __all__ = [
+    "create_statement_account",
     "list_open_files",
     "lock_user_statements",
     "set_statement_account",

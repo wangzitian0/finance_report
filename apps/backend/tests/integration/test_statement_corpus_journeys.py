@@ -12,7 +12,7 @@ from httpx import AsyncClient
 
 from src.extraction import TransactionDirection
 from tests.integration.test_core_journeys_books import model_places_nothing as model_places_nothing
-from tests.integration.test_user_case_journeys import _approve, _bank_csv, _get, _upload
+from tests.integration.test_user_case_journeys import _bank_csv, _get, _upload
 
 pytestmark = [pytest.mark.integration]
 READINGS_DIR = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "readings"
@@ -103,14 +103,10 @@ async def _upload_case(client: AsyncClient, case: CorpusCase) -> str:
     balances = (f"{case.opening_balance:.2f}", f"{case.opening_balance + case.net_movement:.2f}")
     content = _bank_csv(min(days).isoformat(), max(days).isoformat(), *balances, listed)
     statement = await _upload(client, f"{case.short_id}.csv", content, case.institution)
-    review = await _get(client, f"/statements/{statement}/review")
+    review = await _get(client, f"/statements/{statement}")
     assert (len(review["transactions"]), review["balance_validated"]) == (len(case.rows), True)
-    if review["status"] != "approved":
-        confirmed = await client.post(f"/statements/{statement}/conflict-resolutions", json={})
-        assert confirmed.status_code == 200, confirmed.text
-        approved = await _approve(client, statement, create_account_if_missing=True)
-        assert approved.status_code == 200, approved.text
-    return (await _get(client, f"/statements/{statement}/review"))["account_id"]
+    assert review["status"] == "approved", review["validation_error"]
+    return (await _get(client, f"/statements/{statement}"))["account_id"]
 
 
 @pytest.mark.no_ledger_journey(reason="Checks the corpus manifest file")

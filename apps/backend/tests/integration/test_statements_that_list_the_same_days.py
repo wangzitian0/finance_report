@@ -24,13 +24,13 @@ from src.extraction.extension.statement_validation import resolve_statement_tran
 from src.extraction.orm.statement_summary import StatementSummary
 from tests.integration.test_an_entry_must_be_the_same_money import _manual_entry
 from tests.integration.test_core_journeys_books import (
-    _approve_if_waiting,
     _flows,
     model_names_rows as model_names_rows,
     model_places_nothing as model_places_nothing,
 )
 from tests.integration.test_transfers_of_the_whole_book import _a_dollar_is_worth_1_35, _in_transit
 from tests.integration.test_user_case_journeys import (
+    _in_the_books,
     _account,
     _balances,
     _bank_csv,
@@ -90,17 +90,9 @@ SHARED_DAY = CUTS["both-list-the-last-day"]
 GOES_ON = [_file("2026-05-01", "2026-05-31", 0, 3), _file("2026-05-31", "2026-06-30", 3, 6, worded=" REF 7")]
 
 
-async def _confirm_and_approve(client: AsyncClient, statement: str) -> None:
-    """The person confirms that the two equal rows of 31 May are two, and approves."""
-    if (await _get(client, f"/statements/{statement}/review"))["status"] != "approved":
-        confirmed = await client.post(f"/statements/{statement}/conflict-resolutions", json={})
-        assert confirmed.status_code == 200, confirmed.text
-    await _approve_if_waiting(client, statement)
-
-
 async def _post(client: AsyncClient, filename: str, content: bytes, bank: str, account: str) -> str:
     statement = await _upload(client, filename, content, bank, account_id=account)
-    await _confirm_and_approve(client, statement)
+    await _in_the_books(client, statement)
     return statement
 
 
@@ -221,7 +213,7 @@ async def test_a_removed_statement_takes_only_what_no_other_one_lists(
 
 
 async def _row(client: AsyncClient, statement: str, description: str) -> dict:
-    rows = (await _get(client, f"/statements/{statement}/review"))["transactions"]
+    rows = (await _get(client, f"/statements/{statement}"))["transactions"]
     return next(row for row in rows if row["description"] == description)
 
 

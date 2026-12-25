@@ -12,14 +12,14 @@ from httpx import AsyncClient
 from src.extraction.base.validation import split_multi_account_extraction
 from src.extraction.extension.service import ExtractionService
 from tests.integration.test_core_journeys_books import (
-    _approve_if_waiting,
     _flows,
     model_names_rows as model_names_rows,
     model_places_nothing as model_places_nothing,
 )
 from tests.integration.test_user_case_journeys import (
     _account,
-    _approve,
+    _in_the_books,
+    _say_account,
     _balances,
     _bank_csv,
     _get,
@@ -45,13 +45,13 @@ async def test_the_same_file_again(client: AsyncClient, model_names_rows, times:
     model_names_rows({"PAY ACME": "SALARY", "HAWKER": "DINING"})
     dbs = await _account(client, "DBS Savings", "ASSET")
     statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
     for _ in range(times):
         await _remove(client, statement)
         assert await _flows(client) == _money("0.00", "0.00", "0.00")
 
         statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-        await _approve_if_waiting(client, statement)
+        await _in_the_books(client, statement)
 
         assert await _flows(client) == _money("500.00", "50.00", "450.00")
         assert (await _balances(client))["DBS Savings"] == Decimal("1450.00")
@@ -62,11 +62,11 @@ async def test_the_same_file_again(client: AsyncClient, model_names_rows, times:
 async def test_the_same_file_again_when_the_model_places_nothing(client: AsyncClient, model_places_nothing) -> None:
     dbs = await _account(client, "DBS Savings", "ASSET")
     statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
     await _remove(client, statement)
 
     again = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, again)
+    await _in_the_books(client, again)
 
     assert await _flows(client) == _money("500.00", "50.00", "450.00")
 
@@ -81,7 +81,9 @@ async def test_a_file_that_is_still_listed_is_refused(client: AsyncClient, model
     assert again.status_code == 409, again.text
 
 
-async def test_a_file_that_was_removed_before_it_was_approved(client: AsyncClient, model_places_nothing) -> None:
+async def test_a_file_that_was_removed_while_it_waited_for_its_account(
+    client: AsyncClient, model_places_nothing
+) -> None:
     """No account is known the first time. The second upload names one."""
     first = await _upload(client, "dbs.csv", FILE, "DBS")
     await _remove(client, first)
@@ -90,7 +92,7 @@ async def test_a_file_that_was_removed_before_it_was_approved(client: AsyncClien
     dbs = await _account(client, "DBS Savings", "ASSET")
 
     third = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, third)
+    await _in_the_books(client, third)
 
     assert await _flows(client) == _money("500.00", "50.00", "450.00")
     assert (await _balances(client))["DBS Savings"] == Decimal("1450.00")
@@ -101,7 +103,7 @@ async def test_what_a_person_decided_stays(client: AsyncClient, model_names_rows
     model_names_rows({"PAY ACME": "SALARY", "HAWKER": "DINING"}, confidence=confidence)
     dbs = await _account(client, "DBS Savings", "ASSET")
     statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
     await _say(client, statement, "HAWKER", "TRAVEL")
 
     async def expenses() -> dict[str, str]:
@@ -113,22 +115,20 @@ async def test_what_a_person_decided_stays(client: AsyncClient, model_names_rows
     await _remove(client, statement)
 
     again = await _upload(client, "dbs.csv", FILE, "DBS", account_id=dbs)
-    await _approve_if_waiting(client, again)
+    await _in_the_books(client, again)
 
     assert await expenses() == corrected
 
 
 @pytest.mark.parametrize("second", ["DBS Savings", "DBS Joint"])
-async def test_the_account_is_chosen_at_the_approval_each_time(
-    client: AsyncClient, model_names_rows, second: str
-) -> None:
-    """The file prints no account number, so its rows have no account while a person has not approved it."""
+async def test_the_person_says_the_account_each_time(client: AsyncClient, model_names_rows, second: str) -> None:
+    """The file prints no account number, so it waits until the person says which account it is of."""
     model_names_rows({"PAY ACME": "SALARY", "HAWKER": "DINING"})
     accounts = {name: await _account(client, name, "ASSET") for name in ("DBS Savings", "DBS Joint")}
     for name in ("DBS Savings", second, "DBS Savings"):
         statement = await _upload(client, "dbs.csv", FILE, "DBS")
-        approved = await _approve(client, statement, account_id=accounts[name])
-        assert approved.status_code == 200, approved.text
+        said = await _say_account(client, statement, accounts[name])
+        assert said.status_code == 200, said.text
 
         assert await _flows(client) == _money("500.00", "50.00", "450.00")
         held = await _balances(client)
@@ -136,7 +136,7 @@ async def test_the_account_is_chosen_at_the_approval_each_time(
             account: Decimal("1450.00") if account == name else Decimal("0") for account in accounts
         }
         await _remove(client, statement)
-    await _approve(client, await _upload(client, "dbs.csv", FILE, "DBS"), account_id=accounts[second])
+    await _say_account(client, await _upload(client, "dbs.csv", FILE, "DBS"), accounts[second])
 
 
 async def test_the_same_file_goes_to_another_account(client: AsyncClient, model_names_rows) -> None:
@@ -144,11 +144,11 @@ async def test_the_same_file_goes_to_another_account(client: AsyncClient, model_
     model_names_rows({"PAY ACME": "SALARY", "HAWKER": "DINING"})
     wrong, right = await _account(client, "DBS Savings", "ASSET"), await _account(client, "DBS Joint", "ASSET")
     statement = await _upload(client, "dbs.csv", FILE, "DBS", account_id=wrong)
-    await _approve_if_waiting(client, statement)
+    await _in_the_books(client, statement)
     await _remove(client, statement)
 
     again = await _upload(client, "dbs.csv", FILE, "DBS", account_id=right)
-    await _approve_if_waiting(client, again)
+    await _in_the_books(client, again)
 
     balances = await _balances(client)
     assert (balances["DBS Savings"], balances["DBS Joint"]) == (Decimal("0.00"), Decimal("1450.00"))
@@ -156,7 +156,7 @@ async def test_the_same_file_goes_to_another_account(client: AsyncClient, model_
 
 
 async def test_a_third_file_of_the_same_rows_is_read(client: AsyncClient, model_names_rows) -> None:
-    """Two files got their account at the approval, so each holds a row for one event. The third one can be of both."""
+    """Two files got their account from the person, so each holds a row for one event. The third one can be of both."""
     model_names_rows({"PAY ACME": "SALARY", "HAWKER": "DINING"})
     dbs = await _account(client, "DBS Savings", "ASSET")
     rows = [("2026-03-05", "PAY ACME", "", "500.00"), ("2026-03-08", "HAWKER", "50.00", "")]
@@ -165,9 +165,9 @@ async def test_a_third_file_of_the_same_rows_is_read(client: AsyncClient, model_
         file = _bank_csv(start, end, "1000.00", "1450.00", rows)
         given = {"account_id": dbs} if number == 2 else {}
         statement = await _upload(client, f"{number}.csv", file, "DBS", **given)
-        if (await _get(client, f"/statements/{statement}/review"))["status"] != "approved":
-            approved = await _approve(client, statement, account_id=dbs)
-            assert approved.status_code == 200, approved.text
+        if (await _get(client, f"/statements/{statement}"))["status"] != "approved":
+            said = await _say_account(client, statement, dbs)
+            assert said.status_code == 200, said.text
 
         assert (await _balances(client))["DBS Savings"] == Decimal("1450.00")
         assert await _flows(client) == _money("500.00", "50.00", "450.00")
@@ -216,16 +216,14 @@ async def test_a_file_of_two_accounts_comes_back_whole(client: AsyncClient, mode
 
     monkeypatch.setattr(ExtractionService, "_extract_vision_source", read)
 
-    async def upload_and_approve() -> list[str]:
+    async def upload_both() -> list[str]:
         await _upload(client, "both.pdf", file, "DBS")
         listed = [item["id"] for item in (await _get(client, "/statements"))["items"]]
         for statement in listed:
-            if (await _get(client, f"/statements/{statement}/review"))["status"] != "approved":
-                approved = await _approve(client, statement, create_account_if_missing=True)
-                assert approved.status_code == 200, approved.text
+            await _in_the_books(client, statement)
         return listed
 
-    first = await upload_and_approve()
+    first = await upload_both()
     booked = await _flows(client), sorted((await _balances(client)).values())
     assert (len(first), booked[0]) == (2, _money("500.00", "100.00", "400.00"))
 
@@ -237,5 +235,5 @@ async def test_a_file_of_two_accounts_comes_back_whole(client: AsyncClient, mode
     await _remove(client, first[1])
     assert await _flows(client) == _money("0.00", "0.00", "0.00")
 
-    assert set(await upload_and_approve()).isdisjoint(first)
+    assert set(await upload_both()).isdisjoint(first)
     assert (await _flows(client), sorted((await _balances(client)).values())) == booked

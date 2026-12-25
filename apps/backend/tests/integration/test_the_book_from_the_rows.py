@@ -117,7 +117,7 @@ async def test_the_reports_are_the_same_in_any_order_of_upload(client: AsyncClie
         statements[name] = await _upload(client, f"{name}.csv", content, account[:4], account_id=accounts[account])
 
     for statement in statements.values():
-        assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+        assert (await _get(client, f"/statements/{statement}"))["status"] == "approved"
     # Earned: 500. Spent: 30 once, 60 on the card and 40 that nobody knows. The payment of the bill is neither.
     assert await _flows(client) == _money("500.00", "130.00", "370.00")
     balances = await _balances(client)
@@ -378,7 +378,7 @@ async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
 
     statement = await _upload(client, "january.csv", FILES["january"][1], "DBS")
 
-    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    assert (await _get(client, f"/statements/{statement}"))["status"] == "approved"
     # 500.00 in and 150.00 out, whether or not somebody knows what for.
     assert await _flows(client) == _money("500.00", "150.00", "350.00")
     unknown = (await _get(client, "/book/payers?to_confirm=true"))["items"]
@@ -552,7 +552,7 @@ async def test_a_proven_statement_is_booked_with_the_answers_of_the_model_withou
     first = _bank_csv("2026-01-01", "2026-01-31", "100.00", "570.00", paid)
     statement = await _upload(client, "01.csv", first, "DBS", account_id=bank)
 
-    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    assert (await _get(client, f"/statements/{statement}"))["status"] == "approved"
     balances = await _balances(client)
     assert (balances["Income - Salary"], balances["Expense - Groceries"]) == (Decimal("500.00"), Decimal("30.00"))
 
