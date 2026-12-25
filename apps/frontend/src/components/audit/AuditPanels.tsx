@@ -267,7 +267,7 @@ export function InvariantChecksGrid({
   const cards = [
     { invariant: equationInvariant, icon: Scale, fallbackName: "Accounting Equation Balance", proofFormula: "Assets = Liabilities + Equity (Δ = 0.00)" },
     { invariant: temporalInvariant, icon: History, fallbackName: "Temporal Continuity & Rollforward", proofFormula: "Statement Anchors + 3198 Gap Calibration" },
-    { invariant: reconciliationInvariant, icon: CreditCard, fallbackName: "Reconciliation & Debt Clearance", proofFormula: "Liability Settlement Check (0 Rows To Confirm)" },
+    { invariant: reconciliationInvariant, icon: CreditCard, fallbackName: "Reconciliation & Debt Clearance", proofFormula: "Liability Settlement Check" },
     { invariant: lineageInvariant, icon: Link2, fallbackName: "Evidence Lineage & Traceability Anchors", proofFormula: "Immutable Source Document Anchoring" },
   ];
 
