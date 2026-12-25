@@ -7,8 +7,10 @@ another account. Everything else is not known.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import defaultdict, Counter
 from collections.abc import Hashable, Iterable, Mapping, Sequence
+from datetime import date
+from decimal import Decimal
 from enum import Enum
 
 from src.extraction.base.shared_days import Listing, agree, is_whole, rows_on_days_of_both, shared_events
@@ -19,6 +21,19 @@ class AnotherAccount(Enum):
 
     NEW = "new"
     NOT_KNOWN = "not_known"
+
+
+def only_owes(listing: Listing) -> bool:
+    """Whether it is the first bill of a card: nothing before, a debt after, and money on the account on no day.
+
+    A new bank account shows money before it can pay any.
+    """
+    held, moved = listing.opening, defaultdict[date, Decimal](Decimal)
+    for row in listing.rows:
+        moved[row.on] += row.amount
+    if held != 0 or listing.closing >= 0:
+        return False
+    return all((held := held + moved[on]) <= 0 for on in sorted(moved))
 
 
 def _goes_on(one: Listing, other: Listing) -> bool:

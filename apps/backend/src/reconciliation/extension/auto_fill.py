@@ -636,6 +636,7 @@ async def auto_fill_default_statement_dispositions(
                     counter_account=item.counter_account,
                     source_decision=records[-1],
                     source_type=JournalEntrySourceType.USER_CONFIRMED,
+                    to_confirm=item.accepted_id is None,
                 )
                 for item, records in zip(new_items, emitted_bundles, strict=True)
             ]

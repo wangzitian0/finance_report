@@ -201,7 +201,12 @@ class _CaseUser:
         statement_id = self.household.uploads.get(statement)
         if statement_id is None:
             return False, "the statement was never uploaded"
-        if self.household.settle(statement_id)["status"] != "parsed":
+        status = self.household.settle(statement_id)["status"]
+        if status == "approved":
+            # It is in the books already. There the page offers Delete, and the file can be uploaded again.
+            deleted, problem = self._delete(statement)
+            return self._upload(statement) if deleted else (False, problem)
+        if status != "parsed":
             return False, "the page offers Reject only while a statement is in review"
         self.given.discard(statement)
         response = self.client.post(f"/statements/{statement_id}/rejections", json={"notes": "The wrong file."})

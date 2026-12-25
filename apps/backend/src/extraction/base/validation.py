@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from itertools import takewhile
 from typing import Any
 
 from src.audit.base.promotion import STATEMENT_BALANCE_TOLERANCE as BALANCE_TOLERANCE
@@ -14,6 +15,8 @@ from src.audit.money.adopt import balance_check
 from src.extraction.base.normalization_engine import sanitize_account_last4
 
 HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD = 85
+#: In the metadata of a statement: its rows add up to the balances that the file prints, and no fact is in doubt.
+READING_PROVEN = "reading_proven"
 IN_DIRECTION_ALIASES = {"IN", "CREDIT", "CR", "DEPOSIT", "INFLOW"}
 OUT_DIRECTION_ALIASES = {"OUT", "DEBIT", "DR", "WITHDRAWAL", "WITHDRAW", "OUTFLOW", "PAYMENT"}
 BROKERAGE_MIN_PLAUSIBLE_TXNS = 2
@@ -443,7 +446,7 @@ def validate_balance_explicit(
 
 @dataclass(frozen=True)
 class ChainBreak:
-    """First running-balance discontinuity in an ordered transaction list."""
+    """The first printed balance to which the rows do not lead."""
 
     index: int
     expected_balance: Decimal
@@ -460,24 +463,30 @@ def detect_balance_chain_break(
     opening_balance: Decimal | None = None,
     tolerance: Decimal = BALANCE_TOLERANCE,
 ) -> ChainBreak | None:
-    prev_balance: Decimal | None = opening_balance
+    """Follow the rows from one printed balance to the next.
+
+    A bank may print one balance for a day of several rows. Then the rows without one count towards the next balance,
+    and a balance beside the first row of the day may already hold the rest of that day.
+    """
+    rows: list[tuple[int, Any, Decimal, Decimal | None]] = []
     for index, txn in enumerate(transactions):
-        raw_balance = txn.get("balance_after")
-        raw_amount = txn.get("amount")
-        if raw_balance is None or raw_amount is None:
+        amount = _safe_parse_decimal(txn.get("amount"))
+        if amount is not None:
+            amount, direction = normalize_amount_direction(amount, txn.get("direction"))
+            signed = amount if direction == "IN" else -amount
+            rows.append((index, txn.get("date"), signed, _safe_parse_decimal(txn.get("balance_after"))))
+    running = opening_balance
+    for place, (index, day, signed, observed) in enumerate(rows, start=1):
+        running = running + signed if running is not None else None
+        if observed is None:
             continue
-        try:
-            observed = Decimal(str(raw_balance))
-            amount = Decimal(str(raw_amount))
-        except (ValueError, TypeError, InvalidOperation):
-            continue
-        amount, direction = normalize_amount_direction(amount, txn.get("direction"))
-        signed = amount if direction == "IN" else -amount
-        if prev_balance is not None:
-            expected = prev_balance + signed
-            if abs(observed - expected) > tolerance:
-                return ChainBreak(index=index, expected_balance=expected, observed_balance=observed)
-        prev_balance = observed
+        rest_of_day = Decimal("0")
+        if running is not None and abs(observed - running) > tolerance:
+            unprinted = takewhile(lambda row, day=day: row[1] == day and row[3] is None, rows[place:])
+            rest_of_day = sum((row[2] for row in unprinted), Decimal("0"))
+            if abs(observed - running - rest_of_day) > tolerance:
+                return ChainBreak(index=index, expected_balance=running, observed_balance=observed)
+        running = observed - rest_of_day
     return None
 
 
@@ -598,7 +607,9 @@ def compute_confidence_breakdown(
         score = min(raw_score, MISSING_BALANCE_SCORE_CAP)
         capped_reason = "missing_printed_balances"
     elif balance_valid:
-        penalties = len(missing_fields) * 5 + (0 if format_valid else 15) + (0 if txn_count >= 1 else 15)
+        # An account at rest has no rows. Two readings that agree on its equal balances say so.
+        is_empty = txn_count == 0 and source_verified is not True
+        penalties = len(missing_fields) * 5 + (0 if format_valid else 15) + (15 if is_empty else 0)
         if txn_count > 500:
             penalties += 5
         score = max(0, min(100, int((combined * Decimal("100")).quantize(Decimal("1"))) - penalties))

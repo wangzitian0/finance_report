@@ -11,9 +11,13 @@ from sqlalchemy import Date, and_, cast, func, literal, or_, select, text, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money.currency import normalize_currency_code
+from src.extraction.base.account_of_history import only_owes
+from src.extraction.base.read_models import StatementSummaryView
 from src.extraction.base.result import StatementEvidenceType, StatementExtractionResult, StatementSourceType
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType
+from src.extraction.base.shared_days import Listing
 from src.extraction.extension._base import ExtractionError
+from src.extraction.extension.shared_days import listings_of
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
@@ -63,12 +67,15 @@ def is_credit_card_statement(
     opening_balance: Decimal | None = None,
     closing_balance: Decimal | None = None,
     is_credit_card: bool = False,
+    listing: Listing | None = None,
 ) -> bool:
-    """Return True when billing markers, metadata, or negative debt balance signature identifies a credit card."""
+    """Whether billing markers, metadata or balances below zero say that it is of a card. ``listing``: also a new one."""
     if is_credit_card:
         return True
     text_sample = f"{institution or ''} {filename or ''}".lower()
     if any(marker in text_sample for marker in _CREDIT_CARD_MARKERS):
+        return True
+    if listing is not None and only_owes(listing):
         return True
     return (
         opening_balance is not None
@@ -85,6 +92,7 @@ def custody_account_type_for_statement(
     opening_balance: Decimal | None = None,
     closing_balance: Decimal | None = None,
     is_credit_card: bool = False,
+    listing: Listing | None = None,
 ) -> AccountType:
     """Classify credit card statements as LIABILITY custody and depository statements as ASSET."""
     if is_credit_card_statement(
@@ -93,9 +101,27 @@ def custody_account_type_for_statement(
         opening_balance=opening_balance,
         closing_balance=closing_balance,
         is_credit_card=is_credit_card,
+        listing=listing,
     ):
         return AccountType.LIABILITY
     return AccountType.ASSET
+
+
+async def custody_account_type_of(
+    db: AsyncSession, statement: StatementSummaryView, *, filename: str | None = None
+) -> AccountType:
+    """The type of the account that a stored statement is of. Its rows are read only where the balances leave it open."""
+    opening, closing, listing = statement.opening_balance, statement.closing_balance, None
+    if opening == 0 and closing is not None and closing < 0 and statement.currency:
+        listings = (await listings_of(db, statement.user_id, [statement.id])).get(statement.id, {})
+        listing = listings.get(normalize_currency_code(statement.currency))
+    return custody_account_type_for_statement(
+        institution=statement.institution,
+        filename=filename,
+        opening_balance=opening,
+        closing_balance=closing,
+        listing=listing,
+    )
 
 
 def statement_balance_to_ledger_amount(account_type: AccountType, statement_amount: Decimal) -> Decimal:

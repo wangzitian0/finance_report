@@ -227,6 +227,17 @@ async def settle_transfers(db: AsyncSession, user_id: UUID, *, base_currency: st
     )
 
 
+async def _supersede_transfer_legs(db: AsyncSession, user_id: UUID, transaction_id: UUID, reason: str) -> None:
+    await supersede_transaction_transfer_legs(db, user_id=user_id, transaction_id=transaction_id, reason=reason)
+
+
+def compose_decision_callbacks() -> dict[str, Any]:
+    async def settle(db: AsyncSession, user_id: UUID, base_currency: str) -> None:
+        await settle_transfers(db, user_id, base_currency=base_currency)
+
+    return {"supersede_transfer_legs": _supersede_transfer_legs, "settle": settle}
+
+
 def compose_correction_callbacks() -> dict[str, Any]:
     # A correction posts a booked row again, so it does not ask again whether the row is a hand-recorded payment.
     deps = replace(
@@ -240,8 +251,6 @@ def compose_correction_callbacks() -> dict[str, Any]:
         return outcome
 
     return {
-        "supersede_transfer_legs": lambda db, uid, tid, rsn: supersede_transaction_transfer_legs(
-            db, user_id=uid, transaction_id=tid, reason=rsn
-        ),
+        "supersede_transfer_legs": _supersede_transfer_legs,
         "repost_approved_statement": repost,
     }

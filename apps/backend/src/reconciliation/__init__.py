@@ -129,6 +129,7 @@ from src.reconciliation.extension.correction_service import (
     ExactCorrectionPrior,
     get_few_shot_examples,
     lookup_exact_correction_priors,
+    decide_row,
     record_correction,
 )
 from src.reconciliation.base.category_table import CATEGORY_TABLE, CategoryDefinition
@@ -297,6 +298,7 @@ __all__ = [
     "propose_categories",
     "prune_candidates",
     "record_classification_feedback",
+    "decide_row",
     "record_correction",
     "register_orm",
     "reject_match",

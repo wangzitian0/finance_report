@@ -70,6 +70,7 @@ export function toTransactionViewModel(
     proposed_category: overrides?.proposed_category ?? fields.proposed_category ?? null,
     category: overrides?.category ?? fields.category ?? fields.proposed_category ?? null,
     raw_text: overrides?.raw_text ?? null,
+    to_confirm: fields.to_confirm ?? false,
     created_at: fields.created_at ?? synthesizedTs,
     updated_at: fields.updated_at ?? synthesizedTs,
     ...overrides,

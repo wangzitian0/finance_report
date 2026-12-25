@@ -21,9 +21,8 @@ from src.audit import (
 )
 from src.extraction import BankStatementStatus, Stage1Status, TransactionDirection
 from src.identity.extension.sql import User
-from src.ledger import AccountType
+from src.ledger import AccountType, rows_to_confirm
 from src.ledger.orm.journal import JournalEntry
-from src.platform import DomainError
 from src.request_context import RequestContext
 from src.routers import statements as statements_router
 from tests.extraction._statement_run_helpers import make_account
@@ -61,23 +60,20 @@ async def test_stage1_approve_preserves_auto_parsed_provenance(db: AsyncSession,
         direction=TransactionDirection.OUT,
     )
     await db.commit()
-    with pytest.raises(DomainError) as error:
-        await statements_router.approve_statement_stage1(
-            statement_id=statement.id, ctx=RequestContext(db, test_user.id)
-        )
+    await statements_router.approve_statement_stage1(statement_id=statement.id, ctx=RequestContext(db, test_user.id))
     await db.refresh(statement)
     entry = (
         await db.execute(
             select(JournalEntry).where(JournalEntry.user_id == test_user.id, JournalEntry.source_id == txn.id)
         )
-    ).scalar_one_or_none()
-    assert (error.value.status_code, error.value.detail, statement.status, statement.stage1_status, entry) == (
-        409,
-        "Economic review required: intent_missing",
-        BankStatementStatus.PARSED,
-        Stage1Status.PENDING_REVIEW,
-        None,
+    ).scalar_one()
+    # The person approved the statement, and nobody has named the row yet.
+    assert (statement.status, statement.stage1_status, entry.source_type) == (
+        BankStatementStatus.APPROVED,
+        Stage1Status.APPROVED,
+        JournalEntrySourceType.AUTO_PARSED,
     )
+    assert [row.row_id for row in await rows_to_confirm(db, test_user.id)] == [txn.id]
 
 
 async def test_normalize_source_type_priority_and_tiebreak() -> None:

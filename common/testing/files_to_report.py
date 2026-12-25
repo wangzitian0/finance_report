@@ -6,9 +6,9 @@ Usage::
     python -m common.testing.files_to_report --app https://report-staging.zitian.party
 
 Each case of ``data/files_to_report/`` names a public file by address and SHA-256, the pages that are
-one statement each, and the totals of the owner's own report. One user uploads every statement at once,
-presses the review page's default button on each one that waits, and reads the balance sheet and the
-income statement. The real model answers.
+one statement each, and the totals of the owner's own report. One user uploads every statement at once and
+reads the balance sheet and the income statement. Then the user presses the review page's default button on
+each statement that waits, and reads them again. The real model answers.
 
 The file and the model's answers are cached on the machine, so a second run downloads nothing and pays
 only for the requests that the code changed. Neither is committed. With ``--app`` the files go to a deployed
@@ -42,7 +42,6 @@ from common.testing.pinned_file import CACHE, fetch
 CASES = Path(__file__).parent / "data" / "files_to_report"
 MODEL_URL = "https://api.z.ai/api/coding/paas/v4"
 WAIT_SECONDS = 900
-CONFLICTS = ("duplicates", "transfer_pairs", "other_statement_matches")
 
 
 def load(name: str) -> dict[str, Any]:
@@ -75,6 +74,9 @@ class Result:
     files: dict[str, str] = field(default_factory=dict)
     pressed: Counter[str] = field(default_factory=Counter)
     totals: dict[str, Decimal] = field(default_factory=dict)
+    # The same totals before the person pressed anything, and the files that were in the books by then.
+    unpressed: dict[str, Decimal] = field(default_factory=dict)
+    by_itself: int = 0
     lines: list[tuple[str, str, Decimal]] = field(default_factory=list)
     seconds: float = 0
     model: str = "the app asked it"
@@ -115,9 +117,7 @@ class _User:
         """The page's own choices, one after another. An empty answer means the statement is approved."""
         base, pressed = f"/statements/{statement_id}", self.result.pressed
         conflicts = self.get(f"{base}/conflicts")
-        if not conflicts.get("resolved") and any(
-            conflicts.get(kind) for kind in CONFLICTS
-        ):
+        if conflicts["other_statement_matches"] and not conflicts["resolved"]:
             pressed["flagged rows are different"] += 1
             product._ok(
                 self.client.post(f"{base}/conflict-resolutions", json={}),
@@ -189,6 +189,7 @@ class _User:
 
     def read(self) -> None:
         case, result = self.result.case, self.result
+        result.lines = []
         sheet = self.get("/reports/balance-sheet", as_of_date=str(case["end"]))
         income = self.get(
             "/reports/income-statement",
@@ -262,6 +263,12 @@ def run(case: dict[str, Any], client: httpx.Client) -> Result:
         )
         uploads[name] = product._ok(response, f"uploading {name}")["id"]
     read = {name: user.settle(statement_id) for name, statement_id in uploads.items()}
+    user.read()
+    result.unpressed = dict(result.totals)
+    result.by_itself = sum(
+        statement is not None and statement["status"] == "approved"
+        for statement in read.values()
+    )
     for name, statement in read.items():
         if statement is None:
             result.files[name] = "never read"
@@ -287,20 +294,22 @@ def render(result: Result) -> str:
     lines = [
         f"### {case['title']}",
         "",
-        f"{held} of {len(result.files)} files are in the books, after {result.seconds:.0f} s.",
+        f"{held} of {len(result.files)} files are in the books, after {result.seconds:.0f} s. "
+        f"{result.by_itself} got there before the person pressed anything.",
         *(
             f"- {name}: {state}"
             for name, state in result.files.items()
             if state != "in the books"
         ),
         "",
-        "| total | owner's report | product | difference |",
-        "|---|---:|---:|---:|",
+        "| total | owner's report | product | difference | difference before any press |",
+        "|---|---:|---:|---:|---:|",
     ]
     for name, stated in case["report"].items():
         truth, booked = Decimal(stated), result.totals[name]
         lines.append(
-            f"| {name.replace('_', ' ')} | {truth:,.2f} | {booked:,.2f} | {booked - truth:,.2f} |"
+            f"| {name.replace('_', ' ')} | {truth:,.2f} | {booked:,.2f} | {booked - truth:,.2f} "
+            f"| {result.unpressed[name] - truth:,.2f} |"
         )
     lines += [
         "",

@@ -33,6 +33,8 @@ class IntentProposalOrigin(StrEnum):
     LIVE_LLM = "live_llm"
     RECONCILIATION_FACT = "reconciliation_fact"
     MANUAL_ADJUDICATION = "manual_adjudication"
+    #: Nobody is sure. The row is booked on the first pass, so that the reports are whole, and marked.
+    BEST_GUESS = "best_guess"
 
 
 class DispositionStatus(StrEnum):
@@ -310,14 +312,18 @@ class DispositionPolicy:
             )
         if proposal is None:
             return self._review(transaction, EconomicIntent.UNKNOWN, "intent_missing", mode=mode)
+        may_be_unsure = proposal.origin in (
+            IntentProposalOrigin.MANUAL_ADJUDICATION,
+            IntentProposalOrigin.BEST_GUESS,
+        )
         if (
-            proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION
+            not may_be_unsure
             and proposal.confidence is not None
             and (proposal.confidence <= Decimal("0") or proposal.confidence < self.authoritative_threshold)
         ):
             return self._review(transaction, proposal.intent, "intent_below_threshold", proposal.category, mode)
         if (
-            proposal.origin is not IntentProposalOrigin.MANUAL_ADJUDICATION
+            not may_be_unsure
             and proposal.category is not None
             and proposal.category.strip().casefold() in _GENERIC_FALLBACK_CATEGORIES
         ):

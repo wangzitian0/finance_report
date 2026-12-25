@@ -77,10 +77,10 @@ def test_the_pages_of_a_statement_give_the_same_file_each_time() -> None:
 def test_the_page_shows_the_difference_and_the_file_that_is_missing() -> None:
     result = run.Result({"title": "A club", "report": {"income": "3638.97"}})
     result.files = {"checking": "in the books", "card": "never read"}
-    result.totals = {"income": Decimal("0.67")}
+    result.totals, result.unpressed = {"income": Decimal("0.67")}, {"income": Decimal("0")}
     page = run.render(result)
     assert "1 of 2 files are in the books" in page and "- card: never read" in page
-    assert "| income | 3,638.97 | 0.67 | -3,638.30 |" in page
+    assert "| income | 3,638.97 | 0.67 | -3,638.30 | -3,638.97 |" in page
 
 
 def test_each_case_is_a_pinned_reference_and_a_report() -> None:
@@ -119,6 +119,7 @@ def test_a_pack_that_is_gone_is_reported_and_does_not_hide_the_others(
         result.totals = {
             name: Decimal(stated) for name, stated in case["report"].items()
         }
+        result.unpressed = dict(result.totals)
         return result
 
     monkeypatch.setattr(run, "deployed", answer)
@@ -126,7 +127,7 @@ def test_a_pack_that_is_gone_is_reported_and_does_not_hide_the_others(
     assert run.main(["--app", "https://app.example"]) == 1
     page = capsys.readouterr().out
     assert "No report: it is not the pinned file any more" in page
-    assert page.count("| net worth | 699,895.65 | 699,895.65 | 0.00 |") == 2
+    assert page.count("| net worth | 699,895.65 | 699,895.65 | 0.00 | 0.00 |") == 2
 
 
 def test_one_wrong_total_or_one_missing_file_is_a_wrong_report() -> None:

@@ -191,6 +191,9 @@ async def test_bad_statement_is_kept_out_of_the_books_and_a_rejected_one_is_take
 async def test_counter_account_made_during_review_posts_nothing_until_the_reviewer_confirms(
     client: AsyncClient,
 ) -> None:
+    # A user who wants to decide first has turned the setting off.
+    settings = await client.patch("/users/me/settings", json={"auto_accept_ai_suggestions": False})
+    assert settings.status_code == 200, settings.text
     bank = await _account(client, "DBS Savings", "ASSET")
     rows = [("2026-05-02", "Salary", "", "5000.00"), ("2026-05-05", "Rent", "1500.00", "")]
     statement = await _upload(

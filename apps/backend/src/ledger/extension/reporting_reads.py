@@ -27,6 +27,7 @@ from src.ledger.base.read_models import (
 )
 from src.ledger.base.vocabulary import (
     NON_CASH_ASSET_CODES,
+    TO_CONFIRM_TAG,
     AccountType,
     Direction,
     JournalEntryAuthorityState,
@@ -163,7 +164,8 @@ async def list_unclassified_accounts_that_move_money(
 
     Every asset and liability account is one. An account of a type in ``placing_categories`` is one only when it
     has a line between ``start_date`` and ``end_date`` whose category is not one of those listed for its type. A
-    line states its category only on an anchored decision. Any other account type is never one.
+    line states its category only on an anchored decision. A line that waits for a person to confirm its category
+    is asked about by itself, so it does not count. Any other account type is never one.
     """
 
     def lines_of_the_account(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
@@ -192,6 +194,7 @@ async def list_unclassified_accounts_that_move_money(
             JournalEntry.entry_date >= start_date,
             JournalEntry.entry_date <= end_date,
             func.coalesce(category, "").not_in(sorted(categories)),
+            func.coalesce(JournalLine.tags[TO_CONFIRM_TAG].astext, "") != "true",
         )
         for account_type, categories in placing_categories.items()
     ]

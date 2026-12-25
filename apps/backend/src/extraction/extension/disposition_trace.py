@@ -80,6 +80,7 @@ def _proposal_authority(proposal: IntentProposal | None) -> tuple[str, str, str,
             "deterministic",
             "product.runtime",
         ),
+        IntentProposalOrigin.BEST_GUESS: ("extraction", "CODE-ONLY", "exact", "deterministic", "product.runtime"),
         IntentProposalOrigin.MANUAL_ADJUDICATION: (
             "reconciliation",
             "CODE-ONLY",

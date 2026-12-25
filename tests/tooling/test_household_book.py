@@ -1048,7 +1048,8 @@ def test_the_form_preselects_only_an_account_that_shows_the_stated_number(
     accounts = {"items": [{**held, "currency": "SGD"}], "total": 1}
     household = _household(lambda request: httpx.Response(200, json=accounts))
 
-    assert household.preselected_account("dbs_savings", "SGD", number) == chosen
+    review = {"currency": "SGD", "account_last4": number, "custody_account_type": "ASSET"}
+    assert household.preselected_account("dbs_savings", review) == chosen
 
 
 @pytest.mark.parametrize(

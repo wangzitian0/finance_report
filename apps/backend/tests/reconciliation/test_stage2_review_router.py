@@ -149,7 +149,8 @@ async def test_stage2_queue_checks_and_resolution(db, test_user):
         ([("Transfer out", "20.00", "OUT"), ("Transfer in", "20.00", "IN")], "100.00"),
     ],
 )
-async def test_stage1_approval_blocks_unresolved_conflicts(db, test_user, txns_spec, closing):
+async def test_equal_and_opposite_rows_of_one_statement_are_all_booked(db, test_user, txns_spec, closing):
+    """The balances of the statement count each of the rows, so nobody has to say that they are real."""
     acc = await create_statement_account(db, test_user.id, f"Stage1 Conflict {uuid4().hex[:4]}")
     stmt = build_statement(test_user.id, f"hash_{uuid4().hex[:8]}", 90)
     stmt.status, stmt.stage1_status, stmt.account_id, stmt.opening_balance, stmt.closing_balance = (
@@ -164,14 +165,10 @@ async def test_stage1_approval_blocks_unresolved_conflicts(db, test_user, txns_s
     for desc, amt, dir_ in txns_spec:
         await add_txn(db, stmt, txn_date=date(2025, 1, 15), description=desc, amount=Decimal(amt), direction=dir_)
     await db.commit()
-    with pytest.raises(DomainError) as exc:
-        await statements_router.approve_statement_stage1(
-            statement_id=stmt.id, request=Stage1ApprovalRequest(notes=None), ctx=RequestContext(db, test_user.id)
-        )
-    assert (
-        exc.value.status_code == status.HTTP_400_BAD_REQUEST
-        and "unresolved duplicate or transfer-pair" in exc.value.detail
+    approved = await statements_router.approve_statement_stage1(
+        statement_id=stmt.id, request=Stage1ApprovalRequest(notes=None), ctx=RequestContext(db, test_user.id)
     )
+    assert (approved.status, approved.journal_entries_created) == (BankStatementStatus.APPROVED, len(txns_spec))
 
 
 async def test_conflict_confirmation_has_no_action_field_and_needs_no_body(client, db, test_user):
@@ -216,9 +213,6 @@ async def test_resolve_conflicts_and_reject_reset(db, test_user):
     )
     await db.commit()
 
-    with pytest.raises(DomainError) as exc_blk:
-        await statements_router.approve_statement_stage1(statement_id=stmt.id, request=Stage1ApprovalRequest(), ctx=ctx)
-    assert exc_blk.value.status_code == status.HTTP_400_BAD_REQUEST
     assert (
         await statements_router.resolve_review_conflicts(
             statement_id=stmt.id, request=ResolveConflictsRequest(), ctx=ctx

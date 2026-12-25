@@ -143,7 +143,7 @@ function mockMM(matches = true) {
 }
 
 const VALID_BAL = { opening_balance: "1000.00", closing_balance: "1500.00", calculated_closing: "1500.00", opening_delta: "0.00", closing_delta: "0.00", opening_match: true, closing_match: true, validated_at: "2026-01-31T00:00:00Z" };
-const EMPTY_CONFLICTS = { duplicates: [], transfer_pairs: [], resolved: true };
+const EMPTY_CONFLICTS = { other_statement_matches: [], resolved: true };
 const EMPTY_XFER = { pending_count: 0, pending_total: "0.00", currency: "SGD", oldest_pending_date: null };
 const acctList = (...pairs: [string, string][]) => ({ items: pairs.map(([id, name]) => ({ id, name, type: "ASSET", currency: "SGD", is_active: true })), total: pairs.length });
 
@@ -256,8 +256,7 @@ const REV_STMT = mkStmt({
   balance_validation_result: REV_BAL, pdf_url: null, transactions: [mkTxn({ id: "txn-1", txn_date: "2024-01-03", description: "Salary", reference: "REF-1", amount: 20, direction: "IN", balance_after: 120, status: "draft" })],
 });
 const REV_CONFLICTS = {
-  duplicates: [{ id: "t1", txn_date: "2025-01-15", description: "Duplicate deposit", amount: "20.00", direction: "IN" }],
-  transfer_pairs: [{ id: "t2", txn_date: "2025-01-16", description: "Transfer to savings", amount: "20.00", direction: "OUT" }],
+  other_statement_matches: [{ statement_id: "s9", account_name: "DBS From PDF", matched_rows: 3, total_rows: 3 }],
 };
 export async function approveStmt() { fireEvent.click(await fBtn("Approve")); clk("Approve", await dlg("Approve Statement")); }
 const S2_BATCH_CASES = [["accept", /Approve Selected/i, { approved_count: 1, rejected_count: 0, journal_entries_reconciled: 1 }], ["reject", "Reject", { approved_count: 0, rejected_count: 1, journal_entries_reconciled: 0 }]] as const;
@@ -386,8 +385,8 @@ const RUN_TBL = {
   invKeys: [["statement-runs", "s1"], ["statement-review"]], att2Kw: ["interest", "FX fee"], att1Has: ["System · Upload", "Failed", "Error: extraction_error", "No hints"], att2Has: ["Attempt 2", "User · Rerun", "Succeeded"],
 };
 const REV_TBL = {
-  confTitle: "Confirm missing source facts", confDlg: "Approve Statement", rejDlg: "Reject Statement", conflictsDlg: "Review possible duplicates",
-  conflictTypes: ["Duplicate Candidates", "Transfer Pair Candidates"], mismatchHas: ["Prior Gap (3198)", "Closing Mismatch", "Prior Δ: 120.00", "Closing Δ: 5.00"],
+  confTitle: "Confirm missing source facts", confDlg: "Approve Statement", rejDlg: "Reject Statement", conflictsDlg: "Same rows on another account",
+  conflictTypes: ["DBS From PDF", "Open that statement"], mismatchHas: ["Prior Gap (3198)", "Closing Mismatch", "Prior Δ: 120.00", "Closing Δ: 5.00"],
   gapHas: ["Prior Gap (3198)", /Unexplained Statement Gap Equity \(3198\)/i], econMsg: "Economic classification needs review before entries can be posted.",
   unratedMsg: "Transaction classifications need review", wb: "statement-side-by-side-workbench",
 };
@@ -469,9 +468,9 @@ export function revMocks(api: ApiMock) {
       mockStmtApi(api, { stmt: REV.stmt, rev: () => (ok ? REV.confirmed : REV.missing), extra: (op) => (op === OP.ACCTS ? Promise.resolve(REV.cashAccts) : op === OP.CONFIRM ? ((ok = true), done(), Promise.resolve({ id: "review-1" })) : undefined) });
       return posted;
     },
-    inlineAcc: (institution?: string) => {
+    inlineAcc: (institution?: string, type = "ASSET") => {
       let created = false, body: unknown = null; const acc = { id: "acc-1", name: "DBS account", currency: "SGD" };
-      const of = (stmt: object) => (institution ? { ...stmt, institution } : stmt);
+      const of = (stmt: object) => ({ ...stmt, ...(institution ? { institution } : {}), custody_account_type: type });
       mockStmtApi(api, { stmt: of(REV.stmt), rev: of(REV.noEnvStmt), extra: (op, req) => (op === OP.ACCTS ? Promise.resolve({ items: created ? [acc] : [] }) : op === OP.ACCT_POST ? ((created = true), (body = req?.body), Promise.resolve(acc)) : undefined) });
       return () => body;
     },

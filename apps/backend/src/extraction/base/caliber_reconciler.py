@@ -66,8 +66,6 @@ class CaliberReconciliationVerdict:
     chain_break_index: int | None
     discrepancy_pages: tuple[int, ...]
     review_reasons: tuple[str, ...]
-    #: Pages whose checkpoint row count two row reads outvoted: enough to bind the account, never to auto-approve.
-    outvoted_count_pages: tuple[int, ...] = ()
 
     @property
     def should_retry_full_extraction(self) -> bool:
@@ -774,7 +772,6 @@ def reconcile_caliber_observations(
         chain_break_index=chain_break_index,
         discrepancy_pages=deduped_pages,
         review_reasons=deduped_reasons,
-        outvoted_count_pages=tuple(outvoted),
     )
 
 

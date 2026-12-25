@@ -21,12 +21,12 @@ const STEPS: { key: FlowStep; label: string; href: string }[] = [
   { key: "reports", label: "Reports", href: "/reports" },
 ];
 const NEXT_HINT: Record<FlowStep, string> = {
-  upload: "Next: once we parse your statement, review and approve it.",
+  upload: "Next: we read your statement and your reports update. We ask only about what we are not sure of.",
   review: "Next: approve to post entries — your reports update automatically.",
   reports: "You're all set. Open any amount to trace it back to its source.",
 };
 
-export function FlowStepBanner({ current }: { current: FlowStep }) {
+export function FlowStepBanner({ current, toConfirm = 0 }: { current: FlowStep; toConfirm?: number }) {
   const currentIndex = STEPS.findIndex((s) => s.key === current);
   return (
     <nav aria-label="Upload to reports progress" className="card flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -47,7 +47,9 @@ export function FlowStepBanner({ current }: { current: FlowStep }) {
           );
         })}
       </ol>
-      <p className="text-xs text-muted">{NEXT_HINT[current]}</p>
+      <p className="text-xs text-muted">
+        {toConfirm > 0 ? `In your reports. ${countLabel(toConfirm, "transaction")} below still to confirm.` : NEXT_HINT[current]}
+      </p>
     </nav>
   );
 }

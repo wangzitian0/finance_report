@@ -65,6 +65,7 @@ from src.ledger.extension.read_ports import (
     list_journal_entry_owners_by_ids,
     list_legacy_unproven_statement_source_ids,
     list_non_void_anchored_source_ids,
+    rows_to_confirm,
     voided_answers_of_a_person,
     list_non_void_entry_ids_for_transaction,
     list_non_void_processing_entry_ids,
@@ -77,7 +78,7 @@ from src.ledger.extension.read_ports import (
     posted_journal_entry_ids_subquery,
     posted_statement_source_ids_subquery,
 )
-from src.ledger.base.vocabulary import NAMED_BY_TAG
+from src.ledger.base.vocabulary import NAMED_BY_TAG, TO_CONFIRM_TAG
 from src.ledger.extension.processing import (
     DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
     FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
@@ -222,6 +223,7 @@ __all__ = [
     "list_journal_entry_owners_by_ids",
     "list_legacy_unproven_statement_source_ids",
     "list_non_void_anchored_source_ids",
+    "rows_to_confirm",
     "voided_answers_of_a_person",
     "list_non_void_entry_ids_for_transaction",
     "list_non_void_processing_entry_ids",
@@ -236,6 +238,7 @@ __all__ = [
     "DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE",
     "FX_TRANSFER_SETTLEMENT_EVENT_TYPE",
     "NAMED_BY_TAG",
+    "TO_CONFIRM_TAG",
     "TRANSFER_OPENING_EVENT_TYPE",
     "TRANSFER_SETTLEMENT_EVENT_TYPE",
     "post_entry",

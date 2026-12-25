@@ -234,11 +234,14 @@ async def test_two_guessed_sides_meet_in_any_currency(
     assert await _in_transit(client) == Decimal("0.00")
 
 
-@pytest.mark.parametrize("a_person_accepts", [True, False])
+@pytest.mark.parametrize("a_person", ["accepts-the-suggestion", "confirms-the-booked-row", "does-nothing"])
 async def test_only_a_person_who_accepts_a_guess_makes_it_a_transfer(
-    client: AsyncClient, db: AsyncSession, monkeypatch, a_person_accepts: bool
+    client: AsyncClient, db: AsyncSession, monkeypatch, a_person: str
 ) -> None:
-    """The statement waits for a person, because the model cannot place the cheque. Auto-Fill takes what is left."""
+    """The model is not sure of the wire. A person who decides before anything posts has turned the setting off."""
+    if a_person == "accepts-the-suggestion":
+        waits = await client.patch("/users/me/settings", json={"auto_accept_ai_suggestions": False})
+        assert waits.status_code == 200, waits.text
     answers = {
         "WIRE": ("TRANSFER", 60),
         "CHEQUE": ("OTHER_EXPENSE", 30),
@@ -262,9 +265,9 @@ async def test_only_a_person_who_accepts_a_guess_makes_it_a_transfer(
     rows = [("2026-03-20", "WIRE", "70.00", ""), ("2026-03-21", "CHEQUE", "1.00", "")]
     export = _bank_csv(*MARCH, "1000.00", "929.00", rows)
     statement = await _upload(client, "dbs.csv", export, "DBS", account_id=dbs)
-    if a_person_accepts:
-        review = await _get(client, f"/statements/{statement}/review")
-        [wire] = [row for row in review["transactions"] if row["description"] == "WIRE"]
+    review = await _get(client, f"/statements/{statement}/review")
+    [wire] = [row for row in review["transactions"] if row["description"] == "WIRE"]
+    if a_person == "accepts-the-suggestion":
         suggestion = await db.scalar(
             select(TransactionClassification.id).where(TransactionClassification.atomic_txn_id == UUID(wire["id"]))
         )
@@ -273,7 +276,13 @@ async def test_only_a_person_who_accepts_a_guess_makes_it_a_transfer(
         )
         assert accepted.status_code == 201, accepted.text
     await _approve_if_waiting(client, statement)
-    spent, on_its_way = ("3.00", "70.00") if a_person_accepts else ("73.00", "0.00")
+    if a_person == "confirms-the-booked-row":
+        assert review["status"] == "approved"
+        confirmed = await client.post(
+            "/statements/corrections", json={"transaction_id": wire["id"], "corrected_category": "TRANSFER"}
+        )
+        assert confirmed.status_code == 201, confirmed.text
+    spent, on_its_way = ("73.00", "0.00") if a_person == "does-nothing" else ("3.00", "70.00")
     assert await _flows(client) == _money("0.00", spent, f"-{spent}")
     assert await _in_transit(client) == Decimal(on_its_way)
 

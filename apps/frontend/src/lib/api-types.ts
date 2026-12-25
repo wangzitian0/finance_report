@@ -332,6 +332,7 @@ export interface components {
       reference?: string | null;
       source_row?: number | null;
       statement_id?: string | null;
+      to_confirm: boolean;
       txn_date: string;
       updated_at: string;
     };
@@ -1671,22 +1672,13 @@ export interface components {
       expected_source_result_digest?: string | null;
       note?: string | null;
     };
-    ReviewConflictCandidate: {
-      amount: string;
-      description: string;
-      direction: string;
-      id: string;
-      txn_date: string;
-    };
     ReviewConflictsResolveResponse: {
       resolved: boolean;
       resolved_at?: string | null;
     };
     ReviewConflictsResponse: {
-      duplicates?: _S["ReviewConflictCandidate"][];
       other_statement_matches?: _S["OtherStatementMatchResponse"][];
       resolved: boolean;
-      transfer_pairs?: _S["ReviewConflictCandidate"][];
     };
     ReviewedDispositionLegRequest: {
       account_id: string;
@@ -1798,6 +1790,7 @@ export interface components {
       confidence_score: number | null;
       created_at: string;
       currency: string | null;
+      custody_account_type: "ASSET" | "LIABILITY";
       file_path: string;
       id: string;
       institution: string | null;

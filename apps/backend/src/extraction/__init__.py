@@ -308,7 +308,6 @@ from src.extraction.extension.statement_validation import (
     acquire_user_statement_approval_lock,
     conflict_resolution_is_current,
     find_other_account_statement_matches,
-    find_statement_review_conflicts,
     other_account_matches_not_confirmed,
     pending_stage1_review_filter,
     resolve_statement_conflicts,
@@ -524,7 +523,6 @@ __all__ = [
     "extraction_trace_policy_registry",
     "fail_run",
     "find_other_account_statement_matches",
-    "find_statement_review_conflicts",
     "finish_run",
     "approved_periods_by_account",
     "get_account_statement_coverage",
@@ -580,7 +578,7 @@ __all__ = [
     "resolve_custody_account_id",
     "resolve_custody_account_id_for_transaction",
     "resolve_custody_accounts_for_transactions",
-    "custody_account_type_for_statement",
+    "custody_account_type_of",
     "get_or_create_custody_account",
     "register_statement_source",
     "resolve_ingest_currency",
@@ -618,7 +616,7 @@ __all__ = [
 
 from src.extraction.extension.custody_binding import (
     coverage_bank_custody_account_ids,
-    custody_account_type_for_statement,
+    custody_account_type_of,
     extraction_account_deletion_blocker,
     get_or_create_custody_account,
     is_bank_custody_source,

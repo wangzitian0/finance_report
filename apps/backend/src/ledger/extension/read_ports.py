@@ -25,6 +25,7 @@ from src.ledger.base.read_models import (
 from src.ledger.base.vocabulary import (
     NAMED_BY_TAG,
     NON_CASH_ASSET_CODES,
+    TO_CONFIRM_TAG,
     AccountType,
     JournalEntryAuthorityState,
     JournalEntryStatus,
@@ -434,6 +435,38 @@ async def voided_answers_of_a_person(
         if named and row not in live:
             answers[row] = VoidedAnswer(entry.id, entry.created_at, tuple(named))
     return answers
+
+
+@dataclass(frozen=True, slots=True)
+class RowToConfirm:
+    """A statement row that is in the books with a category that nobody is sure of."""
+
+    row_id: UUID
+    description: str
+    amount: Decimal
+    currency: str
+
+
+async def rows_to_confirm(
+    db: AsyncSession, user_id: UUID, *, as_of_date: date | None = None, row_ids: Collection[UUID] | None = None
+) -> list[RowToConfirm]:
+    """The largest first. A correction posts a new entry without the mark, so the row leaves this list by itself."""
+    stmt = (
+        select(JournalEntry.source_id, JournalEntry.memo, JournalLine.amount, JournalLine.currency)
+        .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+        .where(
+            JournalEntry.user_id == user_id,
+            JournalEntry.source_id.is_not(None),
+            active_journal_entry_filter(JournalEntry),
+            JournalLine.tags[TO_CONFIRM_TAG].astext == "true",
+        )
+        .order_by(JournalLine.amount.desc(), JournalEntry.entry_date, JournalEntry.id)
+    )
+    if as_of_date is not None:
+        stmt = stmt.where(JournalEntry.entry_date <= as_of_date)
+    if row_ids is not None:
+        stmt = stmt.where(JournalEntry.source_id.in_(row_ids))
+    return [RowToConfirm(*row) for row in await db.execute(stmt)]
 
 
 async def list_legacy_unproven_statement_source_ids(

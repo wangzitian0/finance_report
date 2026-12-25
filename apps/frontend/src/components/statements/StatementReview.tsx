@@ -17,7 +17,7 @@ import { formatCategoryLabel, getCategoriesForDirection } from "@/lib/extraction
 import { confidenceLabel, institutionLabel, statementDisplayTitle } from "@/lib/statusLabels";
 import { DetailDialog } from "@/components/ui/Overlay";
 import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageSquareText, Check } from "lucide-react";
 import { apiOperation, apiOperationDownload } from "@/lib/api";
 import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
@@ -29,7 +29,8 @@ import { PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
  * review modal (#2647). The tier wins over the coarse confidence. A row with neither is "Not
  * rated": it is not shown as low.
  */
-export function RowConfidenceBadge({ txn }: { txn: Pick<BankStatementTransaction, "confidence_tier" | "confidence"> }) {
+export function RowConfidenceBadge({ txn }: { txn: Pick<BankStatementTransaction, "confidence_tier" | "confidence" | "to_confirm"> }) {
+  if (txn.to_confirm) return <span className="badge badge-warning" title="In the reports as general income or spending until you name it">To confirm</span>;
   if (txn.confidence_tier) return <ConfidenceBadge tier={txn.confidence_tier} />;
   if (txn.confidence) {
     const variant = txn.confidence === "high" ? "badge-success" : txn.confidence === "medium" ? "badge-warning" : "badge-error";
@@ -224,7 +225,7 @@ export function ReviewActionBar({ onApprove, onReject, actionLoading, balanceVal
   const blockedByBalance = !isParsing && !blockedByReview && !balanceValid;
   const isBlocked = isParsing || blockedByReview || blockedByBalance;
   const reason = isParsing ? "Approve is paused — extraction is in progress."
-    : blockedByConflicts ? "Approve is paused — we found possible duplicates, transfer pairs, or equal rows on another account. Review them before approving."
+    : blockedByConflicts ? "Approve is paused — an approved statement of another account holds the same rows. Look at them before approving."
     : blockedByReview ? (approvalBlockedReason || "Approve is paused until the required review is complete.")
     : blockedByBalance ? "Approve is paused — this statement's closing balance doesn't match its transactions. Re-parsing usually fixes this." : "";
   return (
@@ -236,7 +237,7 @@ export function ReviewActionBar({ onApprove, onReject, actionLoading, balanceVal
       {isBlocked && (
         <div role="status" className="flex w-full flex-col gap-2 rounded-md border border-[var(--warning)]/30 bg-[var(--warning-muted)] p-3 text-sm sm:max-w-sm">
           <p className="text-[var(--foreground)]">{reason}</p>
-          {blockedByConflicts && onResolveConflicts && <button type="button" onClick={onResolveConflicts} className="btn-secondary btn-sm self-start">Review possible duplicates</button>}
+          {blockedByConflicts && onResolveConflicts && <button type="button" onClick={onResolveConflicts} className="btn-secondary btn-sm self-start">See the same rows</button>}
           {blockedByBalance && onReparse && <button type="button" onClick={onReparse} disabled={reparsePending} className="btn-secondary btn-sm self-start disabled:opacity-50">{reparsePending ? "Re-parsing…" : "Re-parse statement"}</button>}
         </div>
       )}
@@ -244,53 +245,23 @@ export function ReviewActionBar({ onApprove, onReject, actionLoading, balanceVal
   );
 }
 
-type ConflictCandidate = { id: string; description: string; txn_date: string; amount: MoneyValue };
 type OtherStatementMatch = { statement_id: string; account_name: string; matched_rows: number; total_rows: number };
 
-/**
- * Lists the Stage-1 candidates of one statement and offers one confirmation for all of them (#2958).
- * The confirmation links no rows: transfer pairs come from reconciliation.
- * A match with an approved statement of another account (#2917) is listed first: the reviewer confirms that this is a different account.
- */
-export function ConflictResolutionDialog({ isOpen, onClose, duplicateCandidates, transferPairCandidates, otherStatementMatches = [], onResolve, isResolving = false }: {
-  isOpen: boolean; onClose: () => void; duplicateCandidates: ConflictCandidate[]; transferPairCandidates: ConflictCandidate[]; otherStatementMatches?: OtherStatementMatch[]; onResolve?: () => void; isResolving?: boolean;
+/** Lists the approved statements of other accounts that hold these rows (#2917). The reviewer says that this is a different account. */
+export function ConflictResolutionDialog({ isOpen, onClose, otherStatementMatches, onResolve, isResolving = false }: {
+  isOpen: boolean; onClose: () => void; otherStatementMatches: OtherStatementMatch[]; onResolve?: () => void; isResolving?: boolean;
 }) {
-  const empty = duplicateCandidates.length === 0 && transferPairCandidates.length === 0 && otherStatementMatches.length === 0;
-  const rows = (kind: string, candidates: ConflictCandidate[]) => (
-    <div className="space-y-2">{candidates.map((c, i) => (
-      <div key={`${kind}-${c.id}-${i}`} className="p-3 border border-[var(--border)] rounded bg-[var(--background-muted)]/30 text-sm"><div className="font-medium">{c.description}</div><div className="text-xs text-muted">{c.txn_date} • {c.amount}</div></div>
-    ))}</div>
-  );
+  const empty = otherStatementMatches.length === 0;
   return (
-    <DetailDialog isOpen={isOpen} onClose={onClose} title="Review possible duplicates" maxWidth="max-w-2xl">
+    <DetailDialog isOpen={isOpen} onClose={onClose} title="Same rows on another account" maxWidth="max-w-2xl">
       {empty ? (
-        <div className="text-center py-8 text-muted"><p>No conflicts detected for this statement.</p></div>
+        <div className="text-center py-8 text-muted"><p>No other account holds the rows of this statement.</p></div>
       ) : (
-        <div className="space-y-6">
-          {otherStatementMatches.length > 0 && (
-            <div>
-              <h3 className="text-sm font-medium mb-2 flex items-center gap-2"><span className="w-2 h-2 bg-[var(--error)] rounded-full" />Same rows on another account</h3>
-              <div className="space-y-2">{otherStatementMatches.map((m) => (
-                <div key={m.statement_id} className="p-3 border border-[var(--border)] rounded bg-[var(--background-muted)]/30 text-sm">
-                  {m.matched_rows} of {m.total_rows} rows equal an approved statement of <span className="font-medium">{m.account_name}</span>. If this is the same account, reject this statement. <Link href={`/statements/${m.statement_id}`} className="underline">Open that statement</Link>
-                </div>
-              ))}</div>
-            </div>
-          )}
-          {duplicateCandidates.length > 0 && (
-            <div>
-              <h3 className="text-sm font-medium mb-2 flex items-center gap-2"><span className="w-2 h-2 bg-[var(--warning)] rounded-full" />Duplicate Candidates</h3>
-              {rows("duplicate", duplicateCandidates)}
-            </div>
-          )}
-          {transferPairCandidates.length > 0 && (
-            <div>
-              <h3 className="text-sm font-medium mb-2 flex items-center gap-2"><span className="w-2 h-2 bg-[var(--accent)] rounded-full" />Transfer Pair Candidates</h3>
-              {rows("transfer", transferPairCandidates)}
-            </div>
-          )}
-          <p className="text-xs text-muted">This confirmation links no rows. Transfer pairs are matched in reconciliation.</p>
-        </div>
+        <div className="space-y-2">{otherStatementMatches.map((m) => (
+          <div key={m.statement_id} className="p-3 border border-[var(--border)] rounded bg-[var(--background-muted)]/30 text-sm">
+            {m.matched_rows} of {m.total_rows} rows equal an approved statement of <span className="font-medium">{m.account_name}</span>. If this is the same account, reject this statement. <Link href={`/statements/${m.statement_id}`} className="underline">Open that statement</Link>
+          </div>
+        ))}</div>
       )}
       <div className="mt-6 flex justify-end gap-2 border-t border-[var(--border)] pt-4">
         <button type="button" onClick={onClose} className="btn-secondary">Close</button>
@@ -397,16 +368,16 @@ export function confidenceRank(txn: Pick<Transaction, "confidence_tier" | "confi
 export interface OrderedStatementRow<T> {
   txn: T;
   sourceRow: number;
-  /** True for a low-confidence row: it is above the other rows. */
+  /** True for a row to confirm and for a low-confidence row: it is above the other rows. */
   pinned: boolean;
 }
 
 /**
- * The low-confidence rows on top, in source-row order, then every other row in source-row order (#2647, #2679).
- * Only a low row moves. An unrated row is not low.
+ * The rows to confirm and the low-confidence rows on top, in source-row order, then every other row in source-row
+ * order (#2647, #2679). No other row moves. An unrated row is not low.
  */
 export function pinLowConfidenceRows<
-  T extends Pick<Transaction, "confidence_tier" | "confidence"> & { source_row?: number | null },
+  T extends Pick<Transaction, "confidence_tier" | "confidence"> & { to_confirm?: boolean; source_row?: number | null },
 >(
   rows: readonly T[],
 ): OrderedStatementRow<T>[] {
@@ -417,7 +388,7 @@ export function pinLowConfidenceRows<
       return {
         txn,
         sourceRow,
-        pinned: confidenceRank(txn) === 0,
+        pinned: txn.to_confirm === true || confidenceRank(txn) === 0,
         originalIndex: index,
       };
     })
@@ -439,7 +410,8 @@ function DateRowNumber({ row, total }: { row: OrderedStatementRow<Transaction>; 
 
 export function TransactionTable({ transactions, currency, onSelectTransaction, statementStatus }: { transactions: Transaction[]; currency: string; onSelectTransaction?: (txn: Transaction) => void; statementStatus?: string }) {
   const rows = pinLowConfidenceRows(transactions ?? []);
-  const lowCount = rows.filter((row) => row.pinned).length;
+  const toConfirmCount = rows.filter(({ txn }) => txn.to_confirm).length;
+  const lowCount = rows.filter(({ txn, pinned }) => pinned && !txn.to_confirm).length;
   const renderStatus = (txn: Transaction) => <StatusBadge status={statementStatus === "approved" ? "matched" : (txn.status ?? "pending")} variants={{ pending: "warning", matched: "success", unmatched: "error" }} />;
   const renderConf = (txn: Transaction) => <RowConfidenceBadge txn={txn} />;
   return (
@@ -447,6 +419,7 @@ export function TransactionTable({ transactions, currency, onSelectTransaction, 
       <div className="card-header flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h3 className="text-sm font-medium">Transactions</h3>
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          {toConfirmCount > 0 && <span data-testid="to-confirm-count" className="badge badge-warning">{`${toConfirmCount} to confirm · shown first`}</span>}
           {lowCount > 0 && <span data-testid="low-confidence-count" className="badge badge-error">{`${lowCount} low confidence · shown first`}</span>}
           {/* The other rows keep the source-document order (#2679). */}
           <span className="text-muted">{rows.length > 0 ? `${rows.length} total · in statement order` : "0 total"}</span>
@@ -534,6 +507,12 @@ export function BrokerageImportResultBanner({ importResult }: { importResult: Br
   );
 }
 
+/** The categories that pay a debt, and the intent that books such a row on the account that a person names. */
+const DEBT_INTENTS: Partial<Record<string, "card_repayment" | "loan_principal">> = {
+  CARD_REPAYMENT: "card_repayment",
+  LOAN_PRINCIPAL: "loan_principal",
+};
+
 export interface LowConfidenceReviewModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -547,9 +526,20 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [category, setCategory] = useState("");
+  const [debtAccountId, setDebtAccountId] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const categorySelectRef = useRef<HTMLSelectElement>(null);
+  const rowCurrency = transaction?.currency || currency;
+  const debtIntent = DEBT_INTENTS[category];
+  const { data: debtAccounts = [] } = useQuery({
+    queryKey: ["accounts", "debts", rowCurrency],
+    queryFn: async () => {
+      const { items } = await apiOperation("list_accounts_accounts_get", { query: { is_active: true, account_type: "LIABILITY", limit: 500 } });
+      return items.filter((account) => account.currency === rowCurrency);
+    },
+    enabled: isOpen && debtIntent !== undefined,
+  });
 
   useEffect(() => {
     if (isOpen && transaction) {
@@ -557,6 +547,7 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
       const available = getCategoriesForDirection(transaction.direction);
       const matched = available.find((opt) => opt.value === initialCat.toUpperCase() || opt.label.toLowerCase() === initialCat.toLowerCase());
       setCategory(matched ? matched.value : initialCat);
+      setDebtAccountId("");
       setError(null);
       setSaving(false);
       setTimeout(() => categorySelectRef.current?.focus(), 50);
@@ -567,7 +558,7 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
 
   const availableCategories = getCategoriesForDirection(transaction.direction);
   const isPositive = transaction.direction === "IN";
-  const displayCurrency = transaction.currency || currency;
+  const displayCurrency = rowCurrency;
   const chatPrompt = `Please analyze this transaction: '${transaction.description}', amount: ${transaction.amount} ${displayCurrency} (${isPositive ? "Income" : "Expense"}) on ${transaction.txn_date}. What is the recommended accounting category and should it be considered a personal or business expense?`;
 
   const handleSave = async (e?: React.FormEvent | React.MouseEvent) => {
@@ -578,7 +569,14 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
     setSaving(true);
     setError(null);
     try {
-      await apiOperation("create_correction_statements_corrections_post", { body: { transaction_id: transaction.id, corrected_category: trimmed } });
+      if (debtIntent && debtAccountId) {
+        await apiOperation("submit_unmatched_reviewed_disposition_reconciliation_unmatched__txn_id__reviewed_dispositions_post", {
+          path: { txn_id: transaction.id },
+          body: { intent: debtIntent, counter_account_id: debtAccountId, rationale: "Statement review" },
+        });
+      } else {
+        await apiOperation("create_correction_statements_corrections_post", { body: { transaction_id: transaction.id, corrected_category: trimmed } });
+      }
       void invalidateLedgerDerivedQueries(queryClient);
       showToast(`Category updated to "${formatCategoryLabel(trimmed)}"`, "success");
       onSuccess?.();
@@ -622,6 +620,15 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
           </select>
           {error && <p role="alert" className="mt-1 text-xs text-[var(--error)]">{error}</p>}
         </div>
+        {debtIntent && debtAccounts.length > 0 && (
+          <div>
+            <label htmlFor="debt-account-input" className="block text-xs font-semibold uppercase text-muted mb-1.5">{debtIntent === "card_repayment" ? "Which card (optional)" : "Which loan (optional)"}</label>
+            <select id="debt-account-input" className="input w-full text-sm" value={debtAccountId} onChange={(e) => { setDebtAccountId(e.target.value); setError(null); }} disabled={saving}>
+              <option value="">Find it from my other statements</option>
+              {debtAccounts.map((account) => (<option key={account.id} value={account.id}>{account.name}</option>))}
+            </select>
+          </div>
+        )}
         <div>
           <p className="text-xs text-muted mb-1.5">Suggested categories:</p>
           <div className="flex flex-wrap gap-1.5">

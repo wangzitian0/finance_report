@@ -94,6 +94,8 @@ _CONFIDENCE_TIER_RANK: dict[str, int] = {
 
 #: On the lines of an entry whose other side a person chose. The whole book does not name such a row again.
 NAMED_BY_TAG = "named_by"
+#: On the counter line of an entry whose category nobody is sure of: the best guess of the first pass.
+TO_CONFIRM_TAG = "to_confirm"
 
 
 def worst_confidence_tier(tiers: Iterable[str | None], *, default: str | None = None) -> str | None:

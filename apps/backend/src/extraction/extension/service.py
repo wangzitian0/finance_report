@@ -65,6 +65,7 @@ from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentT
 from src.extraction.base.types import DocumentSource, ExtractedTransactionRow, RunHints
 from src.extraction.base.validation import (
     HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD,
+    READING_PROVEN,
     UNVERIFIED_SOURCE_SCORE_CAP,
     AccountExtractionSlice,
     DuplicateCurrencyError,
@@ -512,13 +513,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 filename=display_filename,
                 institution=final_institution,
             )
-            custody_account_type = custody_account_type_for_statement(
-                institution=final_institution,
-                filename=display_filename,
-                opening_balance=opening_balance_dec,
-                closing_balance=closing_balance_dec,
-                is_credit_card=is_credit_card_doc,
-            )
             sanitized_account_last4 = sanitize_account_last4(extracted.get("account_last4"))
             statement = StatementSummary(
                 user_id=user_id,
@@ -579,6 +573,14 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 and (caliber_verdict is None or caliber_verdict.agreed)
             )
             listing = self._listing_of_reading(statement, extracted, raw_statement_currency)
+            custody_account_type = custody_account_type_for_statement(
+                institution=final_institution,
+                filename=display_filename,
+                opening_balance=opening_balance_dec,
+                closing_balance=closing_balance_dec,
+                is_credit_card=is_credit_card_doc,
+                listing=None if is_brokerage_payload else listing,
+            )
             account_id, sanitized_account_last4, bank_allocation = await self._resolve_bank_account_binding(
                 db=db,
                 user_id=user_id,
@@ -693,19 +695,19 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
 
             confidence = breakdown.score
+            reading_proven = (
+                not is_position_snapshot
+                and effective_balance_valid
+                and within_doc_collapse == 0
+                and not csv_balance_missing
+                and not source_fact_gaps
+                and source_review_reason is None
+                and confidence >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
+            )
+            # No row is approved without an account. A proven reading gets one when it posts.
             status = (
                 BankStatementStatus.APPROVED
-                if (
-                    not is_position_snapshot
-                    and effective_balance_valid
-                    and within_doc_collapse == 0
-                    and not csv_balance_missing
-                    and not source_fact_gaps
-                    and source_review_reason is None
-                    and not (caliber_verdict is not None and caliber_verdict.outvoted_count_pages)
-                    and confidence >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
-                    and account_id is not None
-                )
+                if reading_proven and account_id is not None
                 else BankStatementStatus.PARSED
             )
 
@@ -713,7 +715,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 None if (not balance_evaluable and per_currency_invalid_note is None) else is_valid
             )
 
-            if not transactions and not brokerage_positions:
+            if not transactions and not brokerage_positions and not reading_proven:
                 statement.validation_error = (
                     "Document appears to contain no transactions or holdings in recognizable format."
                 )
@@ -780,6 +782,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             result_metadata: dict[str, Any] = {
                 "is_brokerage": bool(is_brokerage_payload),
                 "result_id": str(extraction_result.result_id),
+                READING_PROVEN: reading_proven,
             }
             if caliber_verdict is not None:
                 result_metadata["caliber_reconciliation"] = caliber_verdict.to_metadata_dict()

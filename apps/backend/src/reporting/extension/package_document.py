@@ -34,7 +34,10 @@ from src.extraction import (
     coverage_bank_custody_account_ids,
     current_statement_disposition_policy_snapshot,
     extraction_trace_policy_registry,
+    find_statement_for_document_ids,
+    get_owned_atomic_transaction,
     list_atomic_positions_for_user,
+    list_atomic_txn_source_document_ids,
     list_statement_contributions,
     statement_disposition_policy_for_user,
 )
@@ -47,6 +50,7 @@ from src.ledger import (
     list_cash_eligible_asset_account_ids,
     list_unclassified_accounts_that_move_money,
     list_journal_contributions,
+    rows_to_confirm,
 )
 from src.portfolio import build_investment_performance_report_schedule
 from src.pricing import (
@@ -475,6 +479,29 @@ def _classification_blockers(unclassified_accounts: list[str]) -> list[PersonalR
             label="Unclassified accounts",
             count=len(unclassified_accounts),
             href="/settings?tab=accounts",
+        )
+    ]
+
+
+async def _rows_to_confirm_blockers(
+    db: AsyncSession, user_id: UUID, as_of_date: date
+) -> list[PersonalReportPackageReadinessBlocker]:
+    """The amounts are in the reports already. A person can say whether their categories are right."""
+    rows = await rows_to_confirm(db, user_id, as_of_date=as_of_date)
+    if not rows:
+        return []
+    names = [f"{row.description} ({row.amount:.2f} {row.currency})" for row in rows]
+    largest = await get_owned_atomic_transaction(db, rows[0].row_id, user_id)
+    documents = await list_atomic_txn_source_document_ids(db, largest) if largest is not None else []
+    statement = await find_statement_for_document_ids(db, user_id, documents)
+    return [
+        _blocker(
+            "transactions_to_confirm",
+            "These transactions are in the reports under the best guess of their category. "
+            f"Confirm or change it on their statement: {_named(names)}.",
+            label="Transactions to confirm",
+            count=len(rows),
+            href=f"/statements/{statement.id}" if statement is not None else "/upload",
         )
     ]
 
@@ -1020,7 +1047,8 @@ class PackageAssembler:
                     has_nonzero_3198_gap=has_nonzero_3198_gap,
                 )
                 + classification_blockers
-                + asset_type_blockers,
+                + asset_type_blockers
+                + await _rows_to_confirm_blockers(db, user_id, as_of_date),
             )
             return _PackageEvaluation(
                 contributions=contributions,

@@ -5,6 +5,7 @@ The test board shows that user case as red. The change that fixes it removes the
 Every journey also gets the books check of ``conftest.py``.
 """
 
+from collections.abc import Collection
 from decimal import Decimal
 
 import pytest
@@ -45,9 +46,14 @@ def model_names_rows(monkeypatch: pytest.MonkeyPatch):
     """The model places every row, and is sure of it unless the call says else. Call with ``{description: category}``."""
     monkeypatch.setattr(settings, "enable_ai_classification", True)
 
-    def answer(categories: dict[str, str], *, confidence: int = 95) -> None:
+    def answer(categories: dict[str, str | None], *, confidence: int = 95, unsure_of: Collection[str] = ()) -> None:
         async def proposals(rows, _policy):
-            return [CategoryProposal(category=categories[row.description], confidence=confidence) for row in rows]
+            return [
+                CategoryProposal(category=category, confidence=30 if row.description in unsure_of else confidence)
+                if (category := categories[row.description])
+                else None
+                for row in rows
+            ]
 
         monkeypatch.setattr(transaction_classification, "propose_categories", proposals)
 
@@ -78,15 +84,6 @@ async def _flows(client: AsyncClient) -> tuple[Decimal, Decimal, Decimal]:
 
 
 @pytest.mark.uc("UC-11")
-@pytest.mark.known_invariant_gap(
-    "no_posted_entry: the journey posted no entry, so no invariant was exercised",
-    reason="Nothing is posted until a person gives the statement an account",
-)
-@pytest.mark.xfail(
-    strict=True,
-    raises=WrongBooks,
-    reason="A first upload that names no account shows an empty report until a person acts",
-)
 async def test_a_first_upload_shows_a_report_without_a_click(client: AsyncClient, model_names_rows) -> None:
     model_names_rows({"GROCER": "GROCERIES", "RENT": "HOUSING"})
     export = _bank_csv(

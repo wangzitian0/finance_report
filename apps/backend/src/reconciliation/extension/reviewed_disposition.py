@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -27,7 +27,7 @@ from src.extraction import (
     assign_statement_account,
     build_disposition_trace_records,
     create_entry_from_txn,
-    custody_account_type_for_statement,
+    custody_account_type_of,
     emit_disposition_trace_records,
     find_statement_by_uploaded_doc_ids,
     get_or_create_custody_account,
@@ -131,18 +131,13 @@ async def ensure_statement_cash_account(
             # A brokerage statement that is mapped to its securities account. Its cash goes to a cash account.
             if not statement.account_last4:
                 institution = f"{institution} Cash"
-    custody_account_type = custody_account_type_for_statement(
-        institution=statement.institution,
-        opening_balance=statement.opening_balance,
-        closing_balance=statement.closing_balance,
-    )
     bank_account = await get_or_create_custody_account(
         db,
         user_id=user_id,
         institution=institution,
         account_last4=statement.account_last4,
         currency=(statement.currency or fallback_currency or "SGD").strip().upper(),
-        account_type=custody_account_type,
+        account_type=await custody_account_type_of(db, statement),
         description=f"Created from reviewed disposition on statement {statement.id}",
     )
     await assign_statement_account(db, statement, bank_account.id)
@@ -238,11 +233,13 @@ async def submit_reviewed_disposition(
     command: ReviewedDispositionCommand | ReviewedSplitCommand,
     dependencies: ReviewedDispositionDependencies,
     base_currency: str | None = None,
+    make_room: Callable[[], Awaitable[None]] | None = None,
 ) -> JournalEntryLike:
     """Append one reviewed causal decision and post its single source entry.
 
     The counter side is one account, or the legs of a split. A row whose entry was voided can be decided again,
-    with the same answer or another one.
+    with the same answer or another one. ``make_room`` voids what the books have for the row; without it, a row that
+    has an entry is refused.
 
     Follows the global lock order: StatementSummary -> AtomicTransaction ->
     ReconciliationMatch -> Account (FOR KEY SHARE on Account so concurrent
@@ -256,16 +253,17 @@ async def submit_reviewed_disposition(
     # Rejected history remains evidence, but cannot block an explicit new human
     # decision. Only a current non-rejected match owns the active review workflow.
     matched_result = await db.execute(
-        select(ReconciliationMatch.id)
+        select(ReconciliationMatch.status)
         .where(
             ReconciliationMatch.atomic_txn_id == txn.id,
             ReconciliationMatch.status.notin_((ReconciliationStatus.REJECTED, ReconciliationStatus.SUPERSEDED)),
             ReconciliationMatch.superseded_by_id.is_(None),
         )
-        .limit(1)
         .with_for_update()
     )
-    if matched_result.scalar_one_or_none() is not None:
+    # A suggestion that nobody has answered holds an entry that may be of another row.
+    current = set(matched_result.scalars())
+    if ReconciliationStatus.PENDING_REVIEW in current or (current and make_room is None):
         raise ReviewedDispositionError("Transaction already has a reconciliation match")
 
     command_digest = _command_digest(command)
@@ -337,17 +335,20 @@ async def submit_reviewed_disposition(
         if manual_observation is not None:
             existing_entry = await _find_existing_entry(db, user_id=user_id, transaction_id=txn.id)
             if existing_entry is not None:
-                if manual_observation.evidence_manifest_digest != candidate_record.evidence_manifest_digest:
+                if manual_observation.evidence_manifest_digest == candidate_record.evidence_manifest_digest:
+                    return existing_entry
+                if make_room is None:
                     raise ReviewedDispositionError(
                         "Reviewed disposition is incompatible with the already-recorded decision"
                     )
-                return existing_entry
-            if await _find_legacy_source_entry(db, user_id=user_id, transaction_id=txn.id):
+            elif await _find_legacy_source_entry(db, user_id=user_id, transaction_id=txn.id):
                 raise ReviewedDispositionError(
                     "A legacy unanchored source journal entry must be corrected or voided before review"
                 )
             # The entry of the recorded decision was voided. This is a new decision, and it supersedes the old one.
 
+    if make_room is not None:
+        await make_room()
     if await _find_existing_entry(db, user_id=user_id, transaction_id=txn.id):
         raise ReviewedDispositionError("A source journal entry already exists; reconcile that entry instead")
     if await _find_legacy_source_entry(db, user_id=user_id, transaction_id=txn.id):

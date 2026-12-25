@@ -24,6 +24,7 @@ from src.extraction import (
     rows_on_several_statements,
 )
 from src.ledger import (
+    JournalEntryLike,
     JournalEntryStatus,
     get_owned_account_or_none,
     is_taken_back_as_a_repeat,
@@ -37,6 +38,12 @@ from src.platform import ResourceNotFoundError
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus
 from src.reconciliation.base.errors import SharedEntryCorrectionError
 from src.reconciliation.base.types import ReconciliationStatus
+from src.reconciliation.extension.reviewed_disposition import (
+    ReviewedDispositionCommand,
+    ReviewedDispositionDependencies,
+    ReviewedSplitCommand,
+    submit_reviewed_disposition,
+)
 from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses
 from src.reconciliation.orm.ai_feedback import AiFeedback
 from src.reconciliation.orm.classification import TransactionClassification
@@ -99,6 +106,71 @@ async def _refuse_to_void_more_than_the_row(db: AsyncSession, *, user_id: UUID, 
             "accounts, or it also records something else, such as a row of another statement. Void the entry in the "
             "journal, then decide this transaction again."
         )
+
+
+async def _void_the_entries_of_a_row(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transaction_id: UUID,
+    reason: str,
+    supersede_transfer_legs: Callable[[AsyncSession, UUID, UUID, str], Awaitable[None]] | None,
+) -> None:
+    """Take what the books have for a row out of them, so that the row can be booked as a person says."""
+    voided_ids: list[UUID] = []
+    for entry_id in await list_non_void_entry_ids_for_transaction(db, user_id=user_id, transaction_id=transaction_id):
+        await void_journal_entry(db, entry_id, reason=reason, user_id=user_id, allow_reconciled=True)
+        voided_ids.append(entry_id)
+    if voided_ids:
+        await void_linked_fx_settlement_entries(db, user_id=user_id, voided_entry_ids=voided_ids, reason=reason)
+    if supersede_transfer_legs is not None:
+        await supersede_transfer_legs(db, user_id, transaction_id, reason)
+
+
+async def decide_row(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    transaction_id: UUID,
+    command: ReviewedDispositionCommand | ReviewedSplitCommand,
+    dependencies: ReviewedDispositionDependencies,
+    base_currency: str,
+    supersede_transfer_legs: Callable[[AsyncSession, UUID, UUID, str], Awaitable[None]],
+    settle: Callable[[AsyncSession, UUID, str], Awaitable[None]],
+) -> JournalEntryLike:
+    """Book a row to the account, or the accounts, that a person names.
+
+    A row of an approved statement is in the books already. What the person says takes the place of that entry, under
+    the same limits as a corrected category.
+    """
+    txn = await get_owned_atomic_transaction(db, transaction_id, user_id)
+    if txn is None:
+        raise ResourceNotFoundError("Transaction not found")
+    statement = await _resolve_statement_for_transaction(db, user_id=user_id, txn=txn, for_update=True)
+
+    async def take_the_booked_entry_out() -> None:
+        await _refuse_to_void_more_than_the_row(db, user_id=user_id, transaction_id=transaction_id)
+        await _void_the_entries_of_a_row(
+            db,
+            user_id=user_id,
+            transaction_id=transaction_id,
+            reason="A person named the other side",
+            supersede_transfer_legs=supersede_transfer_legs,
+        )
+
+    is_booked = statement is not None and statement.status == BankStatementStatus.APPROVED
+    entry = await submit_reviewed_disposition(
+        db,
+        transaction_id=transaction_id,
+        user_id=user_id,
+        command=command,
+        dependencies=dependencies,
+        base_currency=base_currency,
+        make_room=take_the_booked_entry_out if is_booked else None,
+    )
+    await settle(db, user_id, base_currency)
+    await _refuse_a_category_that_the_books_took_back(db, user_id=user_id, transaction_id=transaction_id)
+    return entry
 
 
 async def _is_taken_back(db: AsyncSession, *, user_id: UUID, transaction_id: UUID) -> bool | None:
@@ -206,35 +278,13 @@ async def record_correction(
 
     # Reclassify posted entry / supersede transfer legs and repost if statement is approved (#2423)
     if statement is not None and statement.status == BankStatementStatus.APPROVED:
-        voided_ids: list[UUID] = []
-        for existing_entry_id in await list_non_void_entry_ids_for_transaction(
-            db, user_id=user_id, transaction_id=txn.id
-        ):
-            await void_journal_entry(
-                db,
-                existing_entry_id,
-                reason=f"Category corrected to {corrected_category}",
-                user_id=user_id,
-                allow_reconciled=True,
-            )
-            voided_ids.append(existing_entry_id)
-
-        if voided_ids:
-            await void_linked_fx_settlement_entries(
-                db,
-                user_id=user_id,
-                voided_entry_ids=voided_ids,
-                reason=f"Category corrected to {corrected_category}",
-            )
-
-        if supersede_transfer_legs is not None:
-            await supersede_transfer_legs(
-                db,
-                user_id,
-                txn.id,
-                f"Category corrected to {corrected_category}",
-            )
-
+        await _void_the_entries_of_a_row(
+            db,
+            user_id=user_id,
+            transaction_id=txn.id,
+            reason=f"Category corrected to {corrected_category}",
+            supersede_transfer_legs=supersede_transfer_legs,
+        )
         if repost_approved_statement is not None:
             await repost_approved_statement(db, statement, user_id, [txn])
         await _refuse_a_category_that_the_books_took_back(db, user_id=user_id, transaction_id=txn.id)

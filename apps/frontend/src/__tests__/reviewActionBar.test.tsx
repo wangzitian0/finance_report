@@ -37,18 +37,18 @@ describe("ReviewActionBar in-place unblock", () => {
     render(
       <ReviewActionBar
         {...baseProps}
-        approvalBlockedReason="Review the possible duplicates before approval"
+        approvalBlockedReason="Look at the same rows on another account before approval"
         onResolveConflicts={onResolveConflicts}
       />,
     );
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(
       screen.getByText(
-        /possible duplicates, transfer pairs, or equal rows on another account/i,
+        /an approved statement of another account holds the same rows/i,
       ),
     ).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: /Review possible duplicates/i }),
+      screen.getByRole("button", { name: /See the same rows/i }),
     );
     expect(onResolveConflicts).toHaveBeenCalledTimes(1);
   });
