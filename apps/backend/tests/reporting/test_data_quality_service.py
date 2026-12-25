@@ -217,6 +217,7 @@ async def test_compute_personal_data_quality_ledger_entries_without_statements_i
     assert any(a.action_type == "UPLOAD_STATEMENT" for a in res_no_stmt.action_items)
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     ("stats", "expected_score", "expected_delta", "action_id", "action_url", "title_substr"),
     [

@@ -224,6 +224,7 @@ async def test_uncategorized_history_archiving_and_category_rounding(db, test_us
     assert await snap() == before
 
 
+@pytest.mark.old_path
 async def test_persisted_package_integrity(db, test_user, monkeypatch) -> None:
     bank, _, _ = await seed_ready_package_state(db, test_user.id, monkeypatch, opening_date=date(2025, 12, 31))
     await find_transfer_pairs(db, test_user.id, currency="SGD", description_scorer=score_description)

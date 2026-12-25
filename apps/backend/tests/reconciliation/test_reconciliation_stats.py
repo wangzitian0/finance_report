@@ -37,6 +37,8 @@ from tests.factories import (
 )
 from tests.statement_ingestion import posting_dependencies
 
+pytestmark = pytest.mark.old_path  # matching of rows with entries
+
 
 async def test_get_reconciliation_stats_dedup_distribution_and_unmatched_alignment(db, test_user) -> None:
     assert (RECONCILIATION_AUTO_ACCEPT_SCORE, RECONCILIATION_REVIEW_SCORE) == (85, 60)

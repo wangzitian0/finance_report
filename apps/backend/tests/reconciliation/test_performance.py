@@ -49,6 +49,7 @@ def _entry(db: AsyncSession, uid, debit_acc, credit_acc, amt: Decimal, d: date, 
     return e
 
 
+@pytest.mark.old_path
 async def test_high_confidence_matches_and_parallel_matching(db: AsyncSession, test_user):
     uid = test_user.id
     bank, income = (

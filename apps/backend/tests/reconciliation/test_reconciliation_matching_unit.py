@@ -71,6 +71,8 @@ from tests.factories import AccountFactory, StatementSummaryFactory, UploadedDoc
 from tests.ledger._ledger_helpers import create_valid_posted_entry
 from tests.reconciliation._reconciliation_audit_harness import _find_normal_candidates
 
+pytestmark = pytest.mark.old_path  # matching of rows with entries
+
 
 def _atomic_txn(*, owner_id: UUID, **kw) -> AtomicTransaction:
     kw.setdefault("currency", "SGD")

@@ -295,6 +295,7 @@ def _position(user_id: UUID, snapshot_date: date, asset_type: AssetType | None) 
     )
 
 
+@pytest.mark.old_path
 async def test_a_statement_position_without_an_asset_type_keeps_the_package_untrusted(
     client, db: AsyncSession, test_user, monkeypatch
 ) -> None:
