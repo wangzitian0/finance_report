@@ -1502,28 +1502,29 @@ def test_voiding_picks_the_live_entry_of_the_row() -> None:
     assert voided == ["/journal-entries/live/voidings"]
 
 
-def test_a_correction_names_the_transaction_of_the_row() -> None:
+def test_a_correction_is_said_about_the_payer_of_the_row() -> None:
     dinner = next(r for r in LEDGER.rows if r.event == "dinner-02")
-    posted: list[dict[str, str]] = []
+    said: list[dict[str, str]] = []
 
     def product(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            posted.append(json.loads(request.read()))
-            return httpx.Response(201, json={})
+        if request.method == "PUT":
+            said.append(json.loads(request.read()))
+            return httpx.Response(200, json={})
         row = {
-            "id": "txn-7",
-            "txn_date": dinner.day.isoformat(),
-            "description": dinner.text,
-            "amount": str(-dinner.amount),
+            "on": dinner.day.isoformat(),
+            "text": dinner.text,
+            "amount": str(abs(dinner.amount)),
+            "money_in": dinner.amount > 0,
+            "payer": "the payer",
         }
-        return httpx.Response(200, json={"status": "approved", "transactions": [row]})
+        return httpx.Response(200, json={"items": [row]})
 
     household = _household(product)
     household.uploads["uob-credit-card-2026-02"] = "s"
     action = truth.Action(truth.CORRECT_CATEGORY, event="dinner-02", category="TRAVEL")
 
     assert household.act(action).done
-    assert posted == [{"transaction_id": "txn-7", "corrected_category": "TRAVEL"}]
+    assert said == [{"about": "the payer", "category": "TRAVEL"}]
 
 
 @pytest.mark.parametrize(

@@ -1304,12 +1304,10 @@ async def test_ai_provider_connectivity_uses_direct_http_without_browser(
 
 def test_ai_off_settings_cover_every_ai_flag_of_the_backend() -> None:
     """A new AI flag must also be off for deterministic E2E users (finance_report#3454)."""
-    from dataclasses import fields
-
-    from src.extraction.base.ai_settings import AiSettingsDefaults
+    from src.identity.base.types.user import UserAiSettingsResponse
     from tests.e2e._journey_helpers import AI_OFF_SETTINGS
 
-    assert set(AI_OFF_SETTINGS) == {f.name for f in fields(AiSettingsDefaults)}
+    assert set(AI_OFF_SETTINGS) == set(UserAiSettingsResponse.model_fields)
     assert set(AI_OFF_SETTINGS.values()) == {False}
 
 
