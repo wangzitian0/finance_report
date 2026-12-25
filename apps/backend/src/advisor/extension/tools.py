@@ -196,7 +196,7 @@ async def get_statements_overview(
     status: str | None = None,
     limit: int = 20,
 ) -> str:
-    """Read uploaded bank/brokerage statement summaries and review statuses owned by the user."""
+    """Read uploaded bank/brokerage statement summaries and their statuses owned by the user."""
     deps = ctx.deps
     try:
         async with _open_read_db(deps) as db:

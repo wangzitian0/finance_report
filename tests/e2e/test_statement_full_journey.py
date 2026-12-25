@@ -67,8 +67,9 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
 
     await page.goto(get_url(f"/statements/{statement_id}"))
     await expect(page).to_have_url(re.compile("/statements/[^/]+$"), timeout=15000)
-    await expect(page.get_by_role("heading", name="Transactions", exact=True)).to_be_visible(timeout=10000)
-    await expect(page.locator("table tbody tr").first).to_be_visible(timeout=10000)
+    await expect(page.get_by_role("region", name="Transactions").get_by_role("listitem").first).to_be_visible(
+        timeout=10000
+    )
     await expect(page.locator("span.badge", has_text="In the books")).to_be_visible(timeout=15000)
 
     await page.goto(get_url("/upload"))

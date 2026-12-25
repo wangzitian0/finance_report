@@ -300,7 +300,7 @@ async def test_active_workflow_session_concurrency_and_reactivation(db, db_engin
     assert (reactivated.id, reactivated.status, reactivated.summary) == (
         rows[0].id,
         WorkflowSessionStatus.ACTIVE,
-        "Current upload, processing, review, and report-readiness work.",
+        "Current upload, processing and report-readiness work.",
     )
 
 

@@ -255,13 +255,13 @@ PERSONAL_REPORT_PACKAGE_NOTES: dict = {
         ),
         _note(
             "source-confidence-review",
-            "Source Confidence and Review",
+            "Sources of the totals",
             "book",
             "trusted_or_reviewed_source_state",
             "reviewed_journal_and_statement_links",
             ["balance_sheet", "income_statement", "cash_flow"],
-            "Report totals add up the posted journal entries of approved statements and of entries typed by hand; "
-            "a statement that waits for review is outside the trusted totals.",
+            "Report totals add up the posted journal entries of the files in the books and of entries typed by hand; "
+            "a file that is not in the books is outside them.",
         ),
         _note(
             "restricted-asset-treatment",
@@ -400,8 +400,8 @@ PERSONAL_REPORT_PACKAGE_TRACEABILITY: dict = {
             "overlapping_statement_period",
             "Overlapping statement period",
             ["income_statement", "cash_flow"],
-            "review_required_before_trusted_total",
-            "Surface overlapping bank statement periods and keep affected totals out of trusted proof until reviewed.",
+            "disclose_overlapping_period",
+            "Surface overlapping bank statement periods.",
         ),
     ],
 }

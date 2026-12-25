@@ -213,7 +213,7 @@ async def list_statement_coverage(
         DEFAULT_STALE_AFTER_DAYS,
         ge=1,
         le=366,
-        description="Number of days after latest confirmed source date before an account is stale",
+        description="Number of days after latest source date before an account is stale",
     ),
 ) -> AccountCoverageListResponse:
     """List statement coverage status for active accounts."""

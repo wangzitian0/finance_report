@@ -15,7 +15,7 @@ from tests.reporting._report_fixtures import make_entry, seed_accounts
     ("delta", "drafts", "multi", "expected_bal", "expected_cat", "action_contains", "action_excludes"),
     [
         (Decimal("0.00"), 0, False, True, EquationDiagnosticCategory.BALANCED, None, None),
-        (Decimal("-150.00"), 2, False, False, EquationDiagnosticCategory.UNPOSTED_DRAFT, "pending statement", None),
+        (Decimal("-150.00"), 2, False, False, EquationDiagnosticCategory.UNPOSTED_DRAFT, "not in the books", None),
         (
             Decimal("0.04"),
             0,

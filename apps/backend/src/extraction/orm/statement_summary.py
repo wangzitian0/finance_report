@@ -1,9 +1,9 @@
-"""DWD conform: the confirmed statement envelope.
+"""DWD conform: the statement envelope.
 
 A ``StatementSummary`` is the durable, mutable conform record that binds an
 uploaded statement document (ODS ``UploadedDocument``) to its custody account
-(DIM ``accounts``) and carries the confirmed statement envelope — period,
-opening/closing balances, institution, and review state.
+(DIM ``accounts``) and carries the statement envelope — period,
+opening/closing balances, institution, and status.
 
 Together with ``UploadedDocument`` (the raw file) and ``AtomicTransaction`` (the
 per-transaction DWD facts), this completes the decomposition and retirement
@@ -110,7 +110,7 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         comment="Sub-account partition key within a consolidated document (empty for primary/single-account)",
     )
 
-    # DIM conform: custody account the statement belongs to (set at confirm).
+    # DIM conform: custody account the statement belongs to.
     account_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("accounts.id", ondelete="SET NULL"),
@@ -121,7 +121,7 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
     account_by_person: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
 
     # Statement envelope (source facts).
-    # NULL when the source states no institution; the reviewer states it in the envelope confirmation (#3167).
+    # NULL when the source states no institution (#3167).
     institution: Mapped[str | None] = mapped_column(String(100), nullable=True)
     account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
@@ -137,7 +137,7 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
     # check runs per currency (open + ΣIN − ΣOUT ≈ close), never summing across them.
     currency_balances: Mapped[list | None] = mapped_column(JSONB, nullable=True, default=None)
 
-    # Review / confirmation state.
+    # Where the file stands. The stage1_* columns below are unused since a file has no approval step.
     status: Mapped[BankStatementStatus] = mapped_column(
         SQLEnum(
             BankStatementStatus,

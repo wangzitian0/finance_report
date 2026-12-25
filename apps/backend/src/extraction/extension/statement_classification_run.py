@@ -1,7 +1,7 @@
 """Execute a classify run: put a proven file into the books and ask what its payers are.
 
 The final transaction of an extract run creates the `classify` run (`statement_parsing.py`); the same task claims it
-here. While it is active the approve answers 409. The file is put into the books first. Then the model is asked what
+here. While it is active, setting the account answers 409. The file is put into the books first. Then the model is asked what
 the payers are, and the books are worked out again. The run stays active until the asking ends. The model call has no
 session. A timeout, an error or the reaper fails the run.
 """

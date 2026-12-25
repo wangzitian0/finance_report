@@ -387,7 +387,7 @@ export function TemporalTimelineGrid({ timeline }: { timeline: MonthContinuityBu
                   </Link>
                 ) : isPending ? (
                   <Link href="/upload" className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline">
-                    Review <ArrowUpRight className="h-3 w-3" />
+                    Open <ArrowUpRight className="h-3 w-3" />
                   </Link>
                 ) : bucket.net_movement !== null && bucket.net_movement !== undefined ? (
                   <span className="font-mono text-muted">Net: {Number(bucket.net_movement) >= 0 ? "+" : ""}{bucket.net_movement}</span>

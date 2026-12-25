@@ -47,8 +47,7 @@ def diagnose_equation_imbalance(
             primary_category=EquationDiagnosticCategory.UNPOSTED_DRAFT,
             confidence=0.95,
             suggested_action=(
-                f"Review and approve or reject pending statement(s) ({unposted_draft_count} pending) "
-                "before generating final balance sheet."
+                f"{unposted_draft_count} file(s) are not in the books. Each says why on its page."
             ),
             details={"pending_count": unposted_draft_count},
         )

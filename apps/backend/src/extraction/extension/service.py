@@ -699,7 +699,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                         kind="caliber_discrepancy", institution_class=institution_class
                     )
                     caliber_reason = "; ".join(caliber_verdict.review_reasons) or (
-                        "Multi-caliber reconciliation disagreement requires human review"
+                        "Two independent readings of the file disagree"
                     )
                     source_review_reason = (
                         f"{source_review_reason}; {caliber_reason}" if source_review_reason else caliber_reason
@@ -1062,7 +1062,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
         if parsed_date is None:
             raise ExtractionError(
                 "Transaction date could not be parsed. No partial transaction set was imported; "
-                "retry extraction or review the original source."
+                "run the extraction again or compare with the original file."
             )
 
         try:

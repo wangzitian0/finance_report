@@ -419,7 +419,7 @@ async def compute_personal_data_quality(
         lineage_detail = "Upload source statements to anchor ledger transactions to immutable evidence."
     elif caliber_disagreed_count > 0 and unlinked_count == 0:
         lineage_summary = f"{caliber_disagreed_count} statement(s) have disagreed extraction calibers"
-        lineage_detail = "Review statement figures where independent extraction calibers disagreed."
+        lineage_detail = "Two independent readings of a file disagreed. Compare its rows with the file."
     else:
         lineage_summary = f"{unlinked_count} statement(s) missing immutable source file link"
         lineage_detail = "Re-upload missing original document to anchor report evidence."

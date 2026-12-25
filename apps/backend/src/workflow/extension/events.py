@@ -210,7 +210,7 @@ async def get_or_create_active_workflow_session(db: AsyncSession, *, user_id: UU
     session_defaults = {
         "status": WorkflowSessionStatus.ACTIVE,
         "title": "Upload-to-report session",
-        "summary": "Current upload, processing, review, and report-readiness work.",
+        "summary": "Current upload, processing and report-readiness work.",
     }
     inserted_id = (
         await db.execute(
@@ -871,7 +871,7 @@ def _merge_projection_in_memory(
             id=_deterministic_session_id(user_id),
             status=WorkflowSessionStatus.ACTIVE,
             title="Upload-to-report session",
-            summary="Current upload, processing, review, and report-readiness work.",
+            summary="Current upload, processing and report-readiness work.",
             started_at=now,
             last_event_at=None,
             source_count=0,

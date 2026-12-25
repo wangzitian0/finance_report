@@ -31,7 +31,6 @@ export const ANALYTICS_EVENTS = {
   UPLOAD_SUCCEEDED: "upload_succeeded",
   /** A statement upload failed. */
   UPLOAD_FAILED: "upload_failed",
-  /** A Stage-1 source review was approved. */
   /** A report / report package was generated. */
   REPORT_GENERATED: "report_generated",
 } as const;

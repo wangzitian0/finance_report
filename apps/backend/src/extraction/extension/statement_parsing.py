@@ -312,7 +312,7 @@ async def route_brokerage_for_review_if_present(
     payload: dict[str, Any] | None,
     request_id: str | None = None,
 ) -> None:
-    """Route detected brokerage statement to Stage-1 review without importing positions (#1408)."""
+    """Route detected brokerage statement to the holdings of its file (#1408)."""
     if not looks_like_brokerage_payload(payload, filename=filename, institution=institution or summary.institution):
         return
 
@@ -475,7 +475,7 @@ async def handle_parse_failure(
     error_type: str | None = None,
     diagnostics: dict[str, Any] | None = None,
 ) -> None:
-    """Roll back failed parse session, fail the run of the job, and persist REJECTED or PENDING_REVIEW state.
+    """Roll back failed parse session, fail the run of the job, and persist the rejected state.
 
     A run that is no longer active, for example one that the reaper failed, changes nothing.
     """
@@ -536,7 +536,7 @@ async def handle_parse_failure(
                 logger.warning("statement.run.fail_stale", run_id=str(job.run_id), statement_id=str(statement_id))
                 return
         if refreshed.status is not BankStatementStatus.PARSING:
-            # The parse no longer owns the statement, for example after an approval. The run ends as failed, and
+            # The parse no longer owns the statement, for example after it went into the books. The run ends as failed, and
             # the status, the error and the ledger stay as they are.
             await db.commit()
             logger.warning(

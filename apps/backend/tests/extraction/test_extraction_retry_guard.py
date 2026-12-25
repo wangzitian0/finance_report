@@ -147,7 +147,7 @@ async def test_extraction_later_pass_bug_ends_the_loop_with_its_error(error):
 
 async def test_extraction_retry_guard_cases():
     first = _bank("12.50")
-    res1, m1 = await _run([first, ValueError("Multiple accounts in one extraction require separate source review")])
+    res1, m1 = await _run([first, ValueError("Multiple accounts in one file are not read as one")])
     with pytest.raises(ValueError, match="Duplicate currency"):
         await _run(
             [ValueError("Duplicate currency in balances: EUR"), ValueError("Duplicate currency in balances: EUR")]
