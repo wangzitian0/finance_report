@@ -103,7 +103,6 @@ async def test_collection_get_endpoints_push_limit_offset_to_sql(client: AsyncCl
         "/accounts?limit=2&offset=1",
         "/journal-entries?limit=2&offset=1",
         "/statements?limit=2&offset=1",
-        "/statements/pending-review?limit=2&offset=1",
         "/reports/package/snapshots?limit=2&offset=1",
         "/pricing/manual-valuations?limit=2&offset=1",
         "/chat/history?limit=2&offset=1",
@@ -168,15 +167,11 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
         "/journal-entries/{entry_id}/post": "/journal-entries/{entry_id}/postings",
         "/journal-entries/{entry_id}/void": "/journal-entries/{entry_id}/voidings",
         "/statements/upload": "/statements",
-        "/statements/{statement_id}/review/approve": "/statements/{statement_id}/approvals",
-        "/statements/{statement_id}/review/reject": "/statements/{statement_id}/rejections",
-        "/statements/{statement_id}/review/envelope": "/statements/{statement_id}/review-envelopes",
         "/portfolio/prices/update": "/pricing/price-overrides",
         "/reports/package/generate": "/reports/package/snapshots",
         "/reports/export": "/reports/exports",
         "/reports/package/snapshots/{snapshot_id}/export": "/reports/package/snapshots/{snapshot_id}/exports",
         "/chat/session/{session_id}": "/chat/sessions/{session_id}",
-        "/statements/{statement_id}/conflicts/resolve": "/statements/{statement_id}/conflict-resolutions",
     }
     mock_only = (
         "/reports/trend",
@@ -188,6 +183,13 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
         "/statements/{statement_id}/approve",
         "/statements/{statement_id}/reject",
         "/reports/package/annual-archive",
+        "/statements/pending-review",
+        "/statements/{statement_id}/review",
+        "/statements/{statement_id}/approvals",
+        "/statements/{statement_id}/rejections",
+        "/statements/{statement_id}/review-envelopes",
+        "/statements/{statement_id}/conflicts",
+        "/statements/{statement_id}/conflict-resolutions",
     )
     retired_ops = (
         ("get", "/users"),
@@ -210,15 +212,11 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
         ("post", "/statements/batch-reject-matches"),
         ("post", "/portfolio/brokerage-imports"),
     )
-    required = (
-        ("get", "/statements/{statement_id}/conflicts"),
-        ("post", "/statements/{statement_id}/conflict-resolutions"),
-    )
+    required = (("patch", "/statements/{statement_id}"),)
     assert all(old not in paths and new in paths for old, new in renamed.items())
     assert (
         not any(p in paths for p in mock_only)
         and not any(p.startswith(("/classifications", "/reconciliation", "/statements/corrections")) for p in paths)
-        and {"/statements/{statement_id}/approvals", "/statements/{statement_id}/rejections"} <= set(paths)
     )
     assert not [f"{m} {p}" for m, p in retired_ops if m in paths.get(p, {})] and all(
         m in paths.get(p, {}) for m, p in required

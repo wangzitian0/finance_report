@@ -344,17 +344,11 @@ async def test_the_retry_route_and_its_request_schema_are_gone(client, db, test_
     )
 
 
-@pytest.mark.parametrize(
-    ("action", "payload", "race_status"),
-    [
-        ("runs", {}, BankStatementStatus.RETIRED),
-        ("rejections", {"notes": "check again"}, BankStatementStatus.RETIRED),
-    ],
-)
 async def test_status_change_after_initial_read_gives_409_and_no_write(
-    client, db, monkeypatch, storage_stub, test_user, action, payload, race_status
+    client, db, monkeypatch, storage_stub, test_user
 ):
     statement = await _statement(db, test_user)
+    race_status = BankStatementStatus.RETIRED
     values = {"status": race_status}
     jobs = _capture_dispatch(monkeypatch)
     maker, original = create_session_maker_from_db(db), statement_pipeline.resolve_uploaded_document
@@ -368,24 +362,11 @@ async def test_status_change_after_initial_read_gives_409_and_no_write(
         return await original(*args, **kwargs)
 
     monkeypatch.setattr("src.routers.statements._resolve_uploaded_document", resolve_after_race)
-    assert (await client.post(f"/statements/{statement.id}/{action}", json=payload)).status_code == 409
+    assert (await client.post(f"/statements/{statement.id}/runs", json={})).status_code == 409
     row = await db.scalar(
         select(StatementSummary).where(StatementSummary.id == statement.id).execution_options(populate_existing=True)
     )
     assert row.status is race_status and await _runs(db, statement.id) == [] and jobs == []
-
-
-@pytest.mark.parametrize(("filename", "expected_note"), [("bank.csv", None), ("bank.pdf", "check the dates")])
-async def test_reject_records_hints_only_for_prompt_file_types(
-    client, db, monkeypatch, storage_stub, test_user, filename, expected_note
-):
-    statement = await _statement(db, test_user, name=filename)
-    _capture_dispatch(monkeypatch)
-    assert (
-        await client.post(f"/statements/{statement.id}/rejections", json={"notes": "check the dates"})
-    ).status_code == 200
-    (run,) = await _runs(db, statement.id)
-    assert run.hints == {"keywords": [], "note": expected_note}
 
 
 @pytest.mark.no_db
@@ -417,20 +398,18 @@ async def test_hints_on_a_csv_statement_give_400_before_any_storage_read(client,
     mock_storage.get_object.assert_not_called()
 
 
-async def test_a_reject_and_a_rerun_at_once_give_one_winner_and_one_409(
-    client, db, monkeypatch, storage_stub, test_user
-):
+async def test_two_reruns_at_once_give_one_winner_and_one_409(client, db, monkeypatch, storage_stub, test_user):
     _capture_dispatch(monkeypatch)
-    for round_number in range(6):
+    for _ in range(6):
         statement = await _statement(db, test_user)
-        first, second = await asyncio.gather(
-            client.post(f"/statements/{statement.id}/rejections", json={"notes": "again"}),
-            client.post(f"/statements/{statement.id}/runs", json={})
-            if round_number % 2
-            else client.post(f"/statements/{statement.id}/rejections", json={"notes": "twice"}),
+        codes = sorted(
+            response.status_code
+            for response in await asyncio.gather(
+                client.post(f"/statements/{statement.id}/runs", json={}),
+                client.post(f"/statements/{statement.id}/runs", json={}),
+            )
         )
-        codes = sorted([first.status_code, second.status_code])
-        assert codes[1] == 409 and codes[0] in (200, 202) and len(await _runs(db, statement.id)) == 1
+        assert codes == [202, 409] and len(await _runs(db, statement.id)) == 1
         row = await db.scalar(
             select(StatementSummary)
             .where(StatementSummary.id == statement.id)
@@ -439,7 +418,7 @@ async def test_a_reject_and_a_rerun_at_once_give_one_winner_and_one_409(
         assert row.status is BankStatementStatus.PARSING
 
 
-async def test_classify_run_dispatch_failure_and_rejections_validation(client, db, monkeypatch, test_user):
+async def test_classify_run_dispatch_failure(client, db, monkeypatch, test_user):
     from unittest.mock import AsyncMock
 
     sid = (await _statement(db, test_user)).id
@@ -453,9 +432,6 @@ async def test_classify_run_dispatch_failure_and_rejections_validation(client, d
         )
     ).status_code == 503
     assert len(runs := await _runs(db, sid)) == 1 and runs[0].error_code == "dispatch_failed"
-    assert (
-        bad := await client.post(f"/statements/{sid}/rejections", json={"notes": "bell\x07"})
-    ).status_code == 422 and {"loc", "msg", "type"} <= set(bad.json()["detail"][0])
 
 
 async def test_post_runs_starts_a_rerun_with_no_model(client, db, monkeypatch, storage_stub, test_user):
@@ -529,39 +505,27 @@ async def test_statement_list_returns_the_kind_of_the_active_run(client, db, tes
     assert (await client.get(f"/statements/{idle.id}")).json()["active_run_kind"] is None
 
 
-async def test_statement_api_exposes_issue_codes_and_typed_approval_error_ids(client, db, test_user) -> None:
-    """GET statement/review/runs expose issue_codes & diagnostics; approval blockers emit typed error_id."""
+async def test_statement_api_exposes_issue_codes_and_run_diagnostics(client, db, test_user) -> None:
+    """GET statement and runs expose issue_codes and diagnostics."""
     from datetime import date
     from decimal import Decimal
-
-    from src.extraction.base.source_vocabulary import Stage1Status
 
     stmt = await _statement(db, test_user, status=BankStatementStatus.PARSED)
     stmt.institution = None
     stmt.currency = None
     stmt.balance_validated = False
-    stmt.stage1_status = Stage1Status.PENDING_REVIEW
     stmt.validation_error = "Economic review required: intent_missing"
     await db.commit()
 
     listed = (await client.get("/statements")).json()["items"][0]
     detail = (await client.get(f"/statements/{stmt.id}")).json()
-    review = (await client.get(f"/statements/{stmt.id}/review")).json()
 
-    for payload in (listed, detail, review):
+    for payload in (listed, detail):
         assert "BALANCE_CHAIN_MISMATCH" in payload["issue_codes"]
         assert "CUSTODY_ACCOUNT_REQUIRED" in payload["issue_codes"]
         assert "ECONOMIC_DISPOSITION_REQUIRED" in payload["issue_codes"]
         assert "MISSING_INSTITUTION" in payload["issue_codes"]
         assert "MISSING_STATEMENT_CURRENCY" in payload["issue_codes"]
-
-    # Approval missing account/currency returns typed custody/currency error_id rather than generic bad_request
-    approve_resp = await client.post(
-        f"/statements/{stmt.id}/approvals",
-        json={"create_account_if_missing": True},
-    )
-    assert approve_resp.status_code == 400
-    assert approve_resp.json()["error_id"] in {"custody_account_required", "missing_statement_currency"}
 
     # Finished run with diagnostics surfaces structured metrics via GET /runs
     diag = {
