@@ -557,5 +557,6 @@ const OTEL_ENV = { NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: OTEL_CFG.endpoint, N
 export const CHAT_GROUNDED_HEADERS = {
   "X-Advisor-Metadata": JSON.stringify({
     citations: [{ label: "Balance Sheet", source_ref: "balance_sheet.total_equity", confidence_tier: "TRUSTED", href: "/reports?tab=balance-sheet" }],
+    actions: [{ kind: "confirm_transactions", label: "Review 2", href: "/audit?tab=needs-you", count: 2 }],
   }),
 };

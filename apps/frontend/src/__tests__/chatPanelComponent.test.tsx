@@ -27,7 +27,7 @@ describe("ChatPanel", () => {
     stream.mockResolvedValue({ response: X.makeStreamRes("Your net worth is SGD 900.00", X.CHAT_GROUNDED_HEADERS), sessionId: "sess-2" });
     const v1 = R(<ChatPanel />); await W(() => X.noTxt(/Loading chat history/i));
     X.clkTxt("How is cash flow?"); await S.findByText("Your net worth is SGD 900.00");
-    X.chkLnk("Balance Sheet TRUSTED", "/reports?tab=balance-sheet"); v1.unmount();
+    X.chkLnk("Balance Sheet TRUSTED", "/reports?tab=balance-sheet"); X.chkLnk("Review 2", "/audit?tab=needs-you"); v1.unmount();
 
     mockChat({ suggestions: [] }, X.CHAT_TABLE_HISTORY);
     const { container } = R(<ChatPanel initialPrompt="Analyze this account" autoSendInitialPrompt={false} />);

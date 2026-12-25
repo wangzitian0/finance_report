@@ -19,6 +19,7 @@ from src.extraction import (
     Stage1Status,
     StatementEvidenceType,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.base.result import (
     ExtractedTransactionFact,
     SourceProvenance,
@@ -35,7 +36,6 @@ from src.extraction.extension.prompts.statement import get_parsing_prompt
 from src.extraction.extension.result_contract import build_statement_extraction_result
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.extraction.extension.statement_parsing import _count_brokerage_positions, route_brokerage_for_review_if_present
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction, TransactionDirection
 from src.extraction.orm.statement_summary import StatementSummary
 from src.portfolio.orm.portfolio import ManagedPosition

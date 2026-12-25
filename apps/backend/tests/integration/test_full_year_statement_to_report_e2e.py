@@ -7,7 +7,8 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 
-from tests.integration.test_core_journeys_books import _flows, _post, model_names_rows as model_names_rows
+from tests.integration.test_core_journeys_books import _flows, _post
+from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
 from tests.integration.test_user_case_journeys import _account, _bank_csv, _cash_sections, _get, _money
 
 pytestmark = pytest.mark.integration

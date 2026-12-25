@@ -19,22 +19,23 @@ from src.extraction import (
     Stage1Status,
     StatementEvidenceType,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.brokerage_positions import (
     _parse_structured_positions,
     brokerage_currency_balances,
     looks_like_brokerage_document,
     parse_brokerage_positions,
 )
+from src.portfolio import BrokeragePositionImportService
 from src.extraction.extension.prompts.statement import BROKERAGE_POSITIONS_PROMPT, SYSTEM_PROMPT, get_parsing_prompt
 from src.extraction.extension.result_contract import build_statement_extraction_result
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_parsing import route_brokerage_for_review_if_present
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicPosition
 from src.extraction.orm.statement_summary import StatementSummary
-from src.portfolio import BrokeragePositionImportService
 from tests.factories import StatementSummaryFactory
-from tests.statement_ingestion import execute_statement_ingestion as parse_statement_background, run_for
+from tests.statement_ingestion import execute_statement_ingestion as parse_statement_background
+from tests.statement_ingestion import run_for
 
 
 def _synthetic_moomoo_positions_payload():

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+import logging
 from typing import Any
 
 from infra2_sdk.telemetry import bind_log_context

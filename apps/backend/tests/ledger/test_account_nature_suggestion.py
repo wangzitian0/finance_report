@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import pytest
 from httpx import AsyncClient
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.extension.custody_binding import resolve_bank_custody_account

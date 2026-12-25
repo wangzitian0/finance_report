@@ -9,6 +9,7 @@ import type { Schemas } from "@/lib/api-schema";
 import { normalizeAdvisorSuggestions } from "@/lib/types";
 import type {
   AdvisorSuggestion,
+  ChatActionChip,
   ChatCitation,
   ChatResponseMetadata,
   ChatSuggestionsResponse,
@@ -31,6 +32,7 @@ interface ChatBubbleViewModel {
   content: string;
   streaming?: boolean;
   citations?: ChatCitation[];
+  actions?: ChatActionChip[];
 }
 type ChatSessionResponse = Schemas["ChatSessionResponse"];
 type ChatHistoryResponse = Schemas["ChatHistoryResponse"];
@@ -62,7 +64,7 @@ const formatErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "Unable to send the message.";
 const parseChatMetadata = (
   response: Response,
-): Pick<ChatBubbleViewModel, "citations"> | undefined => {
+): Pick<ChatBubbleViewModel, "citations" | "actions"> | undefined => {
   const headers = response.headers as Headers | undefined;
   const raw =
     typeof headers?.get === "function"
@@ -80,7 +82,17 @@ const parseChatMetadata = (
             typeof citation?.href === "string",
         )
       : [];
-    return citations.length ? { citations } : undefined;
+    const actions = Array.isArray(parsed.actions)
+      ? parsed.actions.filter(
+          (action): action is ChatActionChip =>
+            typeof action?.kind === "string" &&
+            typeof action?.label === "string" &&
+            typeof action?.href === "string",
+        )
+      : [];
+    return citations.length || actions.length
+      ? { citations, actions }
+      : undefined;
   } catch {
     return undefined;
   }
@@ -230,7 +242,7 @@ export default function ChatPanel({
       id: string,
       content: string,
       streaming?: boolean,
-      metadata?: Pick<ChatBubbleViewModel, "citations">,
+      metadata?: Pick<ChatBubbleViewModel, "citations" | "actions">,
     ) => {
       setMessages((prev) =>
         prev.map((i) =>
@@ -245,7 +257,7 @@ export default function ChatPanel({
     async (
       response: Response,
       assistantId: string,
-      metadata?: Pick<ChatBubbleViewModel, "citations">,
+      metadata?: Pick<ChatBubbleViewModel, "citations" | "actions">,
     ): Promise<boolean> => {
       const reader = response.body?.getReader();
       if (!reader) {
@@ -575,6 +587,14 @@ export default function ChatPanel({
                 }))
                 .filter((citation) => citation.href !== "/")
             : [];
+          const actions = isAssistant
+            ? (m.actions ?? [])
+                .map((action) => ({
+                  ...action,
+                  href: safeAdvisorHref(action.href),
+                }))
+                .filter((action) => action.href !== "/")
+            : [];
 
           if (!isAssistant) {
             return (
@@ -607,23 +627,43 @@ export default function ChatPanel({
                     {disclaimer}
                   </p>
                 )}
-                {citations.length > 0 && (
-                  <div
-                    className="mt-3 flex flex-wrap gap-2"
-                    aria-label="Answer citations"
-                  >
-                    {citations.map((citation) => (
-                      <a
-                        key={`${citation.source_ref}-${citation.href}`}
-                        href={citation.href}
-                        className="badge badge-info"
+                {isAssistant && (citations.length > 0 || actions.length > 0) && (
+                  <div className="mt-3 flex flex-col gap-2">
+                    {citations.length > 0 && (
+                      <div
+                        className="flex flex-wrap gap-2"
+                        aria-label="Answer citations"
                       >
-                        <span>{citation.label}</span>
-                        <span className="ml-1 font-mono">
-                          {citation.confidence_tier}
-                        </span>
-                      </a>
-                    ))}
+                        {citations.map((citation) => (
+                          <a
+                            key={`${citation.source_ref}-${citation.href}`}
+                            href={citation.href}
+                            className="badge badge-info"
+                          >
+                            <span>{citation.label}</span>
+                            <span className="ml-1 font-mono">
+                              {citation.confidence_tier}
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    {actions.length > 0 && (
+                      <div
+                        className="flex flex-wrap gap-2"
+                        aria-label="Answer actions"
+                      >
+                        {actions.map((action) => (
+                          <a
+                            key={`${action.kind}-${action.href}`}
+                            href={action.href}
+                            className="btn-secondary text-xs"
+                          >
+                            {action.label}
+                          </a>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

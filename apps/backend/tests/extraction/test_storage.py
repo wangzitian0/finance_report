@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
+
 from infra2_sdk.telemetry import redact
 
 from src.runtime import StorageError, StorageService

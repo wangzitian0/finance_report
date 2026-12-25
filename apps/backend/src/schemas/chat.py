@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.advisor import (
     AdvisorSuggestion,
+    ChatActionChip,
     ChatCitation,
     ChatMessageRole,
     ChatResponseMetadata,
@@ -65,6 +66,7 @@ class ChatSuggestionsResponse(BaseModel):
 
 __all__ = [
     "AdvisorSuggestion",
+    "ChatActionChip",
     "ChatCitation",
     "ChatHistoryResponse",
     "ChatMessagePreview",

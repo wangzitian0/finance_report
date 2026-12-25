@@ -644,37 +644,45 @@ def test_grounding_metadata_and_confidence_rollup() -> None:
             "total_assets": "SGD 1200.00",
             "equity": "SGD 900.00",
             "monthly_expenses": "SGD 300.00",
+            "to_confirm_count": "2",
             "balance_sheet_confidence_tier": "TRUSTED",
             "income_statement_confidence_tier": "HIGH",
             "advisor_context": json.dumps(
                 {
                     "suggestions": [
                         {
-                            "basis": "Workflow has 2 action-required event(s).",
+                            "basis": "Cash-flow context has 2 movement(s) without a category.",
                             "confidence_tier": "review_required",
-                            "source_refs": ["workflow"],
-                            "limitation": "Pending review items may affect report readiness.",
+                            "source_refs": ["cash_flow", "book"],
+                            "limitation": "Money without a category is not complete.",
                             "next_action_href": "/audit",
                         }
                     ]
                 }
             ),
         },
-        "What is my net worth, my spending, and what should I review?",
+        "What is my net worth and what should I review?",
     )
     assert {c.source_ref for c in metadata.citations} >= {
         "balance_sheet.total_equity",
         "income_statement.current_month",
     } and {c.confidence_tier for c in metadata.citations} >= {"TRUSTED", "HIGH"}
+    assert [a.model_dump() for a in metadata.actions] == [
+        {"kind": "category_review", "label": "Review 2", "href": "/audit", "count": 2}
+    ]
     assert (
         service._safe_chat_href("/reports?tab=balance-sheet&currency=SGD"),
         service._safe_chat_href("/reports?tab=package#readiness"),
+        service._safe_chat_href("/audit?tab=needs-you&limit=10"),
+        service._safe_chat_href("/audit?tab=needs-you?evil=1"),
         service._safe_chat_href("/audit?tab=needs-you"),
         service._safe_chat_href("/reports/package"),
         worst_confidence_tier(["HIGH", "UNAVAILABLE", "LOW"]),
     ) == (
         "/reports?tab=balance-sheet",
         "/reports?tab=package",
+        "/audit",
+        "/audit",
         "/audit",
         "/",
         "UNAVAILABLE",
@@ -685,7 +693,7 @@ def test_grounding_metadata_and_confidence_rollup() -> None:
 def test_build_chat_grounding_metadata_skips_citations_for_non_data_and_write_prompts() -> None:
     """Concept questions and write requests must not carry Financial Summary or review actions (#3219)."""
     service = AIAdvisorService()
-    ctx = {"total_assets": "SGD 1200.00"}
+    ctx = {"total_assets": "SGD 1200.00", "to_confirm_count": "2"}
     for msg in (
         "Tell me a joke about finance",
         "What is double-entry bookkeeping?",
@@ -693,7 +701,7 @@ def test_build_chat_grounding_metadata_skips_citations_for_non_data_and_write_pr
         "Create a journal entry for rent of 1500.",
     ):
         meta = service.build_chat_grounding_metadata(ctx, msg)
-        assert meta.citations == []
+        assert (meta.citations, meta.actions) == ([], [])
 
     nw_meta = service.build_chat_grounding_metadata(ctx, "What is my net worth?")
     refs = {c.source_ref for c in nw_meta.citations}

@@ -1,18 +1,16 @@
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
-
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from src.audit import JournalEntrySourceType
 from src.extraction import BankStatementStatus, DocumentStatus, DocumentType, TransactionDirection
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.data.relational_lineage import (
     failure_status,
     should_resolve_entity_lineage,
 )
 from src.extraction.extension.deduplication import DeduplicationService
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User

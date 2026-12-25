@@ -170,8 +170,16 @@ export interface ChatCitation {
   href: string;
 }
 
+export interface ChatActionChip {
+  kind: string;
+  label: string;
+  href: string;
+  count?: number | null;
+}
+
 export interface ChatResponseMetadata {
   citations: ChatCitation[];
+  actions: ChatActionChip[];
 }
 
 export type ChatSuggestionsResponse = Schemas["ChatSuggestionsResponse"];

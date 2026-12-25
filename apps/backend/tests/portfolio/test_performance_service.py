@@ -7,7 +7,6 @@ from decimal import Decimal
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import src.portfolio.extension.performance as performance_module
 from src.extraction import TransactionDirection
 from src.extraction.orm.layer2 import AtomicPosition, AtomicTransaction
 from src.ledger import AccountType
@@ -20,14 +19,10 @@ from src.portfolio import (
     calculate_time_weighted_return,
     calculate_xirr,
 )
+from src.portfolio.orm.portfolio import DividendIncome, InvestmentTransaction
+import src.portfolio.extension.performance as performance_module
 from src.portfolio.extension.performance_report import build_investment_performance_report_schedule
-from src.portfolio.orm.portfolio import (
-    CostBasisMethod,
-    DividendIncome,
-    InvestmentTransaction,
-    ManagedPosition,
-    PositionStatus,
-)
+from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 
 
 def _buy(user_id, tx_date: date, asset: str, gross: Decimal, qty: Decimal = Decimal("1")) -> InvestmentTransaction:

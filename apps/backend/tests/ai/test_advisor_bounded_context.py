@@ -27,7 +27,7 @@ BOUNDED_CONTEXT_KEYS = {
     "cash_flow",
     "suggestions",
 }
-BOUNDED_SOURCE_REFS = BOUNDED_CONTEXT_KEYS - {"suggestions"}
+BOUNDED_SOURCE_REFS = BOUNDED_CONTEXT_KEYS - {"suggestions"} | {"book"}
 FINANCIAL_SUMMARY = {
     "monthly_income": "SGD 5000.00",
     "monthly_expenses": "SGD 3000.00",
@@ -107,4 +107,6 @@ async def test_advisor_context_1_bounded_read_set_and_citations(
         BOUNDED_SOURCE_REFS | {"balance_sheet.total_equity", "income_statement.current_month"},
     )
     assert metadata.citations
-    assert all(c.href in safe_hrefs and c.source_ref in known_refs for c in metadata.citations)
+    assert all(c.href in safe_hrefs and c.source_ref in known_refs for c in metadata.citations) and all(
+        a.href in safe_hrefs for a in metadata.actions
+    )

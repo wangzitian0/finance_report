@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.query_budget import capture_sql
 
 from src.audit import ExchangeRate, Money
 from src.pricing import FxWarning, PrefetchedFxRates, PricingError
@@ -19,7 +20,6 @@ from src.pricing.extension.fx import (
     get_exchange_rate_series,
 )
 from src.pricing.orm.market_data import FxRate
-from tests.query_budget import capture_sql
 
 pytestmark = pytest.mark.asyncio
 

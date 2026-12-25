@@ -6,8 +6,8 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from common.platform.api_response_vectors import ROOT_DIR, build_vector_files
 from pydantic import ValidationError
+from common.platform.api_response_vectors import ROOT_DIR, build_vector_files
 
 pytestmark = pytest.mark.no_db
 

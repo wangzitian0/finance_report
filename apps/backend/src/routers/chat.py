@@ -127,7 +127,7 @@ async def chat_message(payload: ChatRequest, *, user_id: CurrentUserId) -> Strea
     meta_payload: dict[str, Any] = {"session_id": str(stream.session_id)}
     if stream.model_name:
         meta_payload["model_name"] = stream.model_name
-    if advisor_metadata is not None and advisor_metadata.citations:
+    if advisor_metadata is not None and (advisor_metadata.citations or advisor_metadata.actions):
         meta_payload["advisor_metadata"] = advisor_metadata.model_dump(mode="json")
 
     async def event_stream() -> AsyncIterator[bytes]:

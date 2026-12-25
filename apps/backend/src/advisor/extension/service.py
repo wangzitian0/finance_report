@@ -68,7 +68,7 @@ from src.reporting import (
     generate_income_statement,
     get_category_breakdown,
 )
-from src.advisor.base.types import AdvisorSuggestion, ChatCitation, ChatResponseMetadata
+from src.advisor.base.types import AdvisorSuggestion, ChatActionChip, ChatCitation, ChatResponseMetadata
 from src.workflow import get_workflow_status, read_or_compute_package_readiness, stored_package_readiness
 
 settings = src.config.settings
@@ -619,11 +619,12 @@ class AIAdvisorService:
 
     def _build_advisor_suggestions(self, context: dict[str, Any]) -> list[AdvisorSuggestion]:
         suggestions: list[AdvisorSuggestion] = []
-        readiness, workflow, market_data, portfolio = (
+        readiness, workflow, market_data, portfolio, cash_flow = (
             context["report_readiness"],
             context["workflow"],
             context["market_data"],
             context["portfolio"],
+            context["cash_flow"],
         )
 
         def add(basis: str, tier: str, refs: list[str], limitation: str, href: str) -> None:
@@ -670,6 +671,14 @@ class AIAdvisorService:
                 "This is a factual portfolio summary, not trading, tax, legal, or regulated investment advice.",
                 "/portfolio",
             )
+        if cash_flow.get("to_confirm_count") not in {None, "0", "N/A"}:
+            add(
+                f"Cash-flow context has {cash_flow['to_confirm_count']} movement(s) without a category.",
+                "review_required",
+                ["cash_flow", "book"],
+                "Spending and income by category are not complete while money waits in To Confirm.",
+                "/audit",
+            )
         unavailable_sources = [
             name
             for name, payload in (
@@ -700,7 +709,9 @@ class AIAdvisorService:
 
     def build_chat_grounding_metadata(self, context: dict[str, str], message: str) -> ChatResponseMetadata:
         citations: list[ChatCitation] = []
+        actions: list[ChatActionChip] = []
         seen_citations: set[str] = set()
+        seen_actions: set[tuple[str, str]] = set()
 
         def add_citation(label: str, source_ref: str, confidence_tier: str | None, href: str) -> None:
             safe_href = self._safe_chat_href(href)
@@ -715,10 +726,17 @@ class AIAdvisorService:
                     )
                 )
 
+        def add_action(kind: str, label: str, href: str, count: int | None = None) -> None:
+            safe_href = self._safe_chat_href(href)
+            if safe_href != "/" and (kind, safe_href) not in seen_actions:
+                seen_actions.add((kind, safe_href))
+                actions.append(ChatActionChip(kind=kind, label=label, href=safe_href, count=count))
+
         if not _asks_for_user_financial_data(message):
-            return ChatResponseMetadata(citations=[])
+            return ChatResponseMetadata(citations=[], actions=[])
 
         lower_message = message.lower()
+        to_confirm = self._parse_positive_int(context.get("to_confirm_count"))
         if any(t in lower_message for t in _BALANCE_TOKENS):
             add_citation(
                 "Balance Sheet",
@@ -726,13 +744,16 @@ class AIAdvisorService:
                 context.get("balance_sheet_confidence_tier"),
                 "/reports?tab=balance-sheet",
             )
-        if any(t in lower_message for t in _CASH_FLOW_TOKENS):
+        if any(t in lower_message for t in _CASH_FLOW_TOKENS) or to_confirm:
             add_citation(
                 "Income Statement",
                 "income_statement.current_month",
                 context.get("income_statement_confidence_tier"),
                 "/reports?tab=income-statement",
             )
+        if to_confirm:
+            add_action("category_review", f"Review {to_confirm}", "/audit", to_confirm)
+
         suggestions = self._parse_advisor_context(context.get("advisor_context")).get("suggestions")
         if isinstance(suggestions, list):
             for suggestion in suggestions:
@@ -752,10 +773,16 @@ class AIAdvisorService:
 
         if "financial_summary" not in seen_citations and len(citations) < 4:
             add_citation("Financial Summary", "financial_summary", "DETERMINISTIC", "/reports")
-        return ChatResponseMetadata(citations=citations[:4])
+        return ChatResponseMetadata(citations=citations[:4], actions=actions[:3])
 
     def _display_confidence_tier(self, value: str | None) -> str:
         return str(value).upper() if value else "DETERMINISTIC"
+
+    def _parse_positive_int(self, value: str | None) -> int:
+        try:
+            return max(int(str(value)), 0)
+        except (TypeError, ValueError):
+            return 0
 
     def _parse_advisor_context(self, raw: str | None) -> dict[str, Any]:
         if not raw:

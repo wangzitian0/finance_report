@@ -29,13 +29,13 @@ from src.extraction import (
     get_current_statement_extraction_result,
     load_evidence_lineage,
 )
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension import (
     statement_parsing as statement_parsing_mod,
     statement_pipeline,
     statement_validation as statement_validation_mod,
 )
 from src.extraction.extension.deduplication import DeduplicationService
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import JournalEntryStatus

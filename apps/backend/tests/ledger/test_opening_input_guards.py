@@ -12,8 +12,8 @@ from src.ledger import (
     initialize_opening_positions,
     list_opening_positions,
 )
-from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from src.ledger.orm.journal import JournalEntry
+from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from tests.ledger._ledger_helpers import make_account
 
 

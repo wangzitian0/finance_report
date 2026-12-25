@@ -102,7 +102,6 @@ def test_configure_logging_sanitization_and_contextvars(monkeypatch) -> None:
         # Single SDK ContextVar: audit.py delegates to infra2_sdk.telemetry; it imports no private SDK module and owns no duplicate ContextVar.
         import re
         from pathlib import Path
-
         from src.observability import audit as audit_mod
 
         assert not hasattr(audit_mod, "_LOG_CONTEXT_VAR")
@@ -211,8 +210,8 @@ async def test_xirr_failure_logs_no_cash_flows_and_traceback_redacts_credentials
     from src.llm import ModelCallFailed
     from src.llm.extension import agent as llm_agent
     from src.portfolio import InvestmentTransactionType
-    from src.portfolio.extension import performance as perf_mod
     from src.portfolio.orm.portfolio import InvestmentTransaction
+    from src.portfolio.extension import performance as perf_mod
 
     sentinel_amount = Decimal("987654.32")
     monkeypatch.setattr(

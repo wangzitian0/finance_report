@@ -3,15 +3,15 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from tests._support.log_capture import capture_structured_logs
 from sqlalchemy import delete, select
 from sqlalchemy.exc import PendingRollbackError
 
 from src.extraction import BankStatementStatus, ParseJob
-from src.extraction.extension.statement_parsing import _ensure_failed_document_lineage, handle_parse_failure
 from src.extraction.orm.layer1 import UploadedDocument
+from src.extraction.extension.statement_parsing import _ensure_failed_document_lineage, handle_parse_failure
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
-from tests._support.log_capture import capture_structured_logs
 from tests.factories import StatementSummaryFactory
 from tests.statement_ingestion import run_for
 

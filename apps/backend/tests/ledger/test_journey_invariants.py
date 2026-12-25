@@ -11,9 +11,9 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from common.testing import journey_books
 from sqlalchemy import text
 
+from common.testing import journey_books
 from src.ledger import AccountType, Direction, JournalEntryStatus
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine

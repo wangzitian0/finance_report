@@ -7,6 +7,7 @@ import pytest
 import pytest_asyncio
 from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
+
 from infra2_sdk.service import ProbeResult
 
 from src import main as main_module

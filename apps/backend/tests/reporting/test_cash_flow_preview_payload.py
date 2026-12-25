@@ -15,9 +15,9 @@ from src.ledger import (
     post_entry,
     submit_system_journal_entry,
 )
-from src.ledger.base.types.entry import Leg
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
+from src.ledger.base.types.entry import Leg
 from src.reporting import generate_cash_flow
 from src.reporting.base.cash_flow_types import CashFlowBridge
 from src.reporting.extension.cash_flow import _load_cash_events

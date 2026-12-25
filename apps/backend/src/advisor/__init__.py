@@ -30,6 +30,7 @@ from src.advisor.base.guardrails import (
 from src.advisor.base.prompt import DISCLAIMER_EN, DISCLAIMER_ZH, get_ai_advisor_prompt
 from src.advisor.base.types import (
     AdvisorSuggestion,
+    ChatActionChip,
     ChatCitation,
     ChatMessageRole,
     ChatResponseMetadata,
@@ -50,6 +51,7 @@ __all__ = [
     "AIAdvisorService",
     "AdvisorSuggestion",
     "AdvisorToolDeps",
+    "ChatActionChip",
     "ChatCitation",
     "ChatMessageRole",
     "ChatResponseMetadata",

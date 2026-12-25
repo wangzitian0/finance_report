@@ -5,8 +5,8 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.advisor.base.guardrails import StreamRedactor, redact_sensitive
 from src.advisor.orm.chat import ChatMessage, ChatSession
+from src.advisor.base.guardrails import StreamRedactor, redact_sensitive
 from src.config import settings
 from src.identity.extension.sql import User
 from src.observability import pii_redaction
