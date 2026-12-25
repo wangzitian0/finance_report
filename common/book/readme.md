@@ -16,4 +16,4 @@ A person reads and answers through `/book` ([`words.py`](../../apps/backend/src/
 
 An entry that a person typed stays, and the event that it already books is not booked again: a row of the same account and amount within three days. A row of another amount is the same event too when the difference is exactly what its file leaves open between its balances. The typed figure then counts.
 
-On start `src/old_books.py` converts books that an earlier version made: it voids their entries and works the books out again. It also books the files that waited for an approval. It and `src/old_tables.py` go once production has converted.
+On start `src/old_books.py` converts books that an earlier version made: it voids their entries and works the books out again. It also books the files that an earlier version left out of the books. It and `src/old_tables.py` go once production has converted.

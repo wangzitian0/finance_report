@@ -90,4 +90,4 @@ def consolidate_amount(amount: Decimal, currency: str, target: str, as_of: date)
 
 - `1199` Processing has the nature `cash_in_transit`, so it reports as **Cash in transit**. The securities split of a brokerage account assigns rounding residuals deterministically.
 - Archived accounts remain included for historical reporting dates; coverage checks (`GET /api/reports/coverage`) bound the default/All cockpit window at `opening_coverage_start` and expose `limiting_accounts` + `latest_statement_end`.
-- Home surfaces `HomeActionBanner` (`needs_action` prioritized before unmatched queue; unapproved Stage-1 transactions excluded from Stage-2 purity blockers).
+- Home surfaces `HomeActionBanner` (`needs_action` prioritized before unmatched queue).

@@ -4,7 +4,7 @@ Owns position quantities, cost basis (`FIFO`/`LIFO`/`AVGCOST` via `InvestmentLot
 
 ## Holdings of broker files
 
-Holdings follow from the approved broker files, like the book. Every rebuild derives them from all of them (`base/listed_holdings.py`, `extension/file_holdings.py`); nothing is imported by hand.
+Holdings follow from the broker files in the books, like the book. Every rebuild derives them from all of them (`base/listed_holdings.py`, `extension/file_holdings.py`); nothing is imported by hand.
 
 - A file's list is the whole content of that account on its date. The account is the one the book settles for the file. Of two files of one account and date, the one uploaded last counts.
 - On each date a broker has a list, its holdings are each account's latest list up to that date, added up. An asset that is gone gets a snapshot of 0, which disposes of the position from that date.

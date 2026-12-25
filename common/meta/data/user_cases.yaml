@@ -63,7 +63,7 @@ user_cases:
   level: edge
   domain: book
 - id: UC-16
-  title: "Low Quality Document Triage and Rejection Recovery"
+  title: "A File That Cannot Be Read and How to Recover"
   level: edge
   domain: extraction
 - id: UC-17
@@ -75,7 +75,7 @@ user_cases:
   level: edge
   domain: extraction
 - id: UC-19
-  title: "High-Confidence AI Auto-Accept Policy"
+  title: "A Clean File Needs No Action"
   level: edge
   domain: extraction
 - id: UC-20
@@ -87,7 +87,7 @@ user_cases:
   level: core
   domain: book
 - id: UC-22
-  title: "On-the-Fly Counter Account Creation During Review"
+  title: "On-the-Fly Counter Account Creation"
   level: edge
   domain: ledger
 - id: UC-23
