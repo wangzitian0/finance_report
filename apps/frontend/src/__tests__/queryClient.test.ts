@@ -44,7 +44,6 @@ describe("app query client (#2583 S4)", () => {
     expect(prefixes).toEqual(
       expect.arrayContaining([
         "statements",
-        "reconciliation",
         "accounts",
         "dashboard",
         "report",

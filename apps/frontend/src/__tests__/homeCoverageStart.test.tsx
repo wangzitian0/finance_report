@@ -93,8 +93,8 @@ describe("Home coverage (#2646)", () => {
       if (url.pathname === "/api/reports/cash-flow") {
         return jsonRes(200, routes.cash_flow_reports_cash_flow_get);
       }
-      if (url.pathname === "/api/reconciliation/stats") {
-        return jsonRes(200, routes.reconciliation_stats_reconciliation_stats_get);
+      if (url.pathname === "/api/book/stats") {
+        return jsonRes(200, routes.stats_book_stats_get);
       }
       if (url.pathname === "/api/reports/currencies") {
         return jsonRes(200, routes.get_available_currencies_reports_currencies_get);

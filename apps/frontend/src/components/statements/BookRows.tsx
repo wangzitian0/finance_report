@@ -27,8 +27,8 @@ export function useBookRows(statementId: string, enabled: boolean) {
 }
 
 /** Choose what the money was. The word of a person wins over the model, and the reports follow. */
-function CategorySelect({ about, name, moneyIn, category, byPerson }: {
-  about: string; name: string; moneyIn: boolean; category: Category; byPerson: boolean;
+export function CategorySelect({ about, name, moneyIn, category, byPerson, onSaved }: {
+  about: string; name: string; moneyIn: boolean; category: Category; byPerson: boolean; onSaved?: () => void;
 }) {
   const { showToast } = useToast();
   const categories = useApiQuery(["book-categories"], "list_categories_book_categories_get", {}, { staleTime: Infinity });
@@ -36,7 +36,10 @@ function CategorySelect({ about, name, moneyIn, category, byPerson }: {
     mutationFn: (choice: string) => apiOperation("put_judgement_book_judgements_put", {
       body: { about, category: choice === TAKE_BACK ? null : (choice as Category) },
     }),
-    onSuccess: () => showToast("Saved. Your reports are up to date.", "success"),
+    onSuccess: () => {
+      showToast("Saved. Your reports are up to date.", "success");
+      onSaved?.();
+    },
     onError: (err) => showToast(err instanceof Error ? err.message : "Failed to save the category", "error"),
   });
   const side = moneyIn ? "IN" : "OUT";

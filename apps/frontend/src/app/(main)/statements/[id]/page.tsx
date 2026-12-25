@@ -288,7 +288,6 @@ export default function StatementDetailPage() {
         body: {
           ...(envelopeDraft.accountId && !review?.account_id ? { account_id: envelopeDraft.accountId } : {}),
           create_account_if_missing: !review?.account_id && !envelopeDraft.accountId,
-          auto_fill_default_categories: false,
           ...(review?.source_result_digest ? { expected_source_result_digest: review.source_result_digest } : {}),
         },
       },
@@ -720,7 +719,7 @@ export default function StatementDetailPage() {
           )}
         </div>
       </div>
-      <RowCategoryModal isOpen={reviewingTxn !== null} onClose={() => setReviewingTxn(null)} transaction={reviewingTxn} currency={reviewingTxn?.currency || statement.currency || "SGD"} onSuccess={() => { void refreshAfterReview(); }} />
+      <RowCategoryModal isOpen={reviewingTxn !== null} onClose={() => setReviewingTxn(null)} statementId={statementId} transaction={reviewingTxn} currency={reviewingTxn?.currency || statement.currency || "SGD"} onSuccess={() => { void refreshAfterReview(); }} />
       <ConflictResolutionDialog isOpen={conflictDialogOpen} onClose={() => setConflictDialogOpen(false)} otherStatementMatches={otherStatementMatches} onResolve={() => resolveConflictsMutation.mutate()} isResolving={resolveConflictsMutation.isPending} />
       <ConfirmDialog isOpen={approveDialogOpen} onCancel={() => !approveMutation.isPending && setApproveDialogOpen(false)} onConfirm={() => approveMutation.mutate()} title="Approve Statement" message={review?.account_id || envelopeDraft.accountId ? "This will approve the statement with balance validation. Proceed?" : "This will create and map an asset account for this statement, then approve it with balance validation. Proceed?"} confirmLabel="Approve" loading={approveMutation.isPending} />
       <ConfirmDialog isOpen={rejectDialogOpen} onCancel={() => !rejectMutation.isPending && setRejectDialogOpen(false)} onConfirm={handleReject} title="Reject Statement" message="Parsed transactions can't be edited. To fix a mis-parse, reject this statement with a reason. The reason guides the next parse, or run it again with hints on this page. This will mark the statement as rejected." confirmLabel="Reject" confirmVariant="danger" input={{ label: "Rejection Reason (optional)", placeholder: "Enter reason for rejection...", maxLength: 500 }} loading={rejectMutation.isPending} />

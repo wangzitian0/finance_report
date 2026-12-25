@@ -202,7 +202,7 @@ export function ActionChecklist({
               ? Upload
               : item.action_type === "REVIEW_STATEMENT"
                 ? FileText
-                : item.action_type === "RECONCILE_TRANSACTIONS"
+                : item.action_type === "CATEGORIZE_TRANSACTIONS"
                   ? GitMerge
                   : AlertOctagon;
           const toneVar = isP0 ? "var(--error)" : isP1 ? "var(--warning)" : "var(--accent)";
@@ -256,18 +256,18 @@ export function ActionChecklist({
 export function InvariantChecksGrid({
   equationInvariant,
   temporalInvariant,
-  reconciliationInvariant,
+  categoryInvariant,
   lineageInvariant,
 }: {
   equationInvariant: InvariantStatus;
   temporalInvariant: InvariantStatus;
-  reconciliationInvariant: InvariantStatus;
+  categoryInvariant: InvariantStatus;
   lineageInvariant: InvariantStatus;
 }) {
   const cards = [
     { invariant: equationInvariant, icon: Scale, fallbackName: "Accounting Equation Balance", proofFormula: "Assets = Liabilities + Equity (Δ = 0.00)" },
     { invariant: temporalInvariant, icon: History, fallbackName: "Temporal Continuity & Rollforward", proofFormula: "Statement Anchors + 3198 Gap Calibration" },
-    { invariant: reconciliationInvariant, icon: CreditCard, fallbackName: "Reconciliation & Debt Clearance", proofFormula: "Liability Settlement Check" },
+    { invariant: categoryInvariant, icon: CreditCard, fallbackName: "Categories", proofFormula: "Movements Without a Category = 0" },
     { invariant: lineageInvariant, icon: Link2, fallbackName: "Evidence Lineage & Traceability Anchors", proofFormula: "Immutable Source Document Anchoring" },
   ];
 

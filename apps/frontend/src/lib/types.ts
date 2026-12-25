@@ -1,13 +1,11 @@
 import type { Schemas } from "./api-schema";
 import {
-  type BankStatementTransactionViewModel,
   type JournalEntryViewModel,
   toJournalEntryViewModel,
-  toTransactionViewModel,
 } from "./normalizers";
 
-export { toJournalEntryViewModel, toTransactionViewModel };
-export type { BankStatementTransactionViewModel, JournalEntryViewModel };
+export { toJournalEntryViewModel };
+export type { JournalEntryViewModel };
 
 export type DecimalValue = string;
 export type MoneyValue = DecimalValue;
@@ -22,8 +20,7 @@ export type Account = Schemas["AccountResponse"];
 export type JournalLine = Schemas["JournalLineResponse"];
 export type JournalEntry = JournalEntryViewModel;
 export type JournalEntryResponse = Schemas["JournalEntryResponse"];
-export type BankStatementTransaction = BankStatementTransactionViewModel;
-export type BankTransactionSummary = Schemas["BankTransactionSummary"];
+export type BankStatementTransaction = Schemas["AtomicTransactionResponse"];
 export type BalanceValidationResult = Schemas["BalanceValidationResult"];
 
 export interface BankStatementViewModel
@@ -41,7 +38,7 @@ export function normalizeBankStatement(
 ): BankStatement {
   return {
     ...statement,
-    transactions: (statement.transactions ?? []).map((t) => toTransactionViewModel(t)),
+    transactions: [...(statement.transactions ?? [])],
   };
 }
 
@@ -365,7 +362,7 @@ export type AnnualizedIncomeScheduleHolding = Schemas["AnnualizedIncomeScheduleH
 export type AnnualizedIncomeScheduleNetWorthTreatment = Schemas["AnnualizedIncomeScheduleNetWorthTreatment"];
 export type AnnualizedIncomeScheduleResponse = Schemas["AnnualizedIncomeScheduleResponse"];
 export type ValuationComponentsResponse = Schemas["ValuationComponentsResponse"];
-export type ReconciliationStatsResponse = Schemas["ReconciliationStatsResponse"];
+export type BookStatsResponse = Schemas["BookStatsResponse"];
 export type NetWorthTimeSeriesPoint = Schemas["NetWorthTimeSeriesPoint"];
 export type NetWorthTimeSeriesResponse = Schemas["NetWorthTimeSeriesResponse"];
 export type NetWorthAllocationSourceLine = Schemas["NetWorthAllocationSourceLine"];

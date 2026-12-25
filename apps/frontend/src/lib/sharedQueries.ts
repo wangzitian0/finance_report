@@ -21,8 +21,8 @@ export const STATEMENT_COVERAGE_QUERY_KEY = ["statements", "coverage"] as const;
  * no `period` and no `start` in the URL (#2646). The key ends with the period end.
  */
 export const REPORT_COVERAGE_QUERY_KEY = ["report", "coverage"] as const;
-/** `GET /reconciliation/stats`. */
-export const RECONCILIATION_STATS_QUERY_KEY = ["reconciliation", "stats"] as const;
+/** `GET /book/stats`. */
+export const BOOK_STATS_QUERY_KEY = ["book", "stats"] as const;
 /** `GET /book/payers?to_confirm=true`: the payers that a person has to name, most money first. */
 export const PAYERS_TO_CONFIRM_QUERY_KEY = ["book", "payers"] as const;
 /** The request of `PAYERS_TO_CONFIRM_QUERY_KEY`. */

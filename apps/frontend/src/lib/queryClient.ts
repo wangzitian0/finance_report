@@ -11,7 +11,6 @@ import { SHARED_STALE_MS } from "@/lib/sharedQueries";
  */
 export const LEDGER_DERIVED_QUERY_KEYS: readonly QueryKey[] = [
   ["statements"],
-  ["reconciliation"],
   ["accounts"],
   ["dashboard"],
   ["report"],

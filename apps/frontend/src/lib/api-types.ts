@@ -47,6 +47,7 @@ export interface paths {
   "/book/judgements": _P<{ put: _O["put_judgement_book_judgements_put"] }>;
   "/book/payers": _P<{ get: _O["list_payers_book_payers_get"] }>;
   "/book/rows": _P<{ get: _O["list_rows_book_rows_get"] }>;
+  "/book/stats": _P<{ get: _O["stats_book_stats_get"] }>;
   "/chat": _P<{ post: _O["chat_message_chat_post"] }>;
   "/chat/history": _P<{ get: _O["chat_history_chat_history_get"] }>;
   "/chat/sessions/{session_id}": _P<{ delete: _O["delete_session_chat_sessions__session_id__delete"] }>;
@@ -73,21 +74,6 @@ export interface paths {
   "/pricing/price-overrides": _P<{ post: _O["create_price_overrides_pricing_price_overrides_post"] }>;
   "/pricing/stocks/syncs": _P<{ post: _O["sync_stocks_endpoint_pricing_stocks_syncs_post"] }>;
   "/pricing/valuation-components": _P<{ get: _O["list_valuation_components_pricing_valuation_components_get"] }>;
-  "/reconciliation/adjustments": _P<{ post: _O["post_reconciliation_adjustment_reconciliation_adjustments_post"] }>;
-  "/reconciliation/consistency-checks": _P<{ get: _O["list_consistency_checks_reconciliation_consistency_checks_get"] }>;
-  "/reconciliation/consistency-checks/runs": _P<{ post: _O["run_stage2_checks_reconciliation_consistency_checks_runs_post"] }>;
-  "/reconciliation/consistency-checks/{check_id}/resolutions": _P<{ post: _O["resolve_consistency_check_reconciliation_consistency_checks__check_id__resolutions_post"] }>;
-  "/reconciliation/matches": _P<{ get: _O["list_matches_reconciliation_matches_get"]; post: _O["batch_update_matches_reconciliation_matches_post"] }>;
-  "/reconciliation/matches/{match_id}": _P<{ patch: _O["update_match_decision_reconciliation_matches__match_id__patch"] }>;
-  "/reconciliation/pending": _P<{ get: _O["pending_review_queue_reconciliation_pending_get"] }>;
-  "/reconciliation/review-queue": _P<{ get: _O["get_stage2_review_queue_reconciliation_review_queue_get"] }>;
-  "/reconciliation/runs": _P<{ post: _O["run_reconciliation_reconciliation_runs_post"] }>;
-  "/reconciliation/stats": _P<{ get: _O["reconciliation_stats_reconciliation_stats_get"] }>;
-  "/reconciliation/transactions/{txn_id}/anomalies": _P<{ get: _O["list_anomalies_reconciliation_transactions__txn_id__anomalies_get"] }>;
-  "/reconciliation/transfers/pending": _P<{ get: _O["list_processing_pending_reconciliation_transfers_pending_get"] }>;
-  "/reconciliation/transfers/summary": _P<{ get: _O["get_processing_summary_reconciliation_transfers_summary_get"] }>;
-  "/reconciliation/unmatched": _P<{ get: _O["list_unmatched_reconciliation_unmatched_get"] }>;
-  "/reconciliation/unmatched/{txn_id}/reviewed-dispositions": _P<{ post: _O["submit_unmatched_reviewed_disposition_reconciliation_unmatched__txn_id__reviewed_dispositions_post"] }>;
   "/reports/account-lineage": _P<{ get: _O["account_lineage_reports_account_lineage_get"] }>;
   "/reports/balance-sheet": _P<{ get: _O["balance_sheet_reports_balance_sheet_get"] }>;
   "/reports/balance-sheet/diagnostics": _P<{ get: _O["balance_sheet_diagnostics_reports_balance_sheet_diagnostics_get"] }>;
@@ -107,10 +93,6 @@ export interface paths {
   "/reports/package/snapshots/{snapshot_id}": _P<{ get: _O["get_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__get"] }>;
   "/reports/package/snapshots/{snapshot_id}/exports": _P<{ get: _O["export_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__exports_get"] }>;
   "/statements": _P<{ get: _O["list_statements_statements_get"]; post: _O["upload_statement_statements_post"] }>;
-  "/statements/classification-feedback": _P<{ post: _O["create_classification_feedback_statements_classification_feedback_post"] }>;
-  "/statements/classification-suggestions": _P<{ get: _O["list_classification_suggestions_statements_classification_suggestions_get"] }>;
-  "/statements/correction-loop/replay": _P<{ get: _O["get_correction_loop_replay_statements_correction_loop_replay_get"] }>;
-  "/statements/corrections": _P<{ post: _O["create_correction_statements_corrections_post"] }>;
   "/statements/coverage": _P<{ get: _O["list_statement_coverage_statements_coverage_get"] }>;
   "/statements/evidence-lineage": _P<{ get: _O["get_evidence_lineage_statements_evidence_lineage_get"] }>;
   "/statements/pending-review": _P<{ get: _O["list_pending_review_statements_pending_review_get"] }>;
@@ -235,36 +217,6 @@ export interface components {
       next_action_href: string;
       source_refs?: string[];
     };
-    AiFeedbackRequest: {
-      action: "accept" | "reject" | "edit_accept";
-      corrected_value?: {
-        [key: string]: unknown;
-      } | null;
-      suggestion_id: string;
-    };
-    AiFeedbackResponse: {
-      action: string;
-      corrected_value?: {
-        [key: string]: unknown;
-      } | null;
-      created_at: string;
-      effect: string;
-      id: string;
-      suggestion_id: string;
-      user_id: string;
-    };
-    AiSuggestionListResponse: {
-      items: _S["AiSuggestionResponse"][];
-      total: number;
-    };
-    AiSuggestionResponse: {
-      ai_reasoning: string;
-      ai_score: number;
-      direction?: ("IN" | "OUT") | null;
-      suggested_category_or_match: string;
-      suggestion_id: string;
-      transaction: string;
-    };
     AllocationBreakdownResponse: {
       category: string;
       count: number;
@@ -313,26 +265,17 @@ export interface components {
       trailing_period_end: string;
       trailing_period_start: string;
     };
-    AnomalyResponse: {
-      anomaly_type: string;
-      message: string;
-      severity: string;
-    };
     AtomicFactProperties: {
       [key: string]: unknown;
     };
     AtomicTransactionResponse: {
       amount: string;
       balance_after?: string | null;
-      category?: _S["TransactionCategory"] | null;
-      confidence_score?: number | null;
-      confidence_tier?: ("HIGH" | "MEDIUM" | "LOW") | null;
       created_at: string;
       currency?: string | null;
       description: string;
       direction: string;
       id: string;
-      proposed_category?: _S["TransactionCategory"] | null;
       reference?: string | null;
       source_row?: number | null;
       statement_id?: string | null;
@@ -440,17 +383,6 @@ export interface components {
       validation_error: string | null;
     };
     BankStatementStatus: "uploaded" | "parsing" | "parsed" | "approved" | "rejected" | "retired";
-    BankTransactionSummary: {
-      amount: string;
-      confidence_tier: string;
-      currency: string;
-      description: string;
-      direction: string;
-      id: string;
-      reference: string | null;
-      statement_id?: string | null;
-      txn_date: string;
-    };
     BaseCurrencyResponse: {
       base_currency: string;
     };
@@ -481,6 +413,10 @@ export interface components {
       text: string;
       to_confirm: boolean;
       transfer_with: _S["OtherSideResponse"] | null;
+    };
+    BookStatsResponse: {
+      movements: number;
+      to_confirm: number;
     };
     BrokerageImportRequest: {
       filename?: string | null;
@@ -692,51 +628,6 @@ export interface components {
       duration_ms: number;
       ok: boolean;
     };
-    CheckStatus: "pending" | "approved" | "rejected" | "flagged";
-    CheckType: "duplicate" | "transfer_pair" | "anomaly";
-    ConsistencyCheckListResponse: {
-      items: _S["ConsistencyCheckResponse"][];
-      total: number;
-    };
-    ConsistencyCheckResponse: {
-      check_type: _S["CheckType"];
-      created_at: string;
-      details: {
-        [key: string]: unknown;
-      };
-      id: string;
-      related_txn_ids: string[];
-      resolution_note?: string | null;
-      resolved_at?: string | null;
-      severity: string;
-      status: _S["CheckStatus"];
-      updated_at: string;
-    };
-    ConsistencyCheckRunRequest: {
-      statement_id: string;
-    };
-    CorrectionLoopReplayResponse: {
-      grounded: number;
-      high_confidence_count: number;
-      holdout_size: number;
-      low_confidence_count: number;
-      low_confidence_proportion: string;
-      medium_confidence_count: number;
-      proportion_after: string;
-      proportion_before: string;
-      reduced: boolean;
-    };
-    CorrectionRequest: {
-      corrected_account_id?: string | null;
-      corrected_category: string;
-      transaction_id: string;
-    };
-    CorrectionResponse: {
-      corrected_category: string;
-      id: string;
-      original_category: string | null;
-      transaction_id: string;
-    };
     CostBasisMethod: "FIFO" | "LIFO" | "AvgCost";
     CostBasisMethodUpdateRequest: {
       cost_basis_method: _S["CostBasisMethod"];
@@ -766,7 +657,6 @@ export interface components {
       pay_date: string;
       reinvested: boolean;
     };
-    EconomicIntent: "income" | "expense" | "expense_refund" | "transfer" | "investment_purchase" | "investment_sale" | "loan_principal" | "loan_interest" | "card_repayment" | "unknown";
     EquationDiagnosticCategory: "BALANCED" | "UNPOSTED_DRAFT" | "FX_ROUNDING_DRIFT" | "UNKNOWN_DISCREPANCY";
     EquationDiagnosticResult: {
       confidence: number;
@@ -1019,14 +909,6 @@ export interface components {
     };
     JournalEntrySourceType: "manual" | "user_confirmed" | "auto_matched" | "auto_parsed" | "system" | "fx_revaluation" | "book";
     JournalEntryStatus: "draft" | "posted" | "reconciled" | "void";
-    JournalEntrySummary: {
-      confidence_tier?: string | null;
-      entry_date: string;
-      id: string;
-      memo: string | null;
-      status: string;
-      total_amount: string;
-    };
     JournalLineCreate: {
       account_id: string;
       amount: number | string;
@@ -1065,11 +947,8 @@ export interface components {
     };
     ListResponse_AccountResponse_: _LR<_S["AccountResponse"]>;
     ListResponse_BankStatementListItemResponse_: _LR<_S["BankStatementListItemResponse"]>;
-    ListResponse_BankTransactionSummary_: _LR<_S["BankTransactionSummary"]>;
     ListResponse_JournalEntryResponse_: _LR<_S["JournalEntryResponse"]>;
     ListResponse_ManualValuationSnapshotResponse_: _LR<_S["ManualValuationSnapshotResponse"]>;
-    ListResponse_ProcessingPendingItem_: _LR<_S["ProcessingPendingItem"]>;
-    ListResponse_ReconciliationMatchResponse_: _LR<_S["ReconciliationMatchResponse"]>;
     ListResponse_StatementRunRecord_: _LR<_S["StatementRunRecord"]>;
     LoginRequest: {
       email: string;
@@ -1238,11 +1117,11 @@ export interface components {
     PersonalDataQualityHealthResponse: {
       action_items: _S["QualityActionItem"][];
       as_of_date: string;
+      category_invariant: _S["InvariantStatus"];
       currency: string;
       equation_invariant: _S["InvariantStatus"];
       grade: _S["QualityGrade"];
       lineage_anchors_invariant: _S["InvariantStatus"];
-      reconciliation_purity_invariant: _S["InvariantStatus"];
       score: number;
       temporal_continuity_invariant: _S["InvariantStatus"];
       timeline: _S["MonthContinuityBucket"][];
@@ -1566,23 +1445,6 @@ export interface components {
       source: string;
       success: boolean;
     };
-    ProcessingPendingItem: {
-      amount: string;
-      currency: string;
-      days_outstanding: number;
-      description: string;
-      entry_id: string;
-      from_account: string;
-      initiated_date: string;
-      to_account: string;
-    };
-    ProcessingSummaryResponse: {
-      currency: string;
-      current_balance: string;
-      oldest_pending_date?: string | null;
-      pending_count: number;
-      pending_total: string;
-    };
     ProviderDisagreementResponse: {
       asset: string;
       observed_date: string;
@@ -1594,7 +1456,7 @@ export interface components {
       threshold: string;
     };
     QualityActionItem: {
-      action_type: "UPLOAD_STATEMENT" | "REVIEW_STATEMENT" | "RECONCILE_TRANSACTIONS" | "RESOLVE_EQUATION" | "RESOLVE_FX_RATE";
+      action_type: "UPLOAD_STATEMENT" | "REVIEW_STATEMENT" | "CATEGORIZE_TRANSACTIONS" | "RESOLVE_EQUATION" | "RESOLVE_FX_RATE";
       action_url: string;
       description: string;
       id: string;
@@ -1623,75 +1485,6 @@ export interface components {
       quantity: string;
       sold_date: string;
     };
-    ReconciliationAdjustmentRequest: {
-      account_id: string;
-      bank_balance: number | string;
-      book_balance: number | string;
-      entry_date?: string | null;
-      fx_rate?: number | string | null;
-      threshold: number | string;
-    };
-    ReconciliationAdjustmentResponse: {
-      account_id: string;
-      bank_balance: string;
-      book_balance: string;
-      difference: string;
-      entry?: _S["JournalEntrySummary"] | null;
-      is_gain: boolean;
-      journal_entry_id?: string | null;
-    };
-    ReconciliationMatchBatchRequest: {
-      action: "accept" | "reject";
-      match_ids?: string[];
-      min_score?: number | null;
-      run_id?: string | null;
-    };
-    ReconciliationMatchBatchResponse: {
-      approved_count: number;
-      journal_entries_reconciled: number;
-      rejected_count: number;
-    };
-    ReconciliationMatchDecisionRequest: {
-      action: "accept" | "reject";
-    };
-    ReconciliationMatchResponse: {
-      atomic_txn_id?: string | null;
-      created_at: string;
-      entries?: _S["JournalEntrySummary"][];
-      id: string;
-      journal_entry_ids: string[];
-      match_score: number;
-      score_breakdown: {
-        [key: string]: number | string;
-      };
-      status: _S["ReconciliationStatus"];
-      superseded_by_id: string | null;
-      transaction?: _S["BankTransactionSummary"] | null;
-      updated_at: string;
-      version: number;
-    };
-    ReconciliationRunRequest: {
-      limit?: number | null;
-      statement_id?: string | null;
-    };
-    ReconciliationRunResponse: {
-      auto_accepted: number;
-      matches_created: number;
-      pending_review: number;
-      unmatched: number;
-    };
-    ReconciliationStatsResponse: {
-      auto_accepted: number;
-      match_rate: number;
-      matched_transactions: number;
-      pending_review: number;
-      score_distribution: {
-        [key: string]: number;
-      };
-      total_transactions: number;
-      unmatched_transactions: number;
-    };
-    ReconciliationStatus: "auto_accepted" | "pending_review" | "accepted" | "rejected" | "superseded";
     RegisterRequest: {
       email: string;
       name?: string | null;
@@ -1723,10 +1516,6 @@ export interface components {
     ReportingStandardUpdate: {
       reporting_standard: _S["PersonalReportingFrameworkId"];
     };
-    ResolveCheckRequest: {
-      action: string;
-      note?: string | null;
-    };
     ResolveConflictsRequest: {
       expected_source_result_digest?: string | null;
       note?: string | null;
@@ -1738,19 +1527,6 @@ export interface components {
     ReviewConflictsResponse: {
       other_statement_matches?: _S["OtherStatementMatchResponse"][];
       resolved: boolean;
-    };
-    ReviewedDispositionLegRequest: {
-      account_id: string;
-      amount: number | string;
-      category?: string | null;
-      intent: _S["EconomicIntent"];
-    };
-    ReviewedDispositionRequest: {
-      category?: string | null;
-      counter_account_id?: string | null;
-      intent?: _S["EconomicIntent"] | null;
-      legs?: _S["ReviewedDispositionLegRequest"][] | null;
-      rationale: string;
     };
     ReviewedStatementEnvelopeRequest: {
       account_id: string;
@@ -1804,33 +1580,16 @@ export interface components {
     };
     Stage1ApprovalRequest: {
       account_id?: string | null;
-      auto_fill_default_categories: boolean;
       create_account_if_missing: boolean;
       expected_source_result_digest?: string | null;
     };
     Stage1ApprovalResponse: {
       account_id: string | null;
       id: string;
-      journal_entries_created: number;
       status: _S["BankStatementStatus"];
       validation_error: string | null;
     };
     Stage1Status: "pending_review" | "approved" | "rejected" | "edited";
-    Stage2PendingMatch: {
-      amount?: string | null;
-      confidence_tier: string;
-      created_at?: string | null;
-      description?: string | null;
-      id: string;
-      match_score: number;
-      status: string;
-      txn_date?: string | null;
-    };
-    Stage2ReviewQueueResponse: {
-      consistency_checks: _S["ConsistencyCheckResponse"][];
-      has_unresolved_checks: boolean;
-      pending_matches: _S["Stage2PendingMatch"][];
-    };
     StatementDecisionRequest: {
       notes?: string | null;
     };
@@ -1925,17 +1684,11 @@ export interface components {
       transaction_id: string;
       unit_price: string;
     };
-    TransactionCategory: "SALARY" | "INTEREST" | "INVESTMENT_INCOME" | "REFUND" | "OTHER_INCOME" | "DINING" | "GROCERIES" | "TRANSPORT" | "HOUSING" | "UTILITIES" | "SHOPPING" | "HEALTHCARE" | "ENTERTAINMENT" | "TRAVEL" | "EDUCATION" | "INSURANCE" | "FEES" | "INTEREST_EXPENSE" | "INCOME_TAX" | "OTHER_EXPENSE" | "TRANSFER" | "CARD_REPAYMENT" | "LOAN_PRINCIPAL" | "INVESTMENT_TRADE";
     UserAiSettingsResponse: {
-      auto_accept_ai_suggestions: boolean;
-      auto_accept_ai_suggestions_active: boolean;
       enable_ai_classification: boolean;
-      enable_ai_reconciliation: boolean;
     };
     UserAiSettingsUpdate: {
-      auto_accept_ai_suggestions?: boolean | null;
       enable_ai_classification?: boolean | null;
-      enable_ai_reconciliation?: boolean | null;
     };
     ValidationError: {
       ctx?: Record<string, never>;
@@ -2114,6 +1867,7 @@ export interface operations {
     requestBody?: never;
     responses: _R<_S["BookRowListResponse"]>;
   };
+  stats_book_stats_get: _OpN<_S["BookStatsResponse"]>;
   chat_message_chat_post: {
     parameters: _NP;
     requestBody: _B<_S["ChatRequest"]>;
@@ -2326,95 +2080,6 @@ export interface operations {
       }>;
     requestBody?: never;
     responses: _R<_S["ValuationComponentsResponse"]>;
-  };
-  post_reconciliation_adjustment_reconciliation_adjustments_post: _Op<_S["ReconciliationAdjustmentResponse"], _NP, _S["ReconciliationAdjustmentRequest"]>;
-  list_consistency_checks_reconciliation_consistency_checks_get: {
-    parameters: _QP<{
-        status?: _S["CheckStatus"] | null;
-        check_type?: _S["CheckType"] | null;
-        run_id?: string | null;
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["ConsistencyCheckListResponse"]>;
-  };
-  run_stage2_checks_reconciliation_consistency_checks_runs_post: _Op<_S["ConsistencyCheckListResponse"], _NP, _S["ConsistencyCheckRunRequest"]>;
-  resolve_consistency_check_reconciliation_consistency_checks__check_id__resolutions_post: {
-    parameters: _PP<{
-        check_id: string;
-      }>;
-    requestBody: _B<_S["ResolveCheckRequest"]>;
-    responses: _R<_S["ConsistencyCheckResponse"]>;
-  };
-  list_matches_reconciliation_matches_get: {
-    parameters: _QP<{
-        status?: _S["ReconciliationStatus"] | null;
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["ListResponse_ReconciliationMatchResponse_"]>;
-  };
-  batch_update_matches_reconciliation_matches_post: _Op<_S["ReconciliationMatchBatchResponse"], _NP, _S["ReconciliationMatchBatchRequest"]>;
-  update_match_decision_reconciliation_matches__match_id__patch: {
-    parameters: _PP<{
-        match_id: string;
-      }>;
-    requestBody: _B<_S["ReconciliationMatchDecisionRequest"]>;
-    responses: _R<_S["ReconciliationMatchResponse"]>;
-  };
-  pending_review_queue_reconciliation_pending_get: {
-    parameters: _QP<{
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["ListResponse_ReconciliationMatchResponse_"]>;
-  };
-  get_stage2_review_queue_reconciliation_review_queue_get: {
-    parameters: _QP<{
-        run_id?: string | null;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["Stage2ReviewQueueResponse"]>;
-  };
-  run_reconciliation_reconciliation_runs_post: _Op<_S["ReconciliationRunResponse"], _NP, _S["ReconciliationRunRequest"]>;
-  reconciliation_stats_reconciliation_stats_get: _OpN<_S["ReconciliationStatsResponse"]>;
-  list_anomalies_reconciliation_transactions__txn_id__anomalies_get: {
-    parameters: _PQP<{
-        txn_id: string;
-      }, {
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["AnomalyResponse"][]>;
-  };
-  list_processing_pending_reconciliation_transfers_pending_get: {
-    parameters: _QP<{
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["ListResponse_ProcessingPendingItem_"]>;
-  };
-  get_processing_summary_reconciliation_transfers_summary_get: _OpN<_S["ProcessingSummaryResponse"]>;
-  list_unmatched_reconciliation_unmatched_get: {
-    parameters: _QP<{
-        statement_id?: string | null;
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["ListResponse_BankTransactionSummary_"]>;
-  };
-  submit_unmatched_reviewed_disposition_reconciliation_unmatched__txn_id__reviewed_dispositions_post: {
-    parameters: _PP<{
-        txn_id: string;
-      }>;
-    requestBody: _B<_S["ReviewedDispositionRequest"]>;
-    responses: _R<_S["JournalEntrySummary"]>;
   };
   account_lineage_reports_account_lineage_get: {
     parameters: _QPR<{
@@ -2639,18 +2304,6 @@ export interface operations {
     };
     responses: _R<_S["BankStatementResponse"], 202>;
   };
-  create_classification_feedback_statements_classification_feedback_post: _Op<_S["AiFeedbackResponse"], _NP, _S["AiFeedbackRequest"], 201>;
-  list_classification_suggestions_statements_classification_suggestions_get: {
-    parameters: _QP<{
-        limit?: number;
-        offset?: number;
-        statement_id?: string | null;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["AiSuggestionListResponse"]>;
-  };
-  get_correction_loop_replay_statements_correction_loop_replay_get: _OpN<_S["CorrectionLoopReplayResponse"]>;
-  create_correction_statements_corrections_post: _Op<_S["CorrectionResponse"], _NP, _S["CorrectionRequest"], 201>;
   list_statement_coverage_statements_coverage_get: {
     parameters: _QP<{
         as_of?: string | null;

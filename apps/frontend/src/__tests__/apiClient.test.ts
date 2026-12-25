@@ -171,8 +171,8 @@ describe("apiErrorStructured", () => {
       stubStructuredFetch(status, body);
       let caught: unknown;
       try {
-        await apiOperation("create_correction_statements_corrections_post", {
-          body: { transaction_id: "t1", corrected_category: "DINING" },
+        await apiOperation("put_judgement_book_judgements_put", {
+          body: { about: "out GROCER", category: "DINING" },
         });
       } catch (e) {
         caught = e;
@@ -483,9 +483,7 @@ describe("apiOperation runtime", () => {
       query: { format: "json" },
     });
     await p.apiOperationUpload(UP, { body: fd } as never);
-    await p.apiOperation(
-      "get_correction_loop_replay_statements_correction_loop_replay_get",
-    );
+    await p.apiOperation("stats_book_stats_get");
     expect([st.sessionId, dl2.filename, fm2.mock.calls.length]).toEqual([
       "s-1",
       "s.json",
