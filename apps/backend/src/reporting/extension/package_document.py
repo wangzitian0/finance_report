@@ -28,6 +28,8 @@ from src.audit import (
     current_authoritative_trace_decisions,
     shared_current_authority,
 )
+from src.book import read_payers
+from src.config import settings
 from src.extraction import (
     StatementEvidenceType,
     StatementSourceType,
@@ -484,9 +486,23 @@ def _classification_blockers(unclassified_accounts: list[str]) -> list[PersonalR
 
 
 async def _rows_to_confirm_blockers(
-    db: AsyncSession, user_id: UUID, as_of_date: date
+    db: AsyncSession, user_id: UUID, as_of_date: date, base_currency: str
 ) -> list[PersonalReportPackageReadinessBlocker]:
     """The amounts are in the reports already. A person can say whether their categories are right."""
+    if settings.book_from_rows:
+        payers = await read_payers(db, user_id, base_currency, to_confirm=True, until=as_of_date)
+        if not payers:
+            return []
+        names = [f"{of.text} ({of.amount:.2f} {of.currency})" for of in payers]
+        return [
+            _blocker(
+                "transactions_to_confirm",
+                f"The amounts are in the reports. Nobody knows yet what this money was: {_named(names)}.",
+                label="Money to confirm",
+                count=len(payers),
+                href="/audit",
+            )
+        ]
     rows = await rows_to_confirm(db, user_id, as_of_date=as_of_date)
     if not rows:
         return []
@@ -1048,7 +1064,7 @@ class PackageAssembler:
                 )
                 + classification_blockers
                 + asset_type_blockers
-                + await _rows_to_confirm_blockers(db, user_id, as_of_date),
+                + await _rows_to_confirm_blockers(db, user_id, as_of_date, resolved_base_currency),
             )
             return _PackageEvaluation(
                 contributions=contributions,
@@ -1227,7 +1243,12 @@ class PackageAssembler:
     ) -> tuple[PackageSectionContribution[Any], ...]:
         from src.ledger import list_opening_positions
 
-        openings = await list_opening_positions(db, user_id=user_id, as_of=as_of_date)
+        # An opening of the book names no decision: it follows from the statements, which are inputs already.
+        openings = [
+            position
+            for position in await list_opening_positions(db, user_id=user_id, as_of=as_of_date)
+            if position.decision is not None or position.state != "authoritative"
+        ]
         stmts = await self._statement_contributions(
             db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
         )

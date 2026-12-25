@@ -30,11 +30,11 @@ from src.ledger import (
 )
 from src.pricing import get_exchange_rate_series
 
-_OTHER_SIDES: dict[Side, tuple[str, AccountType, AccountNature | None]] = {
+_OTHER_SIDES: dict[Side, tuple[str, AccountType, AccountNature]] = {
     Side.OUTSIDE: ("Own Accounts Outside These Books", AccountType.EQUITY, AccountNature.OWNER_EQUITY),
     Side.CARD_BILL: ("Expense - Card Bills", AccountType.EXPENSE, AccountNature.OPERATING_EXPENSE),
-    Side.CONFIRM_INCOME: ("Income - To Confirm", AccountType.INCOME, None),
-    Side.CONFIRM_EXPENSE: ("Expense - To Confirm", AccountType.EXPENSE, None),
+    Side.CONFIRM_INCOME: ("Income - To Confirm", AccountType.INCOME, AccountNature.OPERATING_INCOME),
+    Side.CONFIRM_EXPENSE: ("Expense - To Confirm", AccountType.EXPENSE, AccountNature.OPERATING_EXPENSE),
 }
 
 
