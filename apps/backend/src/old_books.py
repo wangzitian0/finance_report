@@ -1,7 +1,7 @@
 """Once for each user whose books the old path made: void its entries and work the books out from the rows.
 
-What a person said of a row stays their word. After this no entry of the old path is live, so a second run finds
-nothing to do. The file goes when production has run it.
+What a person said of a row stays their word. An entry that no rows can work out again stays, and a second run
+finds nothing to do. The file goes when production has run it.
 """
 
 from __future__ import annotations
@@ -14,12 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.book import BookRow, Category, lock_book, payer, read_book_rows, rebuild, say
+from src.book.orm.tables import Resolution
 from src.composition import compose_statement_posting_dependencies
 from src.extraction import BankStatementStatus, TransactionDirection, judge_new_payers, read_statement_rows
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import get_effective_base_currency
-from src.ledger import AccountType, get_or_create_processing_account, void_journal_entry
+from src.ledger import AccountType, get_or_create_processing_account, void_journal_entries
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine, active_journal_entry_filter
 from src.observability import get_logger
@@ -29,8 +30,8 @@ logger = get_logger(__name__)
 _Key = tuple[object, ...]
 
 
-async def _void_old_entries(db: AsyncSession, user_id: UUID) -> int:
-    """Void what the old path booked on the accounts of the statements.
+async def _void_old_entries(db: AsyncSession, user_id: UUID) -> int | None:
+    """Void what the old path booked on the accounts of the statements. None when an earlier start did it.
 
     An entry stays when it also moves an account that no rows can work out again: one of a file that has no stored
     rows, or, in an entry of the system such as an opening balance, an account without statements.
@@ -58,23 +59,25 @@ async def _void_old_entries(db: AsyncSession, user_id: UUID) -> int:
             active_journal_entry_filter(JournalEntry),
         )
     )
-    old, stays = set[UUID](), set[UUID]()
+    old, stays, of_files = set[UUID](), set[UUID](), set[UUID]()
     for entry_id, source_type, account_id, kind in lines:
+        if source_type in STATEMENT_SOURCE_TYPES:
+            of_files.add(entry_id)
         if account_id in accounts:
             old.add(entry_id)
         elif source_type is JournalEntrySourceType.SYSTEM and kind in (AccountType.ASSET, AccountType.LIABILITY):
             stays.add(entry_id)
         if account_id in without_rows:
             stays.add(entry_id)
-    for entry_id in old - stays:
-        await void_journal_entry(
-            db,
-            entry_id,
-            "The books are worked out from the rows of the statements",
-            user_id,
-            base_currency=base,
-            allow_reconciled=True,
-        )
+    # An earlier start did it: no entry of a file is left to void, and the book is made.
+    book = select(JournalEntry.id).where(
+        JournalEntry.user_id == user_id, JournalEntry.source_type == JournalEntrySourceType.BOOK
+    )
+    of_book = select(Resolution.row_id).where(Resolution.user_id == user_id)
+    if not (old - stays) & of_files and await db.scalar(select(book.exists() | of_book.exists())):
+        return None
+    reason = "The books are worked out from the rows of the statements"
+    await void_journal_entries(db, old - stays, reason, user_id, base_currency=base, allow_reconciled=True)
     return len(old - stays)
 
 
@@ -120,15 +123,18 @@ async def _say_again(db: AsyncSession, user_id: UUID, words: dict[_Key, Category
     return bool(of_payer)
 
 
-async def _convert(db: AsyncSession, user_id: UUID) -> None:
+async def _convert(db: AsyncSession, user_id: UUID) -> bool:
     await lock_book(db, user_id)
-    words = await _words_of_the_person(db, user_id)
     voided = await _void_old_entries(db, user_id)
+    if voided is None:
+        return False
+    words = await _words_of_the_person(db, user_id)
     await rebuild(db, user_id)
     if await _say_again(db, user_id, words):
         await rebuild(db, user_id)
     await db.commit()
     logger.info("old_books.converted", user_id=str(user_id), voided=voided, words=len(words))
+    return True
 
 
 async def convert_old_books(session_maker: async_sessionmaker[AsyncSession]) -> None:
@@ -144,8 +150,9 @@ async def convert_old_books(session_maker: async_sessionmaker[AsyncSession]) -> 
     for user_id in users:
         try:
             async with session_maker() as db:
-                await _convert(db, user_id)
-            await judge_new_payers(session_maker, user_id, compose_statement_posting_dependencies())
+                converted = await _convert(db, user_id)
+            if converted:
+                await judge_new_payers(session_maker, user_id, compose_statement_posting_dependencies())
         except Exception:
             # The old entries of this user stand, and the next start tries again.
             logger.exception("old_books.not_converted", user_id=str(user_id))

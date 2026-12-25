@@ -7,7 +7,7 @@ lifecycle verbs; voiding creates its reversal through the system anchored comman
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import cast
@@ -48,6 +48,7 @@ __all__ = [
     "post_journal_entries",
     "post_journal_entry",
     "validate_line_account_ownership",
+    "void_journal_entries",
     "void_journal_entry",
 ]
 
@@ -366,85 +367,91 @@ async def void_journal_entry(
     base_currency: str | None = None,
     allow_reconciled: bool = False,
 ) -> JournalEntry:
-    """
-    Void a posted journal entry by creating a reversal entry.
+    """Void one posted journal entry and return its reversal entry. See ``void_journal_entries``."""
+    [reversal_entry] = await void_journal_entries(
+        db, [entry_id], reason, user_id, base_currency=base_currency, allow_reconciled=allow_reconciled
+    )
+    await db.refresh(reversal_entry, ["lines"])
+    return reversal_entry
 
-    Args:
-        db: Database session
-        entry_id: Journal entry UUID to void
-        reason: Reason for voiding
-        user_id: User UUID for security check
 
-    Returns:
-        Reversal journal entry
-
-    Raises:
-        ValidationError: If entry cannot be voided
-    """
-    # Get original entry
-    result = await db.execute(select(JournalEntry).where(JournalEntry.id == entry_id))
-    entry = result.scalar_one_or_none()
-
-    if not entry:
-        raise ValidationError(f"Journal entry {entry_id} not found")
-    if entry.user_id != user_id:
-        raise ValidationError("Journal entry does not belong to user")
+async def void_journal_entries(
+    db: AsyncSession,
+    entry_ids: Collection[UUID],
+    reason: str,
+    user_id: UUID,
+    *,
+    base_currency: str | None = None,
+    allow_reconciled: bool = False,
+) -> list[JournalEntry]:
+    """Void posted entries, each by a reversal entry, without statements per entry. All of them or none."""
+    found = {
+        entry.id: entry
+        for entry in await db.scalars(
+            select(JournalEntry)
+            .where(JournalEntry.id.in_(entry_ids))
+            .options(selectinload(JournalEntry.lines))
+            .execution_options(populate_existing=True)
+        )
+    }
+    reversals_already = await list_reversal_entry_ids(db, user_id=user_id, entry_ids=list(found))
     allowed_statuses = (
         (JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED) if allow_reconciled else (JournalEntryStatus.POSTED,)
     )
-    if entry.source_type is JournalEntrySourceType.BOOK:
-        raise ValidationError("This entry follows from a statement. Change its category on the page of the statement")
-    if entry.status not in allowed_statuses:
-        raise ValidationError("Can only void posted entries")
-    if await list_reversal_entry_ids(db, user_id=user_id, entry_ids=[entry.id]):
-        raise ValidationError("Cannot void a reversal entry: enter the original again instead")
-
-    # Load lines
-    await db.refresh(entry, ["lines"])
-    historical_base = _historical_reversal_base_currency(
-        entry.lines,
-        fallback_base_currency=base_currency,
-        stored_base_currency=entry.base_currency,
-    )
-    await _set_transaction_base_currency(db, historical_base)
+    by_base: dict[str, list[JournalEntry]] = {}
+    for entry_id in entry_ids:
+        entry = found.get(entry_id)
+        if not entry:
+            raise ValidationError(f"Journal entry {entry_id} not found")
+        if entry.user_id != user_id:
+            raise ValidationError("Journal entry does not belong to user")
+        if entry.source_type is JournalEntrySourceType.BOOK:
+            raise ValidationError(
+                "This entry follows from a statement. Change its category on the page of the statement"
+            )
+        if entry.status not in allowed_statuses:
+            raise ValidationError("Can only void posted entries")
+        if entry.id in reversals_already:
+            raise ValidationError("Cannot void a reversal entry: enter the original again instead")
+        historical_base = _historical_reversal_base_currency(
+            entry.lines, fallback_base_currency=base_currency, stored_base_currency=entry.base_currency
+        )
+        by_base.setdefault(historical_base, []).append(entry)
 
     # Keep a correction on the same anchored command boundary as every other
     # new financial fact. The original entry id is the immutable source identity.
-    from src.ledger.extension.anchored_posting import submit_system_journal_entry
+    from src.ledger.extension.anchored_posting import SystemJournalCommandSpec, submit_system_journal_entries
 
-    reversal_entry = await submit_system_journal_entry(
-        db,
-        user_id=user_id,
-        entry_date=entry.entry_date,
-        memo=fit_journal_memo(f"VOID: {entry.memo}"),
-        lines_data=[
-            {
-                "account_id": line.account_id,
-                "direction": Direction.CREDIT if line.direction == Direction.DEBIT else Direction.DEBIT,
-                "amount": line.amount,
-                "currency": line.currency,
-                "fx_rate": line.fx_rate,
-                "event_type": line.event_type,
-                "tags": line.tags,
-            }
-            for line in entry.lines
-        ],
-        base_currency=historical_base,
-        operation="void-reversal",
-        source_id=entry.id,
-    )
-
-    # Update original entry
-    entry.status = JournalEntryStatus.VOID
-    entry.void_reason = reason
-    entry.void_reversal_entry_id = reversal_entry.id
-    entry.updated_at = datetime.now(UTC)
-
+    copied = ("account_id", "amount", "currency", "fx_rate", "event_type", "tags")
+    voided: list[JournalEntry] = []
+    for historical_base, entries in by_base.items():
+        reversal_entries = await submit_system_journal_entries(
+            db,
+            user_id=user_id,
+            base_currency=historical_base,
+            commands=[
+                SystemJournalCommandSpec(
+                    entry_date=entry.entry_date,
+                    memo=fit_journal_memo(f"VOID: {entry.memo}"),
+                    lines_data=[
+                        {name: getattr(line, name) for name in copied}
+                        | {"direction": Direction.CREDIT if line.direction == Direction.DEBIT else Direction.DEBIT}
+                        for line in entry.lines
+                    ],
+                    operation="void-reversal",
+                    source_id=entry.id,
+                )
+                for entry in entries
+            ],
+        )
+        for entry, reversal_entry in zip(entries, reversal_entries, strict=True):
+            entry.status = JournalEntryStatus.VOID
+            entry.void_reason = reason
+            entry.void_reversal_entry_id = reversal_entry.id
+            entry.updated_at = datetime.now(UTC)
+        voided += reversal_entries
     await db.flush()
-    # The lifecycle service returns a complete aggregate. Callers may commit
-    # before inspecting reversal lines, where async lazy loading is invalid.
-    await db.refresh(reversal_entry, ["lines"])
-    return reversal_entry
+    return voided
 
 
 async def get_owned_journal_entry(
