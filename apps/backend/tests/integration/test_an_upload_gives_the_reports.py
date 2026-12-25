@@ -71,14 +71,6 @@ async def test_the_mark_goes_when_a_person_decides(client: AsyncClient, model_na
     assert await _flows(client) == _money("500.00", "120.00", "380.00")
 
 
-async def _name(client: AsyncClient, row_id: str, account_id: str, **answer) -> None:
-    named = await client.post(
-        f"/reconciliation/unmatched/{row_id}/reviewed-dispositions",
-        json={"counter_account_id": account_id, "rationale": "Statement review", **answer},
-    )
-    assert named.status_code == 200, named.text
-
-
 FIRST_BILL = _bank_csv(
     *MARCH, "0.00", "-145.00", [("2026-03-06", "SHOES", "210.00", ""), ("2026-03-24", "SHOES REFUND", "", "65.00")]
 )
