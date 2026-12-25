@@ -22,6 +22,7 @@ from sqlalchemy import event, select
 from src.extraction.extension.shared_days import listings_of
 from src.extraction.extension.statement_validation import resolve_statement_transactions
 from src.extraction.orm.statement_summary import StatementSummary
+from src.reconciliation.orm.reconciliation import ReconciliationMatch
 from tests.integration.test_an_entry_must_be_the_same_money import _manual_entry, _run_matching
 from tests.integration.test_core_journeys_books import _approve_if_waiting, _flows
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
@@ -508,19 +509,52 @@ async def test_a_refund_is_not_matched_with_what_the_books_took_back(client: Asy
     assert (await _balances(client))["DBS Savings"] == Decimal("1005.00")
 
 
-async def test_a_row_that_matching_found_on_the_other_statement_is_booked_once(
-    client: AsyncClient, model_names_rows
+@pytest.mark.parametrize("approved_first", [True, False], ids=["the-second-is-approved", "the-second-waits"])
+async def test_matching_does_not_take_a_row_for_the_other_statements_entry(
+    client: AsyncClient, model_names_rows, approved_first: bool
 ) -> None:
+    """Matching runs while the second statement waits. Each statement still answers for its own rows."""
     model_names_rows(CATEGORIES)
     account = await _account(client, "DBS Savings", "ASSET")
     may, later = CUTS["from-the-middle-of-may"]
-    await _post(client, "may.csv", may, "DBS", account)
+    first = await _post(client, "may.csv", may, "DBS", account)
     second = await _upload(client, "later.csv", later, "DBS", account_id=account)
     await _run_matching(client)
+    if approved_first:
+        await _confirm_and_approve(client, second)
+        await _assert_the_history_is_booked_once(client)
+
+    removed = await client.delete(f"/statements/{first}")
+
+    assert removed.status_code == 204, removed.text
+    await _confirm_and_approve(client, second)
+    assert await _flows(client) == _money("10.00", "1100.00", "-1090.00")
+    assert (await _balances(client))["DBS Savings"] == Decimal("2910.00")
+
+
+@pytest.mark.parametrize(
+    ("start", "opening", "closing", "spent"),
+    [("2026-05-31", "995.00", "985.00", "15.00"), ("2026-05-01", "1000.00", "990.00", "10.00")],
+    ids=["it-goes-on-during-that-day", "it-covers-the-month-too"],
+)
+async def test_matching_does_not_take_a_later_payment_for_an_earlier_one(
+    client: AsyncClient, db, model_names_rows, start: str, opening: str, closing: str, spent: str
+) -> None:
+    """One KOPI when the first file was saved. The second file lists two of that day."""
+    model_names_rows(CATEGORIES)
+    account = await _account(client, "DBS Savings", "ASSET")
+    may = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "995.00", [("2026-05-31", "KOPI", "5.00", "")])
+    june = _bank_csv(start, "2026-06-30", opening, closing, [("2026-05-31", "KOPI REF 7", "5.00", "")] * 2)
+    await _post(client, "may.csv", may, "DBS", account)
+    second = await _upload(client, "june.csv", june, "DBS", account_id=account)
+    await _run_matching(client)
+    # Which of the two equal rows matching takes depended on their ids, so a right sum alone proves nothing.
+    assert (await db.scalars(select(ReconciliationMatch.id))).all() == []
 
     await _confirm_and_approve(client, second)
 
-    await _assert_the_history_is_booked_once(client)
+    assert await _flows(client) == _money("0.00", spent, f"-{spent}")
+    assert (await _balances(client))["DBS Savings"] == Decimal(closing)
 
 
 async def test_statements_whose_balances_disagree_are_not_joined(client: AsyncClient, model_names_rows) -> None:

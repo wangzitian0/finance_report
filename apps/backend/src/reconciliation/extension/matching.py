@@ -43,7 +43,7 @@ from src.reconciliation.extension.candidate_policy import (
     prune_candidates,
 )
 from src.reconciliation.extension.config import load_reconciliation_config
-from src.reconciliation.extension.entry_reads import is_entry_balanced, settling_entries
+from src.reconciliation.extension.entry_reads import entry_bank_side_amount, is_entry_balanced, settling_entries
 from src.reconciliation.extension.repository import (
     HAND_RECORDED,
     SqlReconciliationRepository,
@@ -453,6 +453,20 @@ async def match_rows_with_hand_entries(
     return matches
 
 
+def _may_be_on_another_statement(txn: AtomicTransactionView, context: MatchingContext) -> bool:
+    """Say whether another row of the account posted this day's money already.
+
+    Only the approval compares the two statements, so nothing posts the row before.
+    """
+    account_id = context.account_ids.get(txn.id)
+    return account_id is not None and any(
+        entry.entry_date == txn.txn_date
+        and context.claims.is_of_another_row(entry, account_id, txn.id)
+        and entry_bank_side_amount(entry, txn.direction, currency=txn.currency, account_id=account_id) == txn.amount
+        for entry in context.get_candidates_for_date(txn.txn_date)
+    )
+
+
 async def _match_against_books(
     db: AsyncSession,
     transactions: list[AtomicTransactionView],
@@ -595,7 +609,7 @@ async def execute_matching(
     matches.extend(
         await run_transfer_detection_phase(
             db,
-            transactions=transactions,
+            transactions=[txn for txn in transactions if not _may_be_on_another_statement(txn, context)],
             matched_txn_ids=matched_txn_ids,
             repository=repo,
             user_id=user_id,
