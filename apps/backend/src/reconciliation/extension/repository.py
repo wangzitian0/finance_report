@@ -85,8 +85,9 @@ async def entries_that_stand_for_rows(
 ) -> dict[UUID, UUID]:
     """For each row that needs no entry of its own: the entry it was matched with, or itself when a void settled it.
 
-    A void settles the row that the entry was posted from. It says nothing about a row that was matched with the
-    entry, such as one that a person typed in: another statement may still book the event of that row.
+    A void of an entry that came from a statement settles each row that it held: the row that it was posted from and
+    the rows matched with it, such as the receipt of a payment on the bill of the card. A void of an entry that a
+    person typed in says nothing about the rows: another statement may still book their event.
     """
     matched = await db.execute(_accepted_matches(ReconciliationMatch.atomic_txn_id.in_(txn_ids)))
     released = (
@@ -100,8 +101,12 @@ async def entries_that_stand_for_rows(
     entries = await list_owned_journal_entries_by_ids(
         db, user_id=user_id, entry_ids={UUID(entry_id) for _txn_id, entry_ids in released for entry_id in entry_ids}
     )
-    posted_from = {entry.source_id for entry in entries if entry.status == JournalEntryStatus.VOID}
-    voided = {txn_id for txn_id, _entry_ids in released if txn_id in posted_from}
+    of_a_statement = {
+        str(entry.id)
+        for entry in entries
+        if entry.status == JournalEntryStatus.VOID and entry.source_type not in HAND_RECORDED
+    }
+    voided = {txn_id for txn_id, entry_ids in released if not of_a_statement.isdisjoint(entry_ids)}
     return {txn_id: txn_id for txn_id in voided} | {txn_id: entry_id for txn_id, entry_id in matched}
 
 

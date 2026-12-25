@@ -21,6 +21,7 @@ from src.extraction import (
     list_atomic_txn_source_document_ids,
     list_user_atomic_transaction_ids,
     lock_atomic_transaction,
+    rows_on_several_statements,
 )
 from src.ledger import (
     JournalEntryStatus,
@@ -33,10 +34,10 @@ from src.ledger import (
 )
 from src.observability import get_logger
 from src.platform import ResourceNotFoundError
-from src.reconciliation.base.category_table import TransactionCategory
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus
 from src.reconciliation.base.errors import SharedEntryCorrectionError
 from src.reconciliation.base.types import ReconciliationStatus
+from src.reconciliation.extension.transfer_pairs import current_transfer_leg_clauses
 from src.reconciliation.orm.ai_feedback import AiFeedback
 from src.reconciliation.orm.classification import TransactionClassification
 from src.reconciliation.orm.correction import CorrectionLog
@@ -100,19 +101,41 @@ async def _refuse_to_void_more_than_the_row(db: AsyncSession, *, user_id: UUID, 
         )
 
 
+async def _is_taken_back(db: AsyncSession, *, user_id: UUID, transaction_id: UUID) -> bool | None:
+    """Whether the books took back an entry of the row. ``None`` when the row has no entry."""
+    entry_ids = await list_non_void_entry_ids_for_transaction(db, user_id=user_id, transaction_id=transaction_id)
+    if not entry_ids:
+        return None
+    return any([await is_taken_back_as_a_repeat(db, user_id=user_id, entry_id=entry_id) for entry_id in entry_ids])
+
+
 async def _refuse_a_category_that_the_books_took_back(db: AsyncSession, *, user_id: UUID, transaction_id: UUID) -> None:
     """Refuse a correction that changes nothing, because another entry stands for the event.
 
     Another statement of the account lists this row too. What a person says last of one of the two rows counts, unless
     a match holds the event: the entry that a person typed in for it, or one that is a row of another account as well.
+    That the row is a transfer is no change to refuse when the entry of the other statement stands: that entry has the
+    other side already, or it stays because of what the person said.
     """
-    for entry_id in await list_non_void_entry_ids_for_transaction(db, user_id=user_id, transaction_id=transaction_id):
-        if await is_taken_back_as_a_repeat(db, user_id=user_id, entry_id=entry_id):
-            raise SharedEntryCorrectionError(
-                "Another statement of this account lists this transaction too, and one journal entry stands for both. "
-                "A person typed that entry in, or it is also a row of another account, such as a payment on the bill "
-                "of a card. Void that entry in the journal, then decide this transaction again."
-            )
+    if not await _is_taken_back(db, user_id=user_id, transaction_id=transaction_id):
+        return
+    is_a_transfer = await db.scalar(
+        select(ReconciliationMatch.id)
+        .where(ReconciliationMatch.atomic_txn_id == transaction_id, *current_transfer_leg_clauses())
+        .limit(1)
+    )
+    if is_a_transfer is not None:
+        for group in await rows_on_several_statements(db, user_id):
+            if transaction_id not in (row_ids := {row_id for ids in group.row_ids_by_statement for row_id in ids}):
+                continue
+            for row_id in row_ids - {transaction_id}:
+                if await _is_taken_back(db, user_id=user_id, transaction_id=row_id) is False:
+                    return
+    raise SharedEntryCorrectionError(
+        "Another statement of this account lists this transaction too, and one journal entry stands for both. "
+        "A person typed that entry in, or it is also a row of another account, such as a payment on the bill "
+        "of a card. Void that entry in the journal, then decide this transaction again."
+    )
 
 
 async def record_correction(
@@ -214,9 +237,7 @@ async def record_correction(
 
         if repost_approved_statement is not None:
             await repost_approved_statement(db, statement, user_id, [txn])
-        # Of an entry that is also a row of another own account, "a transfer" says what the books say already.
-        if canonical_category != TransactionCategory.TRANSFER.value:
-            await _refuse_a_category_that_the_books_took_back(db, user_id=user_id, transaction_id=txn.id)
+        await _refuse_a_category_that_the_books_took_back(db, user_id=user_id, transaction_id=txn.id)
 
     logger.info(
         "Correction recorded",

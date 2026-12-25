@@ -400,6 +400,80 @@ async def test_a_void_of_a_typed_entry_gives_the_row_its_own_entry_back(client: 
     assert await _flows(client) == once
 
 
+@pytest.mark.parametrize("bills", [1, 2])
+async def test_a_void_of_a_card_payment_reaches_every_bill_that_lists_it(
+    client: AsyncClient, model_places_nothing, bills: int
+) -> None:
+    """The receipt on the bill rests on the entry of the bank's row. A second bill lists the receipt too."""
+    dbs, card = await _account(client, "DBS Savings", "ASSET"), await _account(client, "Citi Card", "LIABILITY")
+    paid = _bank_csv("2026-05-01", "2026-05-31", "1000.00", "500.00", [("2026-05-10", "PAID OUT", "500.00", "")])
+    bank = await _upload(client, "may.csv", paid, "DBS", account_id=dbs)
+    named = await client.post(
+        f"/reconciliation/unmatched/{(await _row(client, bank, 'PAID OUT'))['id']}/reviewed-dispositions",
+        json={"intent": "card_repayment", "counter_account_id": card, "rationale": "It paid the card"},
+    )
+    assert named.status_code == 200, named.text
+    await _approve_if_waiting(client, bank)
+    received = _bank_csv("2026-05-01", "2026-05-31", "700.00", "200.00", [("2026-05-10", "RECEIVED", "", "500.00")])
+    bill = await _upload(client, "bill.csv", received, "Citi", account_id=card)
+    await _run_matching(client)
+    [suggested] = (await _get(client, "/reconciliation/pending"))["items"]
+    accepted = await client.patch(f"/reconciliation/matches/{suggested['id']}", json={"action": "accept"})
+    assert accepted.status_code == 200, accepted.text
+    await _approve_if_waiting(client, bill)
+    if bills == 2:
+        await _post(client, "bill2.csv", received.replace(b"RECEIVED", b"THANK YOU 9"), "Citi", card)
+
+    await _void(client, "PAID OUT")
+
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Citi Card"]) == (Decimal("1000.00"), Decimal("700.00"))
+    assert await _flows(client) == _money("0.00", "0.00", "0.00")
+    assert await _in_transit(client) == Decimal("0.00")
+
+
+@pytest.mark.parametrize("bank_file", ["first", "second"])
+async def test_a_person_can_take_a_category_of_a_card_payment_back(
+    client: AsyncClient, model_names_rows, bank_file: str
+) -> None:
+    """Two files of the bank and two bills list one payment. The person calls it shopping, and then a payment again."""
+    rows = {"PAID OUT": "bank", "FAST CARD 12": "bank", "RECEIVED": "card", "THANK YOU 9": "card"}
+    model_names_rows(dict.fromkeys(rows, "CARD_REPAYMENT"))
+    accounts = {
+        "bank": await _account(client, "DBS Savings", "ASSET"),
+        "card": await _account(client, "Citi Card", "LIABILITY"),
+    }
+    files = {}
+    for memo in ("PAID OUT", "RECEIVED", "FAST CARD 12", "THANK YOU 9"):
+        out, into, balances = (
+            ("500.00", "", ("1000.00", "500.00")) if rows[memo] == "bank" else ("", "500.00", ("700.00", "200.00"))
+        )
+        content = _bank_csv("2026-05-01", "2026-05-31", *balances, [("2026-05-10", memo, out, into)])
+        bank = "DBS" if rows[memo] == "bank" else "Citi"
+        files[memo] = await _post(client, f"{memo}.csv", content, bank, accounts[rows[memo]])
+    paid = _money("0.00", "0.00", "0.00")
+    assert await _flows(client) == paid
+
+    async def say(memo: str, category: str) -> None:
+        row = await _row(client, files[memo], memo)
+        answer = await client.post(
+            "/statements/corrections", json={"transaction_id": row["id"], "corrected_category": category}
+        )
+        assert answer.status_code == 201, answer.text
+
+    await say("FAST CARD 12", "SHOPPING")
+    assert await _flows(client) == _money("500.00", "500.00", "0.00")
+    await say("PAID OUT" if bank_file == "first" else "FAST CARD 12", "CARD_REPAYMENT")
+
+    assert await _flows(client) == paid
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Citi Card"]) == (Decimal("500.00"), Decimal("200.00"))
+    assert await _in_transit(client) == Decimal("0.00")
+    # What was said last counts, also when it is the category again.
+    await say("PAID OUT", "SHOPPING")
+    assert await _flows(client) == _money("500.00", "500.00", "0.00")
+
+
 async def _account_id(client: AsyncClient, name: str) -> str:
     return next(item["id"] for item in (await _get(client, "/accounts"))["items"] if item["name"] == name)
 

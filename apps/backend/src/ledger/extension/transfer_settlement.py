@@ -86,6 +86,8 @@ class LegEvidence:
     paired: Mapping[UUID, UUID] = field(default_factory=dict)
     # They name where their money went.
     named: Collection[UUID] = frozenset()
+    # A person said that they are transfers.
+    said_by_a_person: Collection[UUID] = frozenset()
     # The model was not sure that they are transfers.
     guessed: Collection[UUID] = frozenset()
 
@@ -174,20 +176,26 @@ async def _entries_that_repeat(
 
     paired = {row_id for row_id, entries in by_row.items() for entry in entries if entry.entry_id in legs.paired}
 
-    def doubt(row_id: UUID, *, beside_a_pair: bool) -> tuple[int, float]:
+    called_a_transfer = {
+        row_id: max(entry.booked_at.timestamp() for entry in entries)
+        for row_id, entries in by_row.items()
+        if any(entry.entry_id in legs.said_by_a_person for entry in entries)
+    }
+
+    def doubt(row_id: UUID, *, told_beside_a_pair: float | None) -> tuple[int, float]:
+        """What a person said last counts. A person who calls a row a transfer speaks for its pair, if there is one:
+        ``told_beside_a_pair`` is when."""
         entries = by_row[row_id]
         entry_ids = {entry.entry_id for entry in entries}
         if entry_ids & is_also_another_row:
             return -1, 0
-        lines = [line for entry in entries for line in entry.lines]
-        tags = [line.tags or {} for line in lines]
-        is_named = bool(entry_ids & legs.named) or any(NAMED_BY_TAG in of_line for of_line in tags)
-        # A person who calls the row a transfer says no more than the pair does.
-        if is_named and not (beside_a_pair and any(line.event_type in _LEG_EVENT_TYPES for line in lines)):
-            # What a person said last counts.
+        tags = [line.tags or {} for entry in entries for line in entry.lines]
+        if any(NAMED_BY_TAG in of_line for of_line in tags):
             return 0, -max(entry.booked_at.timestamp() for entry in entries)
         if row_id in paired:
-            return 1, 0
+            return (1, 0) if told_beside_a_pair is None else (0, -told_beside_a_pair)
+        if row_id in called_a_transfer and told_beside_a_pair is None:
+            return 0, -called_a_transfer[row_id]
         is_unnamed = any(entry.account_names & set(general_names) for entry in entries) or any(
             of_line.get("economic_category") in unnamed_categories for of_line in tags
         )
@@ -199,8 +207,9 @@ async def _entries_that_repeat(
         own_entry_ids = {entry.entry_id for row_id in group.row_ids for entry in by_row.get(row_id, ())}
         elsewhere = {row_id: entry_id for row_id, entry_id in covered.items() if entry_id not in own_entry_ids}
         needed = max(0, group.events - group.events_covered(elsewhere))
+        told = [called_a_transfer[row_id] for row_id in booked if row_id in called_a_transfer]
         has_a_pair = not paired.isdisjoint(booked)
-        order = partial(doubt, beside_a_pair=has_a_pair)
+        order = partial(doubt, told_beside_a_pair=max(told) if told and has_a_pair else None)
         for row_id in sorted(booked, key=order)[needed:]:
             repeated |= {entry.entry_id: entry for entry in by_row[row_id]}
     return repeated

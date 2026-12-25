@@ -64,6 +64,7 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
                     or_(breakdown.has_key("user_category"), breakdown["ai_category"].astext.in_(_NOT_SPENT)).label(
                         "is_named"
                     ),
+                    breakdown.has_key("user_category").label("is_said_by_a_person"),
                     is_guess.label("is_guess"),
                 )
                 .join(ReconciliationMatch, ReconciliationMatch.id == ReconciliationMatchJournalEntry.match_id)
@@ -92,6 +93,7 @@ async def settle_transfers_of_book(db: AsyncSession, user_id: UUID, *, base_curr
         return LegEvidence(
             paired={leg.journal_entry_id: leg.paired_with for leg in legs if leg.paired_with is not None},
             named={leg.journal_entry_id for leg in legs if leg.is_named},
+            said_by_a_person={leg.journal_entry_id for leg in legs if leg.is_said_by_a_person},
             guessed={leg.journal_entry_id for leg in legs if leg.is_guess},
         )
 
