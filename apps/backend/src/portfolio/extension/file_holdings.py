@@ -59,9 +59,7 @@ async def rebuild_holdings(
     await settle(db, user_id)
     files = await list_broker_files(db, user_id)
     lists = [
-        _listed(f)
-        for f in files
-        if f.status is BankStatementStatus.APPROVED and f.account_id and f.on and f.positions
+        _listed(f) for f in files if f.status is BankStatementStatus.APPROVED and f.account_id and f.on and f.positions
     ]
     wanted = {
         text_digest("|".join([str(user_id), of.on.isoformat(), of.holding.asset, of.broker])): {

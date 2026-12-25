@@ -152,7 +152,8 @@ async def _keep_rows(db: AsyncSession, user_id: UUID) -> None:
 
 def _balances(statement: StatementSummary) -> list[tuple[str, Decimal | None, Decimal | None]]:
     each = [(b.currency.code, b.opening.amount, b.closing.amount) for b in statement.typed_currency_balances()]
-    if len(each) > 1:
+    # One entry alone is of another currency when the statement's own printed figure was not cash.
+    if len(each) > 1 or (each and statement.closing_balance is None):
         return each
     return [(statement.currency or "", statement.effective_opening_balance(), statement.closing_balance)]
 
