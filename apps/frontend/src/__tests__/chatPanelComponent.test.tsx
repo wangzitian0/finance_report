@@ -30,7 +30,7 @@ describe("ChatPanel", () => {
     X.chkLnk("Balance Sheet TRUSTED", "/reports?tab=balance-sheet"); X.chkLnk("Review 2", "/reconciliation?tab=review-queue"); v1.unmount();
 
     mockChat({ suggestions: [] }, X.CHAT_TABLE_HISTORY);
-    const { container } = R(<ChatPanel initialPrompt="Analyze this account" />);
+    const { container } = R(<ChatPanel initialPrompt="Analyze this account" autoSendInitialPrompt={false} />);
     E(await S.findByTestId("chat-bubble-user")).toHaveClass("justify-end");
     E(S.getByTestId("chat-bubble-assistant")).toHaveClass("justify-start");
     X.checkChatTable(container);
