@@ -157,17 +157,6 @@ CHECKS: tuple[Check, ...] = (
         why="openapi.json or frontend API types changed: api-types and api-operations must remain in sync (#1004, #2134)",
     ),
     _py_check(
-        "api-reference",
-        (
-            *OPENAPI_INPUT_GLOBS,
-            "docs/reference/api.md",
-            "common/platform/generate_api_reference.py",
-        ),
-        "common.platform.generate_api_reference",
-        "--check",
-        why="router/schema or api.md changed: generated API reference must remain in sync",
-    ),
-    _py_check(
         "toolchain-contract",
         (
             "toolchain.toml",

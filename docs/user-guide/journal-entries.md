@@ -64,4 +64,4 @@ Entries can be created from different sources: | Source | Description |
 ## Best Practices
 !!! tip "Use Descriptive Memos" Include payee, purpose, and reference numbers in the memo. !!! tip "Date Accuracy" Use the actual transaction date, not the entry date. !!! tip "Review Before Posting" Double-check accounts and amounts before posting. !!! tip "Regular Reconciliation" Reconcile with bank statements monthly to catch errors.
 ## Next Steps
-- [Reconcile with bank statements](reconciliation.md) - [View API reference](../reference/api.md) - [Understand the accounting model](https://github.com/wangzitian0/finance_report/blob/main/common/ledger/readme.md)
+- [Reconcile with bank statements](reconciliation.md) - [View API reference](https://report.zitian.party/api/docs) - [Understand the accounting model](https://github.com/wangzitian0/finance_report/blob/main/common/ledger/readme.md)

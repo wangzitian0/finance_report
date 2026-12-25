@@ -1,6 +1,6 @@
 # Database Schema SSOT
 
-> **SSOT Key**: `schema` | PostgreSQL layering, enum naming, and migration guardrails. Live DDL inventory: [db-schema.md](../../docs/reference/db-schema.md) (`common.meta.extension.generate_db_schema_reference`). API inventory: [api.md](../../docs/reference/api.md).
+> **SSOT Key**: `schema` | PostgreSQL layering, enum naming, and migration guardrails. Live DDL inventory: [db-schema.md](../../docs/reference/db-schema.md) (`common.meta.extension.generate_db_schema_reference`). API inventory: `/api/docs`.
 
 <a id="data-layering"></a>
 ## 1. Data Layering Model

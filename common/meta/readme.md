@@ -1,7 +1,7 @@
 <a id="package-model"></a>
 # Package model — a package is a DDD bounded context
 
-SSOT for package structure, five-layer DAG topology (`meta < infra < middleware < domain < app`), and business user-case governance. The user-case registry is [`data/user_cases.yaml`](./data/user_cases.yaml) (id, title, level, domain); tests claim a case with `@pytest.mark.uc`, and [`common/testing/uc_report.py`](../testing/uc_report.py) reports the proof each case has.
+SSOT for package structure, five-layer DAG topology (`meta < infra < middleware < domain < app`), and business user-case governance. The user-case registry is [`data/user_cases.yaml`](./data/user_cases.yaml) (id, title, level, domain); tests name their case with `@pytest.mark.uc`.
 
 ## What a package is
 

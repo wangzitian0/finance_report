@@ -1,4 +1,4 @@
-"""Download the test-board artifact of the newest ``main`` run that has one.
+"""Download the household book of the newest ``main`` run that has one.
 
 Usage::
 
@@ -27,8 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-ARTIFACT = "test-board"
-MEMBERS = ("uc_report.json", "classification_report.json")
+ARTIFACT = "household-book"
+MEMBERS = ("household_book.json",)
 WORKFLOW = "ci.yml"
 RUNS_SEARCHED = 30
 
@@ -90,9 +90,8 @@ def main(argv: Sequence[str] | None = None, fetch: Fetch = gh_api, now: datetime
     artifact_id, run = found
     archive = fetch(f"repos/{args.repo}/actions/artifacts/{artifact_id}/zip")
     names = extract(archive, args.out_dir, args.member or MEMBERS, args.artifact)
-    title = "Test board" if args.artifact == ARTIFACT else args.artifact
     print(
-        f"{title} baseline: main at {run['head_sha'][:8]}, {age(run['created_at'], now or datetime.now(UTC))} "
+        f"{args.artifact} baseline: main at {run['head_sha'][:8]}, {age(run['created_at'], now or datetime.now(UTC))} "
         f"(run {run['id']} of {run['created_at']}; {', '.join(names)})"
     )
     return 0

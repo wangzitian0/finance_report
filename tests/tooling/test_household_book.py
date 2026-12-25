@@ -1569,7 +1569,7 @@ def test_the_baseline_of_main_is_read_from_the_household_artifact(
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as bundle:
         bundle.writestr("household_book.json", "{}")
-        bundle.writestr("uc_report.json", "{}")
+        bundle.writestr("household_book.md", "")
     run = {"id": 7, "head_sha": "a" * 40, "created_at": "2026-05-01T00:00:00Z"}
 
     def fetch(path: str) -> bytes:

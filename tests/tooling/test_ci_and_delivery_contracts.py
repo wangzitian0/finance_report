@@ -29,7 +29,7 @@ from common.meta.extension import migration_risk  # noqa: E402
 from common.testing import preflight  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from infra2_sdk.delivery import RuntimeHooksManifest  # noqa: E402
-from common.testing import matrix, test_inventory, test_selection  # noqa: E402
+from common.testing import matrix, test_selection  # noqa: E402
 from tests.tooling.hook_text import hook_text  # noqa: E402
 from tests.e2e.deployment_pin import (  # noqa: E402
     assert_pinned_deployment,
@@ -64,7 +64,6 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
         "env-manifests",
         "openapi-spec",
         "api-types",
-        "api-reference",
         "toolchain-contract",
         "lockfile-registry",
         "runtime-hooks-manifest",
@@ -79,7 +78,6 @@ def test_testing_preflight_1_static_selection_and_watch_paths() -> None:
     assert {c.name for c in preflight.select_checks(["apps/backend/src/main.py"])} == {
         "backend-format",
         "openapi-spec",
-        "api-reference",
     }
     assert "migration-risk" in {
         c.name
@@ -1629,8 +1627,8 @@ def _pytest_arguments(job: str, root_argument: str) -> list[str]:
     return words[words.index("pytest") + 1 :]
 
 
-def test_every_backend_test_is_selected_by_a_ci_job() -> None:
-    """A test no job selects passes by not running: pin the two commands and the marks."""
+def test_the_two_backend_jobs_select_by_one_mark() -> None:
+    """A test no job selects passes by not running: pin the two commands and the default marks."""
     assert _pytest_arguments("backend", "tests") == [
         "tests",
         "-n",
@@ -1681,20 +1679,6 @@ def test_every_backend_test_is_selected_by_a_ci_job() -> None:
         text = conftest.read_text(encoding="utf-8")
         assert "collect_ignore" not in text and "pytest_ignore_collect" not in text
 
-    runs_nowhere = []
-    for path in sorted((BACKEND / "tests").rglob("test_*.py")):
-        relative = path.relative_to(ROOT).as_posix()
-        journey = path.is_relative_to(BACKEND / "tests" / "integration")
-        nodes, _ = test_inventory.scan_source(
-            relative, path.read_text(encoding="utf-8")
-        )
-        runs_nowhere += [
-            f"{relative}::{node.name}"
-            for node in nodes
-            if ("integration" in node.markers) is not journey or "e2e" in node.markers
-        ]
-    assert runs_nowhere == []
-
 
 def test_the_backend_step_reaches_pytest_and_keeps_its_exit_code(
     tmp_path: Path,
@@ -1730,13 +1714,6 @@ def test_the_backend_step_reaches_pytest_and_keeps_its_exit_code(
 def test_a_frontend_lockfile_change_runs_the_frontend_checks() -> None:
     selected = preflight.select_checks(["apps/frontend/package-lock.json"])
     assert any(check.name == "frontend-static" for check in selected)
-
-
-def test_the_board_finds_every_ci_command_it_counts() -> None:
-    """A stale anchor makes the board count a whole stage as run nowhere."""
-    problems: list[str] = []
-    test_inventory.load_stage_plan(ROOT, problems)
-    assert problems == []
 
 
 def test_the_money_journey_runs_before_merge() -> None:

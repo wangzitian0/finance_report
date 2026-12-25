@@ -77,7 +77,10 @@ def test_the_pages_of_a_statement_give_the_same_file_each_time() -> None:
 def test_the_page_shows_the_difference_and_the_file_that_is_missing() -> None:
     result = run.Result({"title": "A club", "report": {"income": "3638.97"}})
     result.files = {"checking": "in the books", "card": "never read"}
-    result.totals, result.unpressed = {"income": Decimal("0.67")}, {"income": Decimal("0")}
+    result.totals, result.unpressed = (
+        {"income": Decimal("0.67")},
+        {"income": Decimal("0")},
+    )
     page = run.render(result)
     assert "1 of 2 files are in the books" in page and "- card: never read" in page
     assert "| income | 3,638.97 | 0.67 | -3,638.30 | -3,638.97 |" in page
@@ -136,3 +139,47 @@ def test_one_wrong_total_or_one_missing_file_is_a_wrong_report() -> None:
     assert not right.is_wrong
     assert run.Result(case, {"a": "never read"}, totals=right.totals).is_wrong
     assert run.Result(case, right.files, totals={"income": Decimal("9.99")}).is_wrong
+
+
+def test_money_between_own_accounts_is_no_income_and_a_general_line_is_no_category() -> (
+    None
+):
+    kinds = {"a": "ASSET", "b": "ASSET", "in": "INCOME", "out": "EXPENSE"}
+    accounts = [{"id": name, "type": kind} for name, kind in kinds.items()]
+
+    def entry(day: str, debit: str, credit: str, amount: str, status: str = "posted"):
+        sides = ((debit, "DEBIT"), (credit, "CREDIT"))
+        lines = [
+            {"account_id": a, "direction": d, "amount": amount, "currency": "USD"}
+            for a, d in sides
+        ]
+        return {"entry_date": day, "status": status, "lines": lines}
+
+    left, came = (
+        entry("2026-05-14", "out", "a", "500.00"),
+        entry("2026-05-13", "b", "in", "500.00"),
+    )
+    assert run.moved_between_own_accounts([left, came], accounts) == 500
+    for unlike in (
+        entry("2026-05-13", "a", "in", "500.00"),
+        entry("2026-05-09", "b", "in", "500.00"),
+        entry("2026-05-13", "b", "in", "500.01"),
+        entry("2026-05-13", "b", "in", "500.00", "void"),
+        entry("2026-05-13", "b", "a", "500.00"),
+        entry("2026-05-13", "b", "out", "500.00"),
+        entry("2026-05-13", "b", "in", "500.00") | {"is_reversal": True},
+    ):
+        assert run.moved_between_own_accounts([left, unlike], accounts) == 0
+
+    result = run.Result({"title": "A club", "report": {}}, {"a": "in the books"})
+    result.lines = [
+        ("expenses", "General Expense (USD)", Decimal("60")),
+        ("expenses", "Expense - Other", Decimal("15")),
+        ("expenses", "Expense - Rent", Decimal("25")),
+    ]
+    assert not result.is_wrong
+    result.moved = Decimal("500")
+    page = run.render(result)
+    assert result.is_wrong
+    assert "booked as income and spending: 500.00." in page
+    assert "nothing booked of the income, 25 % of the spending" in page

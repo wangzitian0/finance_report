@@ -10,4 +10,4 @@ behavioral proof executes both recovery paths and verifies the persisted-state r
 that process. The service name is `OTEL_SERVICE_NAME`, else `finance-report-worker`. The flow flushes all providers before it exits. Each flow-run process adds a random `service.instance.id` resource attribute and exports a zero baseline before the first increment of a counter series. PromQL `increase()` needs two samples per series; the baseline gives it two. The process
 also replaces the root-logger handlers that Prefect installs, so INFO events export.
 
-**What to watch.** One runtime view shows whether a user gets through: the OpenPanel funnel `Upload → Report` (`data/openpanel_analytics.json`). Traces and logs are for finding the cause of a failure, not a board. Whether the books are right is the test board (`common/testing/readme.md`).
+**What to watch.** One runtime view shows whether a user gets through: the OpenPanel funnel `Upload → Report` (`data/openpanel_analytics.json`). Traces and logs are for finding the cause of a failure, not a board. Whether the reports are right is `files_to_report` (`common/testing/readme.md`).
