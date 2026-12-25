@@ -32,7 +32,6 @@ from tests.fixtures.provider_review import (
     FixtureDisposition,
     FixtureEnvelope,
     approve_statement_with_fixture_review,
-    wait_for_statement_runs,
 )
 
 from tests.e2e.auth_cookie import build_auth_cookie, redact_playwright_auth_headers
@@ -457,6 +456,12 @@ async def upload_statement(
     return str(sid)
 
 
+def _a_run_can_still_move(statement: dict[str, Any], *, idle: bool) -> bool:
+    """A proven file is booked while its classify run still asks the model, so "parsed" is the person's turn only
+    when no run is active. ``idle`` waits for the end of the run whatever the status is."""
+    return bool(statement.get("active_run_kind")) and (idle or statement.get("status") == "parsed")
+
+
 async def wait_for_statement(
     client: httpx.AsyncClient,
     statement_id: str,
@@ -489,7 +494,7 @@ async def wait_for_statement(
                     statement=last_payload,
                 )
             pytest.fail(f"statement {statement_id} ended in {status}: {last_payload.get('validation_error')}")
-        if status in target_statuses:
+        if status in target_statuses and not _a_run_can_still_move(last_payload, idle=False):
             assert not require_transactions or last_payload.get("transactions"), (
                 f"parsed statement {statement_id} has no transactions: {last_payload}"
             )
@@ -510,13 +515,14 @@ async def poll_statement_via_page(
     poll_ms: int = 2000,
     target_statuses: tuple[str, ...] = ("parsed", "approved", "rejected"),
     base_url: str = APP_URL,
+    idle: bool = False,
 ) -> dict[str, Any]:
     deadline, last = asyncio.get_running_loop().time() + timeout_ms / 1000, None
     while asyncio.get_running_loop().time() < deadline:
         resp = await page.request.get(get_url(f"/api/statements/{statement_id}", base_url))
         assert resp.status == 200, await resp.text()
         last = await resp.json()
-        if last.get("status") in target_statuses:
+        if last.get("status") in target_statuses and not _a_run_can_still_move(last, idle=idle):
             return last
         await page.wait_for_timeout(poll_ms)
     pytest.fail(f"statement {statement_id} never reached {target_statuses} within {timeout_ms}ms; last={last}")
@@ -555,9 +561,6 @@ async def upload_parse_and_approve_csv(
         fail_statuses=fail_statuses,
         reconnects=reconnects,
     )
-    # A file that proves itself goes into the books when its run ends, and it reads "parsed" until then.
-    await wait_for_statement_runs(client, get, api_url(f"/statements/{stmt_id}/runs"))
-    parsed = await get_json(client, f"/statements/{stmt_id}", reconnects=reconnects)
     if expected_txns is not None:
         assert len(parsed["transactions"]) == expected_txns
     if parsed.get("status") != "approved":
@@ -606,6 +609,10 @@ async def upload_statement_via_ui(
 
 async def take_out_of_the_books(page: Page, statement_id: str, *, base_url: str = APP_URL) -> None:
     """A person rejects a statement. It is read once more, and then it waits for them."""
+    # A statement can be rejected when no run is active.
+    await poll_statement_via_page(
+        page, statement_id, poll_ms=1000, target_statuses=("approved",), base_url=base_url, idle=True
+    )
     taken_out = await page.request.post(get_url(f"/api/statements/{statement_id}/rejections", base_url), data={})
     assert taken_out.status == 200, await taken_out.text()
     await poll_statement_via_page(page, statement_id, poll_ms=1000, target_statuses=("parsed",), base_url=base_url)
@@ -651,7 +658,6 @@ async def setup_runner_page(
                 base_url=base_url,
             )
             await wait_for_statement(client, stmt_id, poll_seconds=1.0, base_url=base_url)
-            await wait_for_statement_runs(client, None, api_url(f"/statements/{stmt_id}/runs", base_url))
     await _sign_in(page.context, state, base_url)
     return stmt_id
 

@@ -2,9 +2,11 @@
 
 import { ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { WorkspaceProvider, useWorkspace } from "@/hooks/useWorkspace";
 import { useSessionBootstrap } from "@/hooks/useSessionBootstrap";
+import { useRefreshWhenStatementsFinish } from "@/hooks/useRefreshWhenStatementsFinish";
 import { Sidebar, WorkspaceTabs } from "@/components/AppNav";
 import { ToastProvider } from "@/components/ui/Toast";
 import { WorkflowNotificationCenter } from "@/components/workflow/WorkflowNotifications";
@@ -13,6 +15,7 @@ import { Button, IconButton } from "@/components/ui";
 import { type PwaInstallState, usePwaInstall } from "@/hooks/usePwaInstall";
 import { ADD_ACTION, bottomTabItems, isActive, type NavItem } from "@/components/navigation";
 import { isAuthenticated } from "@/lib/auth";
+import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
 import AddSheet from "@/components/shell/AddSheet";
 
 interface AppShellProps {
@@ -23,6 +26,7 @@ function AppShellContent({ children }: AppShellProps) {
     const { isCollapsed } = useWorkspace();
     // Confirm/refresh the authenticated session against /auth/me on mount.
     useSessionBootstrap();
+    useRefreshWhenStatementsFinish();
 
     return (
         <div className="pwa-safe-area-shell min-h-screen">
@@ -152,6 +156,7 @@ export function InstallAppPrompt() {
 export function BottomTabBar() {
     const pathname = usePathname();
     const router = useRouter();
+    const queryClient = useQueryClient();
     const [addOpen, setAddOpen] = useState(false);
     // Read auth in an effect, not during render: isAuthenticated() returns false
     // on the server (no localStorage) but true on the client, which would render
@@ -211,7 +216,10 @@ export function BottomTabBar() {
             <AddSheet
                 isOpen={addOpen}
                 onClose={() => setAddOpen(false)}
-                onUploadComplete={() => router.refresh()}
+                onUploadComplete={() => {
+                    router.refresh();
+                    void invalidateLedgerDerivedQueries(queryClient);
+                }}
             />
         </>
     );

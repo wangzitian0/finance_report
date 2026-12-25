@@ -114,7 +114,7 @@ async def test_document_type_flow(
             )
             classify_runs = [run for run in runs if run["kind"] == "classify"]
 
-            # A file that proves itself is booked when its run ends. Another one waits for the person.
+            # A file that proves itself is booked already. Another one waits for the person.
             read = await get_json(client, f"/statements/{statement_id}", base_url=app_url)
             if read["status"] != "approved":
                 approval = await approve_statement_with_fixture_review(

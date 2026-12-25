@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src import reconciliation
 from src.book.extension import payers
 from src.config import settings
+from src.extraction import wait_for_parse_tasks
 from src.extraction.orm.statement_run import StatementRun
 from src.llm import ModelCallFailed, ModelFailureKind
 from src.pricing.orm.market_data import FxRate
@@ -347,6 +348,61 @@ async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
         assert summary == {"model_failures": {"unavailable": 1}}
     else:
         assert says in classify["error_message"]
+
+
+async def test_a_proven_file_is_in_the_books_while_the_model_is_still_asked(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, asked: list[str]
+) -> None:
+    """The first pass gives the reports. The answer of the model makes them more right, and a person's word stays."""
+    called, may_answer = asyncio.Event(), asyncio.Event()
+    model = payers.complete_text
+
+    async def slow(*args, **options) -> str:
+        called.set()
+        await may_answer.wait()
+        return await model(*args, **options)
+
+    monkeypatch.setattr(payers, "complete_text", slow)
+
+    async def reports() -> tuple[str, dict[str, Decimal], str]:
+        """The statement, the lines of its income statement, and its classify run."""
+        report = await _get(client, "/reports/income-statement?start_date=2026-01-01&end_date=2026-01-31")
+        runs = (await _get(client, f"/statements/{statement}/runs"))["items"]
+        return (
+            (await _get(client, f"/statements/{statement}/review"))["status"],
+            {line["name"]: Decimal(line["amount"]) for line in report["income"] + report["expenses"]},
+            next(run for run in runs if run["kind"] == "classify")["state"],
+        )
+
+    uploaded = await client.post(
+        "/statements", files={"file": ("january.csv", FILES["january"][1], "text/csv")}, data={"institution": "DBS"}
+    )
+    assert uploaded.status_code == 202, uploaded.text
+    statement = uploaded.json()["id"]
+    try:
+        await asyncio.wait_for(called.wait(), 30)
+
+        assert await reports() == (
+            "approved",
+            {"Income - To Confirm": Decimal("500.00"), "Expense - To Confirm": Decimal("150.00")},
+            "running",
+        )
+        # A person knows better than the model will answer.
+        said = await client.put("/book/judgements", json={"about": "in PAY ACME", "category": "OTHER_INCOME"})
+        assert said.status_code == 204, said.text
+    finally:
+        may_answer.set()
+        await wait_for_parse_tasks()
+
+    assert await reports() == (
+        "approved",
+        {
+            "Income - Other": Decimal("500.00"),
+            "Expense - Groceries": Decimal("30.00"),
+            "Expense - Card Bills": Decimal("120.00"),
+        },
+        "succeeded",
+    )
 
 
 async def test_a_category_given_while_the_statement_waits_is_in_the_reports(client: AsyncClient) -> None:

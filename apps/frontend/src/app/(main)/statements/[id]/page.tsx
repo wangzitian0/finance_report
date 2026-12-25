@@ -119,7 +119,8 @@ export default function StatementDetailPage() {
         updatePolling(true);
         setParsingStartTime((prev) => prev ?? Date.now());
       } else {
-        updatePolling(false);
+        // A proven file is approved while its classify run goes on: read until the statement shows it.
+        updatePolling(data.status === "parsed" && Boolean(data.active_run_kind));
         setParsingStartTime(null);
       }
     } catch (err) {
@@ -612,7 +613,7 @@ export default function StatementDetailPage() {
           </button>
         </div>
       )}
-      {isParsed && classifyActive && (
+      {classifyActive && (
         <div role="status" aria-live="polite" className="mb-4 card p-4 flex items-center gap-3">
           <div className="w-4 h-4 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
           <div className="text-sm text-muted">Classifying transactions…</div>

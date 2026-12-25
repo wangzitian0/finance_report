@@ -233,10 +233,10 @@ export const atomic = (id: string, txn_date: string, description: string, amount
 
 export function setupRunApi(
   api: ApiMock,
-  opts: { status?: string | (() => string); filename?: string; file_path?: string; validation_error?: string | null; runs: () => StatementRun[]; rev?: unknown | (() => unknown); post?: (b: unknown) => Promise<unknown>; reject?: (b: unknown) => Promise<unknown>; extra?: (op: string, req?: ReqArg) => Promise<unknown> | undefined },
+  opts: { status?: string | (() => string); filename?: string; file_path?: string; validation_error?: string | null; active_run_kind?: string; runs: () => StatementRun[]; rev?: unknown | (() => unknown); post?: (b: unknown) => Promise<unknown>; reject?: (b: unknown) => Promise<unknown>; extra?: (op: string, req?: ReqArg) => Promise<unknown> | undefined },
 ) {
   const getStatus = () => (typeof opts.status === "function" ? opts.status() : opts.status) ?? "rejected";
-  const getStmt = () => mkStmt({ status: getStatus(), original_filename: opts.filename ?? "statement-jan.pdf", opening_balance: 1000, closing_balance: 1500, ...("file_path" in opts ? { file_path: opts.file_path } : {}), ...("validation_error" in opts ? { validation_error: opts.validation_error } : {}) });
+  const getStmt = () => mkStmt({ status: getStatus(), original_filename: opts.filename ?? "statement-jan.pdf", opening_balance: 1000, closing_balance: 1500, ...("file_path" in opts ? { file_path: opts.file_path } : {}), ...("validation_error" in opts ? { validation_error: opts.validation_error } : {}), active_run_kind: opts.active_run_kind });
   mockStmtApi(api, {
     stmt: getStmt, runs: opts.runs, pend: { items: [], total: 0 },
     rev: opts.rev ?? (() => ({ ...getStmt(), balance_validation_result: null, source_missing_facts: [], source_envelope_reviewable: false, reviewed_envelope: null })),
