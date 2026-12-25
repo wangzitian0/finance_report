@@ -7,7 +7,7 @@
 # user makes the accounts first and picks one at a statement's review, where the page has the picker.
 # A case states its events and statements as `ledger.yaml` does, and then what the user does:
 #   upload: a statement          the file is uploaded and read
-#   name_the_card: an event      on the bank row's review, the user says it repays the card
+#   name_the_card: an event      the user types the payment by hand, from the bank account to the card
 #   approve: a statement         approved as the review page does
 #   reject: / delete: a statement     reject only while it is in review; it also reads the file again
 #   turn_off: enable_ai_classification  the user turns the AI suggestions off in the settings

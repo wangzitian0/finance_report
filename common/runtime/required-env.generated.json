@@ -506,76 +506,10 @@
       "sensitive": false
     },
     {
-      "description": ": enable AI-assisted reconciliation scoring (default true; a user can turn it off in the AI settings).",
-      "empty_ok": false,
-      "env": "ENABLE_AI_RECONCILIATION",
-      "field": "enable_ai_reconciliation",
-      "group": "Feature Flags",
-      "has_default": true,
-      "required": false,
-      "required_in": [],
-      "sensitive": false
-    },
-    {
-      "description": "Optional override for reconciliation auto-accept score threshold.",
-      "empty_ok": false,
-      "env": "RECONCILIATION_AUTO_ACCEPT_THRESHOLD",
-      "field": "reconciliation_auto_accept_threshold",
-      "group": "Feature Flags",
-      "has_default": true,
-      "required": false,
-      "required_in": [],
-      "sensitive": false
-    },
-    {
-      "description": "Optional override for reconciliation pending-review score threshold.",
-      "empty_ok": false,
-      "env": "RECONCILIATION_REVIEW_THRESHOLD",
-      "field": "reconciliation_review_threshold",
-      "group": "Feature Flags",
-      "has_default": true,
-      "required": false,
-      "required_in": [],
-      "sensitive": false
-    },
-    {
       "description": ": enable AI-assisted transaction classification suggestions (default true). A user can turn it off in the AI settings.",
       "empty_ok": false,
       "env": "ENABLE_AI_CLASSIFICATION",
       "field": "enable_ai_classification",
-      "group": "Feature Flags",
-      "has_default": true,
-      "required": false,
-      "required_in": [],
-      "sensitive": false
-    },
-    {
-      "description": "Post every row of a statement without a person: the system accepts the AI suggestions at or above the review score, and a general account takes a row that the AI could not place (default true). A user can turn it off in the AI settings. Set false to turn it off for all users: this flag is a ceiling over the setting of each user. A compose file that does not set this variable keeps the code default. Needs enable_ai_classification.",
-      "empty_ok": false,
-      "env": "AUTO_ACCEPT_AI_SUGGESTIONS",
-      "field": "auto_accept_ai_suggestions",
-      "group": "Feature Flags",
-      "has_default": true,
-      "required": false,
-      "required_in": [],
-      "sensitive": false
-    },
-    {
-      "description": "Versioned statement-disposition rollout mode. It controls command application only; the shared policy still computes every decision.",
-      "empty_ok": false,
-      "env": "STATEMENT_DISPOSITION_MODE",
-      "field": "statement_disposition_mode",
-      "group": "Feature Flags",
-      "has_default": true,
-      "required": false,
-      "required_in": [],
-      "sensitive": false
-    },
-    {
-      "description": "Work out the entries from the rows of all statements together (the package book) instead of posting row by row. The switch goes with the old path.",
-      "empty_ok": false,
-      "env": "BOOK_FROM_ROWS",
-      "field": "book_from_rows",
       "group": "Feature Flags",
       "has_default": true,
       "required": false,
