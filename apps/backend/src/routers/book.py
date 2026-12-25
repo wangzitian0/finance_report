@@ -74,6 +74,7 @@ async def list_rows(ctx: ReadCtx, statement_id: UUID) -> BookRowListResponse:
                 id=of.row.id,
                 on=of.row.on,
                 text=of.row.text,
+                picture=of.row.picture,
                 money_in=of.row.money_in,
                 amount=of.row.amount,
                 currency=of.row.currency,

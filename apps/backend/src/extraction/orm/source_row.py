@@ -36,3 +36,17 @@ class SourceRow(Base, UUIDMixin, UserOwnedMixin):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     balance_after: Mapped[Decimal | None] = mapped_column(DECIMAL(18, 2), nullable=True)
+
+
+class RowPicture(Base):
+    """What a picture in the file says of one row, kept beside the row: the row itself stays as it was read."""
+
+    __tablename__ = "row_pictures"
+
+    row_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("source_rows.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Who the picture names on the other side: the payee of money out, the payer of money in.
+    party: Mapped[str] = mapped_column(Text, nullable=False)
+    memo: Mapped[str] = mapped_column(Text, nullable=False)
+    page: Mapped[int] = mapped_column(Integer, nullable=False)

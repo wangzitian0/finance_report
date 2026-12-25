@@ -13,7 +13,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
-from src.extraction.base.ai_settings import evaluate_classification_enabled
+from src.extraction.base.ai_settings import evaluate_classification_enabled, evaluate_look_budget
 from src.identity import get_user_ai_overrides
 
 
@@ -38,3 +38,9 @@ async def classification_enabled(
 ) -> bool:
     resolved = await _resolve_overrides(db, user_id, overrides)
     return effective_classification(resolved)
+
+
+async def look_budget(db: AsyncSession, user_id: UUID) -> int:
+    """The tokens that the pictures of one upload may cost this user. 0 when the AI is off for them."""
+    overrides = await get_user_ai_overrides(db, user_id)
+    return evaluate_look_budget(overrides) if effective_classification(overrides) else 0

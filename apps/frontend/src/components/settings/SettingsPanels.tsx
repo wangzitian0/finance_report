@@ -74,8 +74,8 @@ export function AiSettingsPanel() {
   const { draft, setDraft, loading, submitting, error, isDirty, submit, reset } = useSettingsForm<UserAiSettings>({
     load: () => apiOperation("get_current_user_settings_users_me_settings_get"),
     save: (next) =>
-      apiOperation("patch_current_user_settings_users_me_settings_patch", { body: { enable_ai_classification: next.enable_ai_classification } }),
-    isEqual: (a, b) => a.enable_ai_classification === b.enable_ai_classification,
+      apiOperation("patch_current_user_settings_users_me_settings_patch", { body: next }),
+    isEqual: (a, b) => a.enable_ai_classification === b.enable_ai_classification && a.look_budget_tokens === b.look_budget_tokens,
     loadErrorMessage: "Failed to load AI settings",
     saveErrorMessage: "Failed to save AI settings",
   });
@@ -110,6 +110,22 @@ export function AiSettingsPanel() {
               disabled={submitting}
               onChange={(e) => setDraft({ ...draft, enable_ai_classification: e.target.checked })}
               className="h-5 w-5 rounded"
+            />
+          </label>
+          <label className="p-5 flex items-center justify-between gap-4">
+            <div>
+              <div className="font-medium">Tokens for the pictures of one upload</div>
+              <p className="text-sm text-muted">After the reports are there, the AI looks at pictures of cheques and slips in the files to name money that is to confirm. More tokens name more. 0 turns this off.</p>
+            </div>
+            <input
+              aria-label="Tokens for the pictures of one upload"
+              type="number"
+              min={0}
+              step={10000}
+              value={draft.look_budget_tokens}
+              disabled={submitting}
+              onChange={(e) => setDraft({ ...draft, look_budget_tokens: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+              className="input w-36 text-right"
             />
           </label>
         </div>

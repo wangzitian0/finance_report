@@ -60,6 +60,9 @@ from src.extraction.extension.statement_classification_run import (
     execute_classify_run,
     judge_new_payers,
 )
+from src.extraction.extension.statement_look_run import (
+    look_at_pictures,
+)
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     holds_something,
@@ -165,6 +168,7 @@ class StatementIngestionUseCase:
     async def _ask_for_the_others(self, user_id: UUID) -> None:
         """The last file of an upload asks for the payers of all of them, also when it could not be read itself."""
         await judge_new_payers(self.session_maker, user_id, self.posting_dependencies)
+        await look_at_pictures(self.session_maker, user_id, self.posting_dependencies)
 
     async def _attempt(self, job: ParseJob, content: bytes | None) -> StatementIngestionOutcome:
         return await _execute_statement_ingestion(

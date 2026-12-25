@@ -382,6 +382,7 @@ export interface components {
       money_in: boolean;
       on: string;
       payer: string;
+      picture: string;
       reason: string;
       single: boolean;
       text: string;
@@ -1454,7 +1455,7 @@ export interface components {
       note?: string | null;
       target_pages?: number[];
     };
-    RunKind: "extract" | "classify";
+    RunKind: "extract" | "classify" | "look";
     RunState: "requested" | "running" | "succeeded" | "failed" | "cancelled";
     RunTrigger: "upload" | "rerun" | "auto_classify" | "auto_retry" | "backfill";
     SourceDocumentProperties: {
@@ -1480,6 +1481,7 @@ export interface components {
       id: string;
       kind: _S["RunKind"];
       model: string | null;
+      named?: number | null;
       outcome?: string | null;
       parent_run_id: string | null;
       prompt_digest: string | null;
@@ -1488,6 +1490,7 @@ export interface components {
       seq: number;
       started_at: string | null;
       state: _S["RunState"];
+      tokens?: number | null;
       trigger: _S["RunTrigger"];
     };
     StatementRunRequest: {
@@ -1525,9 +1528,11 @@ export interface components {
     };
     UserAiSettingsResponse: {
       enable_ai_classification: boolean;
+      look_budget_tokens: number;
     };
     UserAiSettingsUpdate: {
       enable_ai_classification?: boolean | null;
+      look_budget_tokens?: number | null;
     };
     ValidationError: {
       ctx?: Record<string, never>;

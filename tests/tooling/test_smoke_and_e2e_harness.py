@@ -1147,7 +1147,9 @@ def test_ai_off_settings_cover_every_ai_flag_of_the_backend() -> None:
     from src.identity.base.types.user import UserAiSettingsResponse
     from tests.e2e._journey_helpers import AI_OFF_SETTINGS
 
-    assert set(AI_OFF_SETTINGS) == set(UserAiSettingsResponse.model_fields)
+    # The token budget for pictures is no flag: with classification off it is not spent.
+    flags = {name for name, field in UserAiSettingsResponse.model_fields.items() if field.annotation is bool}
+    assert set(AI_OFF_SETTINGS) == flags
     assert set(AI_OFF_SETTINGS.values()) == {False}
 
 

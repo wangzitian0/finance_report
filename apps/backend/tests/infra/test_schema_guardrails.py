@@ -157,13 +157,13 @@ def test_workflow_cqrs_read_projection_invariants() -> None:
 
 @pytest.mark.no_db
 def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
-    """Explicit orm_registry registers all 53 tables and cleaned package roots export zero ORM tables."""
+    """Explicit orm_registry registers all 54 tables and cleaned package roots export zero ORM tables."""
     import importlib
 
     import src.extraction as extraction_pkg
     import src.ledger as ledger_pkg
 
-    assert len(Base.metadata.tables) == 53
+    assert len(Base.metadata.tables) == 54
     assert {"counter_tally", "report_snapshots", "users", "outbox"} <= set(Base.metadata.tables)
     assert "JournalAuditLog" not in ledger_pkg.__all__
     assert not hasattr(ledger_pkg, "JournalLine")

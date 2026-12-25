@@ -5,7 +5,16 @@ from src.book.base.resolution import payer
 from src.book.extension.accounts import settle_accounts
 from src.book.extension.payers import ask_payers, subject
 from src.book.extension.rebuild import lock_book, rebuild
-from src.book.extension.words import BookRow, BookStats, PayerTotal, read_book_rows, read_payers, read_stats, say
+from src.book.extension.words import (
+    BookRow,
+    BookStats,
+    PayerTotal,
+    files_to_look_at,
+    read_book_rows,
+    read_payers,
+    read_stats,
+    say,
+)
 
 __all__ = [
     "CATEGORIES",
@@ -14,6 +23,7 @@ __all__ = [
     "Category",
     "PayerTotal",
     "ask_payers",
+    "files_to_look_at",
     "lock_book",
     "payer",
     "read_book_rows",

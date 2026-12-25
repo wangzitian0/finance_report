@@ -175,7 +175,11 @@ export default function StatementDetailPage() {
   });
   const runs = runsData?.items;
   const hasActiveRun = Boolean(runs?.some(isRunActive));
-  const classifyActive = Boolean(runs?.some((run) => run.kind === "classify" && isRunActive(run)));
+  // A look run changes nothing of the file itself, so the person can still say its account while it goes on.
+  const changesFile = Boolean(runs?.some((run) => run.kind !== "look" && isRunActive(run)));
+  const lookActive = Boolean(runs?.some((run) => run.kind === "look" && isRunActive(run)));
+  // A look run changes the answers of the rows too.
+  const classifyActive = Boolean(runs?.some((run) => (run.kind === "classify" || run.kind === "look") && isRunActive(run)));
   const extractActive = Boolean(runs?.some((run) => run.kind === "extract" && isRunActive(run)));
 
   const accounts = useApiQuery(["accounts", "of-a-file"], "list_accounts_accounts_get", { query: { is_active: true } });
@@ -315,7 +319,7 @@ export default function StatementDetailPage() {
       {classifyActive && (
         <div role="status" aria-live="polite" className="mb-4 card p-4 flex items-center gap-3">
           <div className="w-4 h-4 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
-          <div className="text-sm text-muted">Classifying transactions…</div>
+          <div className="text-sm text-muted">{lookActive ? "Looking at the pictures…" : "Classifying transactions…"}</div>
         </div>
       )}
       {error && <div className="mb-4 alert-error">{error}</div>}
@@ -345,7 +349,7 @@ export default function StatementDetailPage() {
             id="file-account"
             className="input py-1.5 text-sm min-w-[220px]"
             value={statement.account_id ?? ""}
-            disabled={sayAccount.isPending || hasActiveRun || accounts.isPending}
+            disabled={sayAccount.isPending || changesFile || accounts.isPending}
             onChange={(event) => sayAccount.mutate(event.target.value)}
           >
             <option value="" disabled>Say which account</option>

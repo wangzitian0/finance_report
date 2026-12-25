@@ -59,6 +59,8 @@ RUN_FIELDS = {
     "finished_at",
     "outcome",
     "diagnostics",
+    "named",
+    "tokens",
 }
 
 

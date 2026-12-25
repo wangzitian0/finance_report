@@ -12,3 +12,15 @@ def evaluate_classification_enabled(
 ) -> bool:
     """Evaluate the AI classification flag with the per-user override on top."""
     return bool((overrides or {}).get("enable_ai_classification", default))
+
+
+#: The tokens that one upload may spend on the pictures in its files, unless the user says otherwise. 0: the first
+#: pass only. On two months of a club ``common.testing.files_to_report --budget`` is flat after at most 63,000; this
+#: leaves room, as one page of pictures costs about 10,000.
+LOOK_BUDGET_TOKENS = 100_000
+
+
+def evaluate_look_budget(overrides: Mapping[str, object] | None) -> int:
+    """The token budget of an upload, with the per-user override on top."""
+    value = (overrides or {}).get("look_budget_tokens")
+    return value if isinstance(value, int) else LOOK_BUDGET_TOKENS

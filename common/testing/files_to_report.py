@@ -3,6 +3,7 @@
 Usage::
 
     LLM_API_KEY=<key> python -m common.testing.files_to_report [CASE ...]
+    LLM_API_KEY=<key> python -m common.testing.files_to_report club --budget 0 30000 unlimited
     python -m common.testing.files_to_report --app https://report-staging.zitian.party
 
 Each case of ``data/files_to_report/`` names a public file by address and SHA-256, the pages that are
@@ -21,6 +22,9 @@ much of the money has a real category.
 A guess is a real category too. Where the owner's books give totals by category, a case lists them as
 ``by_category``, and the page says how much of that money the income statement has in the owner's category, how
 much in another one, and how much is still to confirm. It changes no exit code.
+
+After the first pass the app looks at the pictures in the files, within a token budget. ``--budget`` runs a case once
+for each budget and adds the curve: the tokens that the looking cost, and what each budget got right.
 """
 
 from __future__ import annotations
@@ -94,6 +98,10 @@ class Result:
     moved: Decimal = Decimal("0")
     seconds: float = 0
     model: str = "the app asked it"
+    # The token budget for the pictures, None: the app's own. What the looking cost, and when the first pass was done.
+    budget: int | None = None
+    tokens: int = 0
+    first_seconds: float = 0
 
     @property
     def is_wrong(self) -> bool:
@@ -172,6 +180,17 @@ class _User:
             if not page["items"] or len(found) >= page["total"]:
                 return found
 
+    def wait_for_looks(self, statements: Sequence[str]) -> None:
+        """Wait until no look at the pictures goes on, and count what the looks cost."""
+        deadline, quiet = time.monotonic() + WAIT_SECONDS, 0
+        # Twice, because one run ends a moment before the next one is asked for.
+        while time.monotonic() < deadline and quiet < 2:
+            runs = [run for of in statements for run in self.get(f"/statements/{of}/runs")["items"]]
+            busy = any(run["state"] in ("requested", "running") for run in runs)
+            quiet = 0 if busy else quiet + 1
+            time.sleep(1)
+        self.result.tokens = sum(run.get("tokens") or 0 for run in runs)
+
     def settle(self, statement_id: str) -> dict[str, Any] | None:
         """Wait as the page does. None: still being read when a person would long have given up."""
         deadline = time.monotonic() + WAIT_SECONDS
@@ -179,7 +198,8 @@ class _User:
             # The runs first: a run that ends between the two reads must not leave an old status.
             runs = self.get(f"/statements/{statement_id}/runs")["items"]
             statement = self.get(f"/statements/{statement_id}")
-            if any(run["state"] in ("requested", "running") for run in runs):
+            # A look at the pictures comes after the reports are there, and is waited for on its own.
+            if any(run["state"] in ("requested", "running") and run["kind"] != "look" for run in runs):
                 pass
             elif statement["status"] not in ("uploaded", "parsing"):
                 return statement
@@ -247,7 +267,7 @@ class _User:
         )
 
 
-def local(case: dict[str, Any]) -> Result:
+def local(case: dict[str, Any], budget: int | None = None) -> Result:
     """Run on the working tree's own backend, with a database that is gone afterwards."""
     answers = CACHE / "answers"
     answers.mkdir(parents=True, exist_ok=True)
@@ -260,20 +280,18 @@ def local(case: dict[str, Any]) -> Result:
         product.running_backend(book, model.base_url) as url,
         httpx.Client(base_url=url, timeout=WAIT_SECONDS, trust_env=False) as client,
     ):
-        result = run(case, client)
-        result.model = (
-            f"{model.recorded} answers paid for, {model.served} from the cache"
-        )
+        result = run(case, client, budget)
+        result.model = f"{model.recorded} answers paid for, {model.served} from the cache"
         return result
 
 
-def deployed(case: dict[str, Any], app: str) -> Result:
+def deployed(case: dict[str, Any], app: str, budget: int | None = None) -> Result:
     with httpx.Client(base_url=f"{app.rstrip('/')}/api", timeout=120) as client:
-        return run(case, client)
+        return run(case, client, budget)
 
 
-def run(case: dict[str, Any], client: httpx.Client) -> Result:
-    result, started = Result(case), time.monotonic()
+def run(case: dict[str, Any], client: httpx.Client, budget: int | None = None) -> Result:
+    result, started = Result(case, budget=budget), time.monotonic()
     person = {
         "email": f"e2e-files-{uuid.uuid4().hex[:8]}@test.example.com",
         "password": uuid.uuid4().hex,
@@ -288,6 +306,9 @@ def run(case: dict[str, Any], client: httpx.Client) -> Result:
         json={"base_currency": case["currency"]},
     )
     product._ok(setting, "PUT /users/me/settings/base-currency")
+    if budget is not None:
+        setting = client.patch("/users/me/settings", json={"look_budget_tokens": budget})
+        product._ok(setting, "PATCH /users/me/settings")
     user, uploads = _User(client, result), {}
     for name, spec in case["files"].items():
         content = pages(fetch(spec["url"], spec["sha256"]), spec["pages"])
@@ -299,6 +320,8 @@ def run(case: dict[str, Any], client: httpx.Client) -> Result:
         )
         uploads[name] = product._ok(response, f"uploading {name}")["id"]
     read = {name: user.settle(statement_id) for name, statement_id in uploads.items()}
+    result.first_seconds = time.monotonic() - started
+    user.wait_for_looks(list(uploads.values()))
     user.read()
     result.unpressed = dict(result.totals)
     result.by_itself = sum(
@@ -315,6 +338,7 @@ def run(case: dict[str, Any], client: httpx.Client) -> Result:
         else:
             card = bool(case["files"][name].get("card"))
             result.files[name] = user.say_account(uploads[name], card) or "in the books"
+    user.wait_for_looks(list(uploads.values()))
     user.read()
     result.moved = moved_between_own_accounts(
         user.pages("/journal-entries"), user.pages("/accounts")
@@ -323,20 +347,15 @@ def run(case: dict[str, Any], client: httpx.Client) -> Result:
     return result
 
 
-def in_the_owners_category(
+def owners_shares(
     case: dict[str, Any], lines: Sequence[tuple[str, str, Decimal]]
-) -> list[str]:
-    """How much of the owner's money the income statement has in the owner's category.
+) -> dict[str, tuple[Decimal, Decimal, Decimal]]:
+    """For each side, ``(the owner's money, how much is in the same category, how much in another one)``.
 
     Two errors that cancel in one category are not seen, nor a wrong one where the owner's money is not there yet.
     """
-    if "by_category" not in case:
-        return ["The owner's books give no totals by category."]
-    table = [
-        "| category | owner's | the same | another | to confirm |",
-        "|---|---:|---:|---:|---:|",
-    ]
-    for side, groups in case["by_category"].items():
+    shares = {}
+    for side, groups in case.get("by_category", {}).items():
         held: Counter[str] = Counter()
         for of, name, amount in lines:
             # "Other" is a category too: money given away has no other one.
@@ -354,13 +373,45 @@ def in_the_owners_category(
             matched += Decimal(stated) - left
         # Money that the owner does not name may be in any category: only what is surely right counts.
         unnamed = Decimal(case["report"][side]) - owned
-        same, another = max(Decimal("0"), matched - unnamed), real - matched
+        shares[side] = (owned, max(Decimal("0"), matched - unnamed), real - matched)
+    return shares
+
+
+def in_the_owners_category(
+    case: dict[str, Any], lines: Sequence[tuple[str, str, Decimal]]
+) -> list[str]:
+    """How much of the owner's money the income statement has in the owner's category."""
+    if "by_category" not in case:
+        return ["The owner's books give no totals by category."]
+    table = [
+        "| category | owner's | the same | another | to confirm |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for side, (owned, same, another) in owners_shares(case, lines).items():
         cells = " | ".join(
             f"{value:,.2f} ({100 * value / owned:.0f} %)"
             for value in (same, another, owned - same - another)
         )
         table.append(f"| {side} | {owned:,.2f} | {cells} |")
     return table
+
+
+def curve(results: Sequence[Result]) -> str:
+    """What each token budget for the pictures cost and got. The shares are of the spending."""
+    lines = [
+        "| budget | tokens used | right | another | to confirm | difference | own transfers | with a category |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for result in results:
+        difference = sum(abs(result.totals[name] - Decimal(stated)) for name, stated in result.case["report"].items())
+        owned, same, another = owners_shares(result.case, result.lines).get("expenses", (0, 0, 0))
+        shares = [f"{100 * of / owned:.0f} %" if owned else "-" for of in (same, another, owned - same - another)]
+        budget = "default" if result.budget is None else f"{result.budget:,}"
+        lines.append(
+            f"| {budget} | {result.tokens:,} | {' | '.join(shares)} | {difference:,.2f} | {result.moved:,.2f} "
+            f"| {result.with_a_category('expenses')} |"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def render(result: Result) -> str:
@@ -397,6 +448,7 @@ def render(result: Result) -> str:
         "",
         *in_the_owners_category(case, result.lines),
         "",
+        f"The pictures cost {result.tokens:,} tokens. The reports were there after {result.first_seconds:.0f} s.",
         "Pressed: "
         + (
             ", ".join(f"{n} x {what}" for what, n in result.pressed.items())
@@ -416,18 +468,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         "case", nargs="*", choices=[*known, []], help="default: every case"
     )
     parser.add_argument("--app", help="address of a deployed app; default: a local one")
+    parser.add_argument(
+        "--budget",
+        nargs="+",
+        default=["default"],
+        help="token budgets for the pictures: numbers, 'default', 'unlimited'; several give a curve",
+    )
     args, wrong = parser.parse_args(argv), False
+    named = {"default": None, "unlimited": 10**9}
+    budgets = [named[of] if of in named else int(of) for of in args.budget]
     for name in args.case or known:
         case = load(name)
         try:
-            result = deployed(case, args.app) if args.app else local(case)
+            results = [
+                deployed(case, args.app, **of) if args.app else local(case, **of)
+                for of in ({} if budget is None else {"budget": budget} for budget in budgets)
+            ]
         except (httpx.HTTPError, ValueError, product.RunFailed) as problem:
             # One pack that is gone, or that the app breaks on, does not hide the others.
             print(f"### {case['title']}\n\nNo report: {problem}\n")
             wrong = True
         else:
-            print(render(result))
-            wrong |= result.is_wrong
+            print(render(results[-1]))
+            if len(results) > 1:
+                print(curve(results))
+            wrong |= any(result.is_wrong for result in results)
     return int(wrong)
 
 

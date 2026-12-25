@@ -263,12 +263,17 @@ async def get_active_run(db: AsyncSession, statement_id: UUID) -> StatementRun |
 
 
 async def active_run_kinds(db: AsyncSession, statement_ids: Sequence[UUID]) -> dict[UUID, RunKind]:
-    """Return the kind of the requested or running run of each statement that has one. One query for all ids."""
+    """Return the kind of the requested or running run of each statement that has one. One query for all ids.
+
+    A look run is not one of them: the file is read and in the books, and only the answers of its rows may still change.
+    """
     if not statement_ids:
         return {}
     rows = await db.execute(
         select(StatementRun.statement_id, StatementRun.kind).where(
-            StatementRun.statement_id.in_(statement_ids), StatementRun.state.in_(ACTIVE_RUN_STATES)
+            StatementRun.statement_id.in_(statement_ids),
+            StatementRun.state.in_(ACTIVE_RUN_STATES),
+            StatementRun.kind != RunKind.LOOK,
         )
     )
     return {statement_id: kind for statement_id, kind in rows}
@@ -309,12 +314,14 @@ class StatementRunRecord:
     outcome: str | None = None
     #: Redacted PII-free run diagnostics stored in `result_summary['diagnostics']` (L4).
     diagnostics: RunDiagnosticsSnapshot | None = None
+    #: What a look run did: the rows that the pictures named, and the model tokens that it cost.
+    named: int | None = None
+    tokens: int | None = None
 
 
 def _to_run_record(run: StatementRun) -> StatementRunRecord:
-    names = [
-        field.name for field in fields(StatementRunRecord) if field.name not in {"hints", "outcome", "diagnostics"}
-    ]
+    from_summary = {"hints", "outcome", "diagnostics", "named", "tokens"}
+    names = [field.name for field in fields(StatementRunRecord) if field.name not in from_summary]
     summary = run.result_summary or {}
     outcome = summary.get("outcome")
     diagnostics = RunDiagnosticsSnapshot.from_dict(summary.get("diagnostics"))
@@ -345,6 +352,8 @@ def _to_run_record(run: StatementRun) -> StatementRunRecord:
         **{name: getattr(run, name) for name in names},
         outcome=outcome if isinstance(outcome, str) else None,
         diagnostics=diagnostics,
+        named=summary.get("named"),
+        tokens=summary.get("tokens"),
         # A stored row that the current rules reject must not break the audit list: no validation here.
         hints=RunHints.model_construct(
             keywords=list(run.hints.get("keywords", [])),

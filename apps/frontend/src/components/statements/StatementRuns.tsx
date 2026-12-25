@@ -13,8 +13,8 @@ export const HINT_NOTE_MAX_LENGTH = 500;
 export const isRunActive = (run: StatementRun): boolean => run.state === "requested" || run.state === "running";
 
 /** The message of the page for a 409 that names an active run. The body of the 409 holds the id of the run, not its kind. */
-export const activeRunConflictMessage = (kind: StatementRunKind | undefined): string =>
-  `A ${kind === "classify" ? "classification run" : "run"} is already in progress for this statement. Wait for it to end, then run again.`;
+export const activeRunConflictMessage = (kind: StatementRun["kind"] | undefined): string =>
+  `A ${kind === "classify" ? "classification run" : kind === "look" ? "look at the pictures" : "run"} is already in progress for this statement. Wait for it to end, then run again.`;
 
 /** The message of the page for a 422: the response body echoes the hints, so the page never shows it. */
 export const INVALID_HINTS_MESSAGE = "The hints are not valid. Check the keywords and the note.";
@@ -113,7 +113,12 @@ export function ParsingAttempts({ runs }: { runs: readonly StatementRun[] }) {
                   <p className="mt-1 text-xs text-muted">Target pages: {targetPages.join(", ")}</p>
                 )}
                 {note && <p className="mt-1.5 whitespace-pre-wrap break-words text-muted">Note: {note}</p>}
-                {keywords.length === 0 && !note && targetPages.length === 0 && <p className="mt-1 text-xs text-muted">No hints</p>}
+                {run.kind !== "look" && keywords.length === 0 && !note && targetPages.length === 0 && <p className="mt-1 text-xs text-muted">No hints</p>}
+                {run.kind === "look" && Boolean(run.tokens) && (
+                  <p className="mt-1 text-xs text-muted">
+                    Looked at the pictures: {run.named ?? 0} {run.named === 1 ? "row" : "rows"} named, {run.tokens?.toLocaleString("en-US")} tokens
+                  </p>
+                )}
                 {run.error_code && <p className="mt-1 text-xs text-[var(--error)]">Error: {run.error_code}</p>}
                 {diagnostics && (
                   <div className="mt-2">

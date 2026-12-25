@@ -108,7 +108,10 @@ CATEGORIES: dict[Category, Definition] = {
         "money moved between the owner's own accounts, only when the text itself shows that the other side is the "
         "owner's own"
     ),
-    Category.CARD_REPAYMENT: Definition("payment of the bill of the owner's own credit card, on either side"),
+    Category.CARD_REPAYMENT: Definition(
+        "payment of the bill of the owner's own credit card: money out of a bank account, and money into the card, "
+        "where it reads like 'payment, thank you'"
+    ),
     Category.LOAN_PRINCIPAL: Definition(
         "the amount of a loan or mortgage itself, borrowed or paid back; its interest is not principal",
         AccountType.LIABILITY,

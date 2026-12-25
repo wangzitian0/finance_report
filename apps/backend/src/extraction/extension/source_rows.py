@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid5
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, delete, exists, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,7 +22,7 @@ from src.extraction.extension.custody_binding import (
 )
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
-from src.extraction.orm.source_row import SourceRow
+from src.extraction.orm.source_row import RowPicture, SourceRow
 from src.extraction.orm.statement_run import RunKind, RunState, StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import AccountType, list_user_accounts
@@ -51,6 +51,15 @@ class StatementRow:
     balance_after: Decimal | None = None
     # The broker whose statement prints the row. None: it is of a bank or a card.
     broker: str | None = None
+    # What a picture in the file says of the row: who is on the other side, and what it was for.
+    party: str = ""
+    memo: str = ""
+
+    @property
+    def picture(self) -> str:
+        """What the picture says, in words: ``paid to City League, for team fees``. Empty without one."""
+        said = ((f"paid {'by' if self.money_in else 'to'}", self.party), ("for", self.memo))
+        return ", ".join(f"{what} {word}" for what, word in said if word)
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +182,10 @@ async def read_statement_rows(
     }
     results = [statement.current_extraction_result_id for statement in statements.values()]
     stored = list(await db.scalars(select(SourceRow).where(SourceRow.result_id.in_(results), SourceRow.amount > 0)))
+    pictures = {
+        picture.row_id: picture
+        for picture in await db.scalars(select(RowPicture).join(SourceRow).where(SourceRow.result_id.in_(results)))
+    }
     currencies: dict[UUID, set[str]] = defaultdict(set)
     for row in stored:
         currencies[row.statement_id].add(row.currency)
@@ -209,13 +222,26 @@ async def read_statement_rows(
             if None not in (opening, closing, statement.period_start, statement.period_end)
         ]
     rows = [
-        _row(row, statements[row.statement_id], own.get((row.statement_id, row.currency)), row.statement_id in cards)
+        _row(
+            row,
+            statements[row.statement_id],
+            own.get((row.statement_id, row.currency)),
+            row.statement_id in cards,
+            picture=pictures.get(row.id),
+        )
         for row in stored
     ]
     return rows, printed
 
 
-def _row(row: SourceRow, of: StatementSummary, account_id: UUID | None, is_card: bool = False) -> StatementRow:
+def _row(
+    row: SourceRow,
+    of: StatementSummary,
+    account_id: UUID | None,
+    is_card: bool = False,
+    *,
+    picture: RowPicture | None = None,
+) -> StatementRow:
     return StatementRow(
         id=row.id,
         statement_id=row.statement_id,
@@ -230,24 +256,34 @@ def _row(row: SourceRow, of: StatementSummary, account_id: UUID | None, is_card:
         position=row.position,
         balance_after=row.balance_after,
         broker=broker_of(of.institution) if (of.extraction_metadata or {}).get("is_brokerage") else None,
+        party=picture.party if picture else "",
+        memo=picture.memo if picture else "",
     )
 
 
 async def list_source_rows(db: AsyncSession, user_id: UUID) -> list[StatementRow]:
     """The stored rows of every file that the user can see, the newest reading of each. Writes nothing."""
     found = await db.execute(
-        select(SourceRow, StatementSummary)
+        select(SourceRow, StatementSummary, RowPicture)
         .join(StatementSummary, StatementSummary.current_extraction_result_id == SourceRow.result_id)
+        .outerjoin(RowPicture, RowPicture.row_id == SourceRow.id)
         .where(StatementSummary.user_id == user_id, StatementSummary.status.in_(READ), SourceRow.amount > 0)
         .order_by(SourceRow.on, SourceRow.statement_id, SourceRow.position)
     )
-    return [_row(row, of, of.account_id) for row, of in found]
+    return [_row(row, of, of.account_id, picture=picture) for row, of, picture in found]
+
+
+async def forget_pictures(db: AsyncSession, statement_id: UUID) -> None:
+    """What the pictures of a removed file said goes with it. Its rows stay, as all that was read does."""
+    rows = select(SourceRow.id).where(SourceRow.statement_id == statement_id)
+    await db.execute(delete(RowPicture).where(RowPicture.row_id.in_(rows)))
 
 
 async def is_reading_statements(db: AsyncSession, user_id: UUID) -> bool:
     """Whether a run of the user is still to come that asks for the payers itself, so that this one need not.
 
-    A file that is still being read, whose rows are not here yet, or a classify run that nobody claimed yet. A running
+    A file that is still being read, whose rows are not here yet, or a classify run that nobody claimed yet. A look
+    run comes later and asks only when it finds something. A running
     classify run does not count: two that run at the same time would each leave it to the other, and nobody would ask.
     """
     return bool(
@@ -256,7 +292,7 @@ async def is_reading_statements(db: AsyncSession, user_id: UUID) -> bool:
                 exists().where(
                     StatementRun.user_id == user_id,
                     or_(
-                        StatementRun.state == RunState.REQUESTED,
+                        and_(StatementRun.state == RunState.REQUESTED, StatementRun.kind != RunKind.LOOK),
                         and_(StatementRun.kind == RunKind.EXTRACT, StatementRun.state == RunState.RUNNING),
                     ),
                 )

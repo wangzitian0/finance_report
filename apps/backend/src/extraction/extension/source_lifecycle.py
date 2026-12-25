@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentStatus, DocumentType
 from src.extraction.base.types import RetireStatementCommand
+from src.extraction.extension.source_rows import forget_pictures
 from src.extraction.extension.statement_runs import active_run_kinds
 from src.extraction.extension.transaction_identity import REMOVED_FILE_HASH
 from src.extraction.orm.layer1 import UploadedDocument
@@ -157,6 +158,7 @@ async def retire_statement(
         dependencies=dependencies,
         tolerate_unresolved_rows=not was_approved,
     )
+    await forget_pictures(db, statement.id)
     await dependencies.rebuild_book(db, command.user_id)
     await db.flush()
     return statement

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from src.audit import Currency, InvalidCurrencyError
 
@@ -15,7 +15,7 @@ class UserContext:
 
     user_id: UUID
     base_currency: str
-    ai_settings: Mapping[str, bool]
+    ai_settings: Mapping[str, int]
 
 
 class BaseCurrencyResponse(BaseModel):
@@ -42,12 +42,15 @@ class UserAiSettingsUpdate(BaseModel):
     """AI feature flag settings that can be overridden per user."""
 
     enable_ai_classification: bool | None = None
+    #: The tokens that the pictures in the files of one upload may cost. 0: the first pass only.
+    look_budget_tokens: int | None = Field(default=None, ge=0)
 
 
 class UserAiSettingsResponse(BaseModel):
     """Effective AI feature settings for the current user."""
 
     enable_ai_classification: bool
+    look_budget_tokens: int
 
 
 __all__ = [

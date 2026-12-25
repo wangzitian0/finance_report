@@ -89,10 +89,11 @@ export function BookRowTable({ rows }: { rows: BookRow[] }) {
         {[...unknown, ...rows.filter((row) => !row.to_confirm)].map((row) => {
           const single = onlyThis || row.single || Boolean(row.transfer_with);
           return (
-            <li key={row.id} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-4 py-2 text-sm md:grid-cols-[5.5rem_1fr_10rem_11rem]">
+            <li key={row.id} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-4 py-2 text-sm 2xl:grid-cols-[5.5rem_1fr_10rem_11rem]">
               <span className="text-muted">{row.on}</span>
-              <span className="order-3 col-span-2 min-w-0 md:order-none md:col-span-1">
+              <span className="order-3 col-span-2 min-w-0 2xl:order-none 2xl:col-span-1">
                 <span className="block break-words">{row.text}</span>
+                {row.picture && <span className="block break-words text-xs text-muted">In the picture: {row.picture}</span>}
                 {row.transfer_with && (
                   <Link href={`/statements/${row.transfer_with.statement_id}`} className="text-xs text-[var(--accent)] hover:underline">
                     Between your own accounts: {row.transfer_with.account}, {row.transfer_with.on}
@@ -104,7 +105,7 @@ export function BookRowTable({ rows }: { rows: BookRow[] }) {
                 <Amount moneyIn={row.money_in} amount={row.amount} currency={row.currency} />
                 <AskAiButton text={row.text} amount={row.amount} currency={row.currency} moneyIn={row.money_in} on={row.on} />
               </span>
-              <span className="order-4 col-span-2 md:order-none md:col-span-1">
+              <span className="order-4 col-span-2 2xl:order-none 2xl:col-span-1">
                 <CategorySelect
                   about={single ? `event ${row.event_id}` : row.payer}
                   name={row.text}
