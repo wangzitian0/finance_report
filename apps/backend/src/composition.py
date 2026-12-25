@@ -110,8 +110,7 @@ async def rebuild_books(db: AsyncSession, user_id: UUID) -> None:
     The holdings come first: they make the securities account of a broker, which its trade rows are booked on.
     """
     await lock_book(db, user_id)
-    await rebuild_holdings(db, user_id, settle_accounts)
-    await rebuild(db, user_id)
+    await rebuild(db, user_id, await rebuild_holdings(db, user_id, settle_accounts))
 
 
 def compose_statement_posting_dependencies() -> StatementPostingDependencies:

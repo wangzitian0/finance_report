@@ -703,7 +703,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
 
             confidence = breakdown.score
             if is_position_snapshot:
-                # The holdings add up (``check_brokerage_positions``, in the verdict), and whose and when are read.
+                # The verdict: the holdings add up, and the rows lead to a printed closing that is not their total.
                 reading_proven = (
                     caliber_verdict is not None
                     and caliber_verdict.agreed

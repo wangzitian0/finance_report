@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -16,10 +17,9 @@ from src.book.base.postings import Book, Entry, Line, Side, without_hand_entries
 from src.book.base.resolution import LATEST, Event, events_of, judge, pair_transfers
 from src.book.extension.accounts import settle_accounts
 from src.book.orm.tables import Judgement, Resolution
-from src.extraction import StatementRow, read_statement_rows
+from src.extraction import read_statement_rows
 from src.identity import get_effective_base_currency
 from src.ledger import (
-    NON_CASH_ASSET_CODES,
     AccountNature,
     AccountType,
     DerivedEntry,
@@ -29,7 +29,6 @@ from src.ledger import (
     fit_journal_memo,
     get_or_create_processing_account,
     lines_by_hand,
-    list_user_accounts,
     replace_derived_entries,
 )
 from src.platform import ServiceUnavailableError
@@ -111,18 +110,6 @@ async def _account(db: AsyncSession, user_id: UUID, base: str, of: Side | Catego
     return account.id
 
 
-async def _securities_accounts(db: AsyncSession, user_id: UUID, rows: list[StatementRow]) -> dict[UUID, UUID]:
-    """For each row of a broker: the account that holds its securities, once the broker has holdings."""
-    if not any(row.broker for row in rows):
-        return {}
-    accounts = {
-        account.name: account.id
-        for account in await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
-        if account.is_active and (account.code or "").strip().upper() in NON_CASH_ASSET_CODES
-    }
-    return {row.id: accounts[row.broker] for row in rows if row.broker in accounts}
-
-
 async def _derived(
     db: AsyncSession, user_id: UUID, base: str, entries: list[Entry], securities: dict[UUID, UUID]
 ) -> list[DerivedEntry]:
@@ -168,8 +155,11 @@ async def lock_book(db: AsyncSession, user_id: UUID) -> None:
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"book:{user_id}", 0))))
 
 
-async def rebuild(db: AsyncSession, user_id: UUID) -> None:
-    """Make the entries of the user follow from the rows of the approved statements. The caller commits."""
+async def rebuild(db: AsyncSession, user_id: UUID, securities: Mapping[str, UUID]) -> None:
+    """Make the entries of the user follow from the rows of the approved statements. The caller commits.
+
+    ``securities`` is the account that holds the securities of each broker: a trade of the broker moves it.
+    """
     await lock_book(db, user_id)
     await db.flush()
     await settle_accounts(db, user_id)
@@ -202,6 +192,6 @@ async def rebuild(db: AsyncSession, user_id: UUID) -> None:
                 for row in event.rows
             ],
         )
-    securities = await _securities_accounts(db, user_id, rows)
-    entries = await _derived(db, user_id, base, book.entries(new, printed, hand), securities)
+    of_rows = {row.id: securities[row.broker] for row in rows if row.broker in securities}
+    entries = await _derived(db, user_id, base, book.entries(new, printed, hand), of_rows)
     await replace_derived_entries(db, user_id, base, entries)

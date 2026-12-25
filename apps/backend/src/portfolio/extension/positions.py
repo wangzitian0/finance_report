@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency, InvalidCurrencyError
@@ -72,7 +72,7 @@ class ReconcileResult:
     skipped: int = 0
     skipped_assets: list[str] = field(default_factory=list)
     broker_account_ids: dict[str, UUID] = field(default_factory=dict)
-    """The account that holds the positions of each broker in this run."""
+    """The securities account of each broker in this run."""
 
 
 class PositionService:
@@ -122,13 +122,12 @@ class PositionService:
                 )
 
             snapshot_currency = _resolve_snapshot_currency(snap.currency, asset_identifier=snap.asset_identifier)
-            position = await self._find_broker_position(db, user_id, broker_name, snap.asset_identifier)
-            if position is not None:
-                account_id = position.account_id
-            else:
+            position, securities = await self._find_broker_position(db, user_id, broker_name, snap.asset_identifier)
+            if position is None and securities is None:
                 account = await self._get_or_create_broker_account(db, user_id, broker_name, snapshot_currency.code)
-                account_id = account.id
-            result.broker_account_ids[broker_name] = account_id
+                securities = account.id
+            if securities is not None:
+                result.broker_account_ids[broker_name] = securities
             snapshot_quantity = Quantity(quantity, ASSET_QUANTITY_UNIT).quantize()
             since = first_held.get((snap.asset_identifier, snap.broker))
 
@@ -177,7 +176,7 @@ class PositionService:
                     logger.info("Creating new managed position", asset=snap.asset_identifier)
                     position = ManagedPosition(
                         user_id=user_id,
-                        account_id=account_id,
+                        account_id=securities,
                         asset_identifier=snap.asset_identifier,
                         quantity=quantity,
                         cost_basis=None,
@@ -207,32 +206,30 @@ class PositionService:
 
     async def _find_broker_position(
         self, db: AsyncSession, user_id: UUID, broker_name: str, asset_identifier: str
-    ) -> ManagedPosition | None:
-        """Find the position of an asset that an account named after the broker already holds.
+    ) -> tuple[ManagedPosition | None, UUID | None]:
+        """The position of an asset of a broker, and the securities account of that broker.
 
-        A position that an earlier import attached to a cash account is updated where it is. A second position
-        on the investment account would count the holding twice.
+        Its positions are the ones made from its lists, whatever their account is called now, and the ones on an
+        account named after it. A position that an earlier import attached to a cash account is updated where it
+        is: a second one on a securities account would count the holding twice.
         """
-        is_cash = {
-            account.id: (account.code or "").strip().upper() not in NON_CASH_ASSET_CODES
-            for account in await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
-            if account.name == broker_name and account.is_active
-        }
-        if not is_cash:
-            return None
-        positions = (
-            await db.scalars(
-                select(ManagedPosition)
-                .where(
-                    ManagedPosition.user_id == user_id,
-                    ManagedPosition.asset_identifier == asset_identifier,
-                    ManagedPosition.account_id.in_(is_cash),
-                )
-                .order_by(ManagedPosition.created_at, ManagedPosition.id)
-            )
-        ).all()
-        # A position on an investment account comes first.
-        return min(positions, key=lambda position: is_cash[position.account_id], default=None)
+        accounts = await list_user_accounts(db, user_id, account_types=(AccountType.ASSET,))
+        is_cash = {a.id: (a.code or "").strip().upper() not in NON_CASH_ASSET_CODES for a in accounts if a.is_active}
+        named = [a.id for a in accounts if a.name == broker_name]
+        of_broker = or_(
+            ManagedPosition.position_metadata["broker"].astext == broker_name, ManagedPosition.account_id.in_(named)
+        )
+        found = await db.scalars(
+            select(ManagedPosition)
+            .where(ManagedPosition.user_id == user_id, ManagedPosition.account_id.in_(is_cash), of_broker)
+            .order_by(ManagedPosition.created_at, ManagedPosition.id)
+        )
+        # A position on a securities account comes first.
+        positions = sorted(found, key=lambda position: is_cash[position.account_id])
+        return (
+            next((held for held in positions if held.asset_identifier == asset_identifier), None),
+            next((held.account_id for held in positions if not is_cash[held.account_id]), None),
+        )
 
     async def _get_or_create_broker_account(
         self, db: AsyncSession, user_id: UUID, broker_name: str, currency: str | None = None

@@ -180,6 +180,38 @@ async def test_a_file_whose_holdings_do_not_add_up_waits_for_a_person(client, up
     assert "'NVDA' was left out" in review["validation_error"]
 
 
+async def test_a_file_whose_rows_do_not_lead_to_its_printed_closing_waits_for_a_person(client, upload):
+    rows = [_row("2026-03-04", "CASH DIVIDEND", "185.50", "IN")]
+    holding = _holding("VOO", "20", "10200.00")
+    statement = await upload(_file(MARCH, holding, opening="10000.00", closing="10500.00", rows=rows))
+    review = await _get(client, f"/statements/{statement}/review")
+    assert (review["status"], await _held(client), await _total(client)) == ("parsed", {}, "0.00")
+    assert "do not add up to it" in review["validation_error"]
+
+    approved = await _approve(client, statement, create_account_if_missing=True)
+
+    assert approved.status_code == 200, approved.text
+    # The holdings and the row are in. No printed balance is.
+    assert (await _held(client), await _total(client)) == ({"VOO": "10200.00"}, "10385.50")
+    assert "do not add up to it" in (await _get(client, f"/statements/{statement}/review"))["validation_error"]
+
+
+@NO_ENTRY
+@pytest.mark.parametrize(
+    ("printed", "why"),
+    [
+        ({"opening": "9000.00", "closing": "10200.00"}, "total of the holdings"),
+        ({"closing": "10500.00"}, "both an opening and a closing"),
+    ],
+    ids=["total-of-the-holdings", "one-balance"],
+)
+async def test_a_file_with_another_refused_balance_approves_itself(client, upload, printed, why):
+    statement = await upload(_file(MARCH, _holding("VOO", "20", "10200.00"), **printed))
+
+    assert (await _held(client), await _total(client)) == ({"VOO": "10200.00"}, "10200.00")
+    assert why in (await _get(client, f"/statements/{statement}/review"))["validation_error"]
+
+
 @NO_ENTRY
 async def test_a_bank_file_without_balances_is_not_approved(client):
     content = _bank_csv(*MARCH, "", "", [("2026-03-02", "TRANSFER OUT", "5000.00", "")])
@@ -235,3 +267,32 @@ async def test_only_the_currency_whose_figures_are_cash_is_booked_as_cash(client
 
     # 5000 SGD of shares, and 500 USD of shares and 100 USD of cash at 1.35.
     assert await _total(client, "2026-03-31") == "5810.00"
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["march-first", "april-first"])
+@pytest.mark.parametrize("bought", [None, "AAPL"], ids=["no-new-asset", "a-new-asset"])
+async def test_a_renamed_securities_account_stays_the_brokers(client, upload, order, bought):
+    listed = [_holding("VOO", "20", "10500.00")]
+    rows = [_row("2026-04-04", "SELL NVDA", "6100.00", "IN")]
+    if bought:
+        listed.append(_holding(bought, "10", "2000.00"))
+        rows.append(_row("2026-04-05", f"BUY {bought}", "2000.00", "OUT"))
+    march = _file(
+        MARCH,
+        _holding("NVDA", "50", "6000.00"),
+        _holding("VOO", "20", "10200.00"),
+        opening="10000.00",
+        closing="10000.00",
+    )
+    april = _file(APRIL, *listed, opening="10000.00", closing="14100.00" if bought else "16100.00", rows=rows)
+    first, second = [march, april][::order]
+
+    await upload(first)
+    [securities] = [of for of in (await _get(client, "/accounts"))["items"] if of["code"] == "AUTO-ASSET"]
+    renamed = await client.put(f"/accounts/{securities['id']}", json={"name": "My shares"})
+    assert renamed.status_code == 200, renamed.text
+    await upload(second)
+
+    assert await _total(client) == "26600.00"
+    accounts = (await _get(client, "/accounts"))["items"]
+    assert [of["name"] for of in accounts if of["code"] == "AUTO-ASSET"] == ["My shares"]

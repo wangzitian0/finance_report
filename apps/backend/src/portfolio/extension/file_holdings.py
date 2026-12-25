@@ -49,13 +49,14 @@ def _listed(file: BrokerFile) -> HoldingsList:
 
 async def rebuild_holdings(
     db: AsyncSession, user_id: UUID, settle: Callable[[AsyncSession, UUID], Awaitable[None]]
-) -> None:
+) -> dict[str, UUID]:
     """Snapshots and positions of the user, from all approved broker files. The caller commits.
 
-    ``settle`` says which own account each file is of. Banks and brokers take the same answer.
+    ``settle`` says which own account each file is of. Banks and brokers take the same answer. Returns the
+    securities account of each broker.
     """
     if not await list_broker_files(db, user_id):
-        return
+        return {}
     await settle(db, user_id)
     files = await list_broker_files(db, user_id)
     lists = [
@@ -86,7 +87,8 @@ async def rebuild_holdings(
     # A file that waits for a person keeps what the old import button made of it.
     waiting = {value for f in files if f.status not in _DECIDED for value in f.ids}
     gone = await replace_file_positions(db, user_id, wanted, keep=waiting)
-    await PositionService().reconcile_positions(db, user_id)
+    reconciled = await PositionService().reconcile_positions(db, user_id)
     if gone:
         await cleanup_positions_after_snapshot_release(db, user_id=user_id, affected_assets=gone)
         await db.flush()
+    return reconciled.broker_account_ids
