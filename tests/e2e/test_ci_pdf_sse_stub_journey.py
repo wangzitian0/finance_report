@@ -14,6 +14,7 @@ from tests.e2e._journey_helpers import (
     assert_statement_rows_equal,
     get_url,
     poll_statement_via_page,
+    take_out_of_the_books,
     upload_statement_via_ui,
 )
 from tests.e2e.pdf_fixture_paths import committed_fixture_pdf
@@ -46,13 +47,13 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
         file_path=pdf,
     )
     parsed = await poll_statement_via_page(
-        page, statement_id, timeout_ms=60000, poll_ms=1000
+        page, statement_id, timeout_ms=60000, poll_ms=1000, target_statuses=("approved",)
     )
     # The file proves itself, so it is in the books without a click.
     assert parsed["status"] == "approved", parsed.get("validation_error")
     assert_statement_rows_equal(parsed["transactions"], expected["events"])
 
-    await _take_out_of_the_books(page, statement_id)
+    await take_out_of_the_books(page, statement_id)
 
     await page.goto(
         get_url(f"/statements/{statement_id}"), wait_until="domcontentloaded"
@@ -157,17 +158,6 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     assert Decimal(str(inc["net_income"])) == expected_income - expected_expense
 
 
-async def _take_out_of_the_books(page: Page, statement_id: str) -> None:
-    """A person rejects a statement. It is read once more, and then it waits for them."""
-    taken_out = await page.request.post(
-        get_url(f"/api/statements/{statement_id}/rejections"), data={}
-    )
-    assert taken_out.status == 200, await taken_out.text()
-    await poll_statement_via_page(
-        page, statement_id, timeout_ms=60000, poll_ms=1000, target_statuses=("parsed",)
-    )
-
-
 async def _upload_gxs_pdf(page: Page, tmp_path: Path, name: str) -> tuple[str, Path]:
     """Upload a fresh copy of the committed GXS fixture through the upload page and wait for its rows."""
     pdf = tmp_path / name
@@ -177,7 +167,7 @@ async def _upload_gxs_pdf(page: Page, tmp_path: Path, name: str) -> tuple[str, P
     )
     statement_id = await upload_statement_via_ui(page, institution="GXS", file_path=pdf)
     parsed = await poll_statement_via_page(
-        page, statement_id, timeout_ms=60000, poll_ms=1000
+        page, statement_id, timeout_ms=60000, poll_ms=1000, target_statuses=("approved",)
     )
     assert parsed["status"] == "approved", parsed.get("validation_error")
     return statement_id, pdf
@@ -245,7 +235,7 @@ async def test_question_about_a_statement_row_survives_a_broken_assistant_stream
     await assert_pinned_via_page(page, record_property)
     statement_id, _ = await _upload_gxs_pdf(page, tmp_path, "gxs-assistant.pdf")
     # A row is asked about from the review table, which a statement has while it waits.
-    await _take_out_of_the_books(page, statement_id)
+    await take_out_of_the_books(page, statement_id)
     # The facts of the row as the fixture PDF prints them.
     question = (
         "Please analyze this transaction: 'PayNow to MERCHANT HAWKER', amount: 45.60 SGD (Expense) on 2025-03-14. "
@@ -288,10 +278,7 @@ async def test_question_about_a_statement_row_survives_a_broken_assistant_stream
 
     # The server's stream breaks after half an answer.
     await page.unroute("**/api/chat")
-    broken = (
-        'event: delta\ndata: {"text": "Half of an"}\n\n'
-        'event: error\ndata: {"error": "AI stream interrupted."}\n\n'
-    )
+    broken = 'event: delta\ndata: {"text": "Half of an"}\n\nevent: error\ndata: {"error": "AI stream interrupted."}\n\n'
     await page.route(
         "**/api/chat",
         lambda route: route.fulfill(

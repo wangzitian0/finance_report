@@ -20,6 +20,7 @@ from tests.e2e._journey_helpers import (
     get_json,
     get_url,
     post_json,
+    say_what_the_money_was,
     upload_parse_and_approve_csv,
 )
 from tests.e2e.journey_checkpoint import checkpoint
@@ -185,6 +186,11 @@ async def run_sparse_then_fill(
             # Step 1: the first and last months; each month between them is missing
             for month_idx in (1, total):
                 await _upload(month_idx)
+            # Each payer is asked once. The answer holds for the files that come later.
+            await say_what_the_money_was(
+                client,
+                {"Salary Credit ACME": "SALARY", "Rent Payment Landlord": "HOUSING"},
+            )
 
             dq_step1 = await get_json(
                 client,

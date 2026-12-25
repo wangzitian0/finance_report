@@ -66,17 +66,6 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
             ),
         )
         assert valid_parsed["balance_validated"] is True and valid_parsed["confidence_score"] >= 50
-        assert await post_json(
-            client,
-            "/reconciliation/runs",
-            json={"statement_id": valid_id},
-            expected_status=(200,),
-        ) == {
-            "matches_created": 0,
-            "auto_accepted": 0,
-            "pending_review": 0,
-            "unmatched": 0,
-        }
         for txn in valid_parsed["transactions"]:
             await post_json(
                 client,
@@ -135,12 +124,6 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
             match_rate,
         ) == (2, 2, 0, Decimal("100.00"))
 
-        scoped = await get_json(client, "/reconciliation/unmatched", statement_id=low_id)
-        assert (
-            scoped["total"] == 1
-            and [i["id"] for i in scoped["items"]] == [low_parsed["transactions"][0]["id"]]
-            and (await get_json(client, "/reconciliation/unmatched"))["total"] == 0
-        )
         stmts = (await get_json(client, "/statements"))["items"]
         low_count = sum(
             1

@@ -555,6 +555,9 @@ async def upload_parse_and_approve_csv(
         fail_statuses=fail_statuses,
         reconnects=reconnects,
     )
+    # A file that proves itself goes into the books when its run ends, and it reads "parsed" until then.
+    await wait_for_statement_runs(client, get, api_url(f"/statements/{stmt_id}/runs"))
+    parsed = await get_json(client, f"/statements/{stmt_id}", reconnects=reconnects)
     if expected_txns is not None:
         assert len(parsed["transactions"]) == expected_txns
     if parsed.get("status") != "approved":
@@ -599,6 +602,22 @@ async def upload_statement_via_ui(
     resp = await info.value
     assert resp.status in (200, 201, 202) and (sid := (await resp.json()).get("id")), f"Upload failed: {resp.status}"
     return str(sid)
+
+
+async def take_out_of_the_books(page: Page, statement_id: str, *, base_url: str = APP_URL) -> None:
+    """A person rejects a statement. It is read once more, and then it waits for them."""
+    taken_out = await page.request.post(get_url(f"/api/statements/{statement_id}/rejections", base_url), data={})
+    assert taken_out.status == 200, await taken_out.text()
+    await poll_statement_via_page(page, statement_id, poll_ms=1000, target_statuses=("parsed",), base_url=base_url)
+
+
+async def say_what_the_money_was(client: httpx.AsyncClient, said: dict[str, str]) -> None:
+    """A person answers "what was this money?": ``said`` names each payer by the text of its latest row."""
+    payers = (await get_json(client, "/book/payers", to_confirm=True))["items"]
+    about = {payer["text"]: payer["payer"] for payer in payers}
+    for text, category in said.items():
+        response = await client.put(api_url("/book/judgements"), json={"about": about[text], "category": category})
+        assert response.status_code == 204, response.text
 
 
 async def setup_runner_page(
