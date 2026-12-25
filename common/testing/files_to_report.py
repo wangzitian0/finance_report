@@ -176,8 +176,9 @@ class _User:
         """Wait as the page does. None: still being read when a person would long have given up."""
         deadline = time.monotonic() + WAIT_SECONDS
         while time.monotonic() < deadline:
-            statement = self.get(f"/statements/{statement_id}")
+            # The runs first: a run that ends between the two reads must not leave an old status.
             runs = self.get(f"/statements/{statement_id}/runs")["items"]
+            statement = self.get(f"/statements/{statement_id}")
             if any(run["state"] in ("requested", "running") for run in runs):
                 pass
             elif statement["status"] not in ("uploaded", "parsing"):

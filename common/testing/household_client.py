@@ -292,8 +292,9 @@ class _Household:
         """Wait, as the page does, until nothing is being parsed or classified."""
         deadline = time.monotonic() + WAIT_SECONDS
         while time.monotonic() < deadline:
-            statement = self.get(f"/statements/{statement_id}")
+            # The runs first: a run that ends between the two reads must not leave an old status.
             runs = self.get(f"/statements/{statement_id}/runs")["items"]
+            statement = self.get(f"/statements/{statement_id}")
             busy = any(run["state"] in ("requested", "running") for run in runs)
             if statement["status"] not in ("uploaded", "parsing") and not busy:
                 return statement
