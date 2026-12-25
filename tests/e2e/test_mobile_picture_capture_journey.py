@@ -95,9 +95,9 @@ async def test_phone_camera_picture_is_read_and_booked(mobile_authenticated_page
     ) == [(day, f"{description} {mark}", amount, direction) for day, description, amount, direction, _ in rows]
 
     await page.locator(f'a[href="/statements/{statement_id}"]').filter(has_text=name).tap()
-    review = page.get_by_role("region", name="Transactions")
+    rows_on_page = page.get_by_role("region", name="Transactions")
     for _, description, _, _, _ in rows:
-        await expect(review.get_by_text(f"{description} {mark}")).to_be_visible(timeout=20000)
+        await expect(rows_on_page.get_by_text(f"{description} {mark}")).to_be_visible(timeout=20000)
 
     sheet = await page.request.get(
         get_url("/api/reports/balance-sheet"), params={"as_of_date": PERIOD_END, "currency": "SGD"}

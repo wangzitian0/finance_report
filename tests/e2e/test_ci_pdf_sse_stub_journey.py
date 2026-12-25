@@ -70,7 +70,6 @@ async def test_ci_pdf_sse_stub_preview_and_a_misread_file_says_its_difference(
     await expect(page.get_by_test_id("statement-validation-warning")).to_contain_text(
         "Unexplained on statements", timeout=15000
     )
-    await expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
 
     stmt_meta = expected["statement"]
     bs_resp = await page.request.get(

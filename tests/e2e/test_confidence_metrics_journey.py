@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
 from decimal import Decimal
 
 import httpx
 import pytest
 from playwright.async_api import Page, expect
-from tests.fixtures.provider_review import FixtureEnvelope
 
 from tests.e2e._journey_helpers import (
     assert_pinned_via_client,
@@ -17,7 +15,7 @@ from tests.e2e._journey_helpers import (
     get_json,
     get_url,
     say_what_the_money_was,
-    upload_parse_and_approve_csv,
+    upload_csv_into_the_books,
     upload_statement,
     wait_for_statement,
 )
@@ -47,21 +45,13 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
                 "",
             ]
         )
-        valid_id, valid_parsed = await upload_parse_and_approve_csv(
+        valid_id, valid_parsed = await upload_csv_into_the_books(
             client,
             filename=valid_filename,
             csv_bytes=valid_csv.encode("utf-8"),
             institution="Confidence Valid Bank",
             account_id=account_id,
             expected_txns=2,
-            envelope=FixtureEnvelope(
-                currency=CURRENCY,
-                period_start=date(2026, 1, 1),
-                period_end=date(2026, 1, 31),
-                opening_balance=Decimal("10000.00"),
-                closing_balance=Decimal("20000.00"),
-                rationale="The generated CSV declares these source facts.",
-            ),
         )
         assert valid_parsed["balance_validated"] is True and valid_parsed["confidence_score"] >= 50
         before = await get_json(client, "/book/stats")
@@ -72,21 +62,13 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
         later_csv = "\n".join(
             [CSV_HEADER, "SGD,2026-02-01,2026-02-28,20000.00,25000.00,2026-02-05,Salary Credit ACME,5000.00", ""]
         )
-        await upload_parse_and_approve_csv(
+        await upload_csv_into_the_books(
             client,
             filename=later_filename,
             csv_bytes=later_csv.encode("utf-8"),
             institution="Confidence Valid Bank",
             account_id=account_id,
             expected_txns=1,
-            envelope=FixtureEnvelope(
-                currency=CURRENCY,
-                period_start=date(2026, 2, 1),
-                period_end=date(2026, 2, 28),
-                opening_balance=Decimal("20000.00"),
-                closing_balance=Decimal("25000.00"),
-                rationale="The generated CSV declares these source facts.",
-            ),
         )
         # Nobody answered anything about the row of the later file.
         after = await get_json(client, "/book/stats")
@@ -135,9 +117,9 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
     await page.locator("main").wait_for(state="visible", timeout=30000)
     await expect(page.get_by_text("3 total")).to_be_visible(timeout=30000)
     for fname, status_label in (
-        (valid_filename, "Approved"),
-        (later_filename, "Approved"),
-        (low_filename, "Approved"),
+        (valid_filename, "In the books"),
+        (later_filename, "In the books"),
+        (low_filename, "In the books"),
     ):
         row = page.locator(".relative.block").filter(has_text=fname)
         await expect(row).to_be_visible(timeout=30000)

@@ -10,7 +10,6 @@ from decimal import Decimal
 import httpx
 import pytest
 from playwright.async_api import Page, expect
-from tests.fixtures.provider_review import FixtureEnvelope
 
 from common.testing.sse_chat import parse_chat_sse_stream
 
@@ -23,7 +22,7 @@ from tests.e2e._journey_helpers import (
     e2e_tls_verify,
     get_json,
     get_url,
-    upload_parse_and_approve_csv,
+    upload_csv_into_the_books,
     wait_for_no_active_statement_runs,
 )
 from tests.e2e.assistant_answer import (
@@ -125,21 +124,13 @@ async def test_assistant_answers_from_the_data_of_the_user(
                 "",
             ]
         )
-        statement_id, _ = await upload_parse_and_approve_csv(
+        statement_id, _ = await upload_csv_into_the_books(
             client,
             filename=f"assistant_{uuid.uuid4().hex[:6]}.csv",
             csv_bytes=csv_text.encode("utf-8"),
             institution="Assistant Journey Bank",
             account_id=account_id,
             expected_txns=len(rows),
-            envelope=FixtureEnvelope(
-                currency=CURRENCY,
-                period_start=month_start,
-                period_end=month_end,
-                opening_balance=OPENING,
-                closing_balance=CLOSING,
-                rationale="The generated CSV declares these source facts.",
-            ),
         )
         # The totals and the answer are read once the model has said what the payers are.
         await wait_for_no_active_statement_runs(client, statement_id, timeout_seconds=240)

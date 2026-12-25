@@ -4,7 +4,7 @@ The nightly job runs all of them against Staging, as a signal and not a gate
 (.github/workflows/sparse-soak.yml, selection ``staging_document_flows``). Preview runs
 the photo alone, report-only (selection ``preview_real_model``). ``staging.post`` has no
 time left for them. A flow fails when a step of the product fails: the upload, the parse,
-the classification, the review and posting, the brokerage import or the reports. It does
+the classification, the booking, the brokerage import or the reports. It does
 not compare what the model read with the fixture. The scheduled audit does that.
 """
 
@@ -16,11 +16,11 @@ from pathlib import Path
 
 import httpx
 import pytest
-from tests.fixtures.provider_review import FixtureEnvelope, approve_statement_with_fixture_review
+from tests.fixtures.statement_books import put_statement_in_books
 
 from tests.e2e._journey_helpers import (
     api_url,
-    approved_holdings,
+    booked_holdings,
     e2e_tls_verify,
     get_json,
     register_e2e_user,
@@ -97,26 +97,14 @@ async def test_document_type_flow(
             )
             classify_runs = [run for run in runs if run["kind"] == "classify"]
 
-            # A file that proves itself is booked already. Another one waits for the person.
-            read = await get_json(client, f"/statements/{statement_id}", base_url=app_url)
-            if read["status"] != "approved" and not case.brokerage:
-                approval = await approve_statement_with_fixture_review(
-                    client,
-                    api_url=lambda path: api_url(path, app_url),
-                    statement_id=statement_id,
-                    envelope=FixtureEnvelope(
-                        currency=case.currency,
-                        period_start=case.period_start,
-                        period_end=case.period_end,
-                        opening_balance=case.opening_balance,
-                        closing_balance=case.closing_balance,
-                        rationale="The synthetic document declares these source facts.",
-                    ),
+            # A file is in the books once it is read. One whose account it does not name waits until a person says it.
+            if not case.brokerage:
+                await put_statement_in_books(
+                    client, api_url=lambda path: api_url(path, app_url), statement_id=statement_id
                 )
-                assert approval["status"] == "approved", approval
 
             if case.brokerage:
-                holdings = await approved_holdings(client, statement_id, base_url=app_url)
+                holdings = await booked_holdings(client, statement_id, base_url=app_url)
                 record_property("positions_read", len(holdings))
                 assert all(
                     Decimal(str(h["quantity"])) > 0
@@ -145,14 +133,14 @@ async def test_document_type_flow(
                 end_date=case.period_end.isoformat(),
                 currency=case.currency,
             )
-            # The posted rows reach the report: an approval that posted nothing fails here.
+            # The posted rows reach the report: a file that posted nothing fails here.
             assert (
                 Decimal(str(income["total_income"]))
                 + Decimal(str(income["total_expenses"]))
                 > 0
             ), income
 
-            # The books and the review above post and report even when the model
+            # The books and the reports above are made even when the model
             # classified nothing: only the run says so.
             document = f"{case.case_id} ({case.filename}), statement {statement_id}"
             assert classify_runs, f"{document}: no classification run: {runs}"

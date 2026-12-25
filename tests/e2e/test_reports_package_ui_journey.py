@@ -4,15 +4,13 @@ import hashlib
 import json
 import re
 import zipfile
-from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 import httpx
 import pytest
 from playwright.async_api import Page, expect
 from tests.benchmarks.statement_generators import generate_standard_operations_csv
-from tests.fixtures.provider_review import FixtureEnvelope, approve_statement_with_fixture_review
+from tests.fixtures.statement_books import put_statement_in_books
 
 from tests.e2e._journey_helpers import (
     api_url,
@@ -37,19 +35,7 @@ async def test_reports_package_snapshot_freeze_and_tax_zip_download(page: Page, 
         csv_bytes=generate_standard_operations_csv(),
     )
     async with httpx.AsyncClient(headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=60.0) as client:
-        await approve_statement_with_fixture_review(
-            client,
-            api_url=api_url,
-            statement_id=stmt_id,
-            envelope=FixtureEnvelope(
-                currency=CURRENCY,
-                period_start=date.fromisoformat(PERIOD_START),
-                period_end=date.fromisoformat(PERIOD_END),
-                opening_balance=Decimal("10000.00"),
-                closing_balance=Decimal("12800.00"),
-                rationale="Deterministic operations CSV fixture facts.",
-            ),
-        )
+        await put_statement_in_books(client, api_url=api_url, statement_id=stmt_id)
 
     await page.goto(
         get_url(f"/reports?tab=package&start={PERIOD_START}&end={PERIOD_END}&currency={CURRENCY}"),

@@ -27,7 +27,7 @@ import httpx
 import yaml
 
 from common.testing.provider_gate import is_rate_limit_text, read_provider_rate_limit
-from tests.fixtures.provider_review import wait_for_statement_runs_sync
+from tests.fixtures.statement_books import wait_for_statement_runs_sync
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST_PATH = (

@@ -57,25 +57,25 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
     )
     if (
         last_statement.get("status") == "rejected"
-        or await row.locator("span.badge", has_text=re.compile("^Rejected$", re.I)).is_visible()
+        or await row.locator("span.badge", has_text=re.compile("^Could not be read$", re.I)).is_visible()
     ):
         fail_or_skip_ai_ocr_gate(
             "Statement parsing failed (status=rejected) — AI service may be unavailable or misconfigured on the test environment.",
             statement=last_statement,
         )
-    await expect(row.locator("span.badge", has_text=re.compile("^Approved$", re.I))).to_be_visible(timeout=15000)
+    await expect(row.locator("span.badge", has_text=re.compile("^In the books$", re.I))).to_be_visible(timeout=15000)
 
     await page.goto(get_url(f"/statements/{statement_id}"))
     await expect(page).to_have_url(re.compile("/statements/[^/]+$"), timeout=15000)
     await expect(page.get_by_role("heading", name="Transactions", exact=True)).to_be_visible(timeout=10000)
     await expect(page.locator("table tbody tr").first).to_be_visible(timeout=10000)
-    await expect(page.locator("span.badge", has_text="approved")).to_be_visible(timeout=15000)
+    await expect(page.locator("span.badge", has_text="In the books")).to_be_visible(timeout=15000)
 
     await page.goto(get_url("/upload"))
     await expect(page).to_have_url(re.compile("/upload$"), timeout=15000)
-    approved_row = page.locator(".relative.block").filter(has_text=INSTITUTION_LABEL).first
-    await expect(approved_row).to_be_visible(timeout=15000)
-    await expect(approved_row.locator("span.badge", has_text=re.compile("^Approved$", re.I))).to_be_visible(
+    booked_row = page.locator(".relative.block").filter(has_text=INSTITUTION_LABEL).first
+    await expect(booked_row).to_be_visible(timeout=15000)
+    await expect(booked_row.locator("span.badge", has_text=re.compile("^In the books$", re.I))).to_be_visible(
         timeout=15000
     )
 

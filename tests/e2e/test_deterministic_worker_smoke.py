@@ -20,7 +20,7 @@ from tests.e2e._journey_helpers import (
 
 # Staging ProcessWorker (1 GiB) cold-imports backend modules in ~54s under concurrent cron load.
 WORKER_SMOKE_TIMEOUT_SECONDS = 90.0
-_PARSED_STATUSES = frozenset({"parsed", "review_pending", "approved"})
+_PARSED_STATUSES = frozenset({"parsed", "approved"})
 _TERMINAL_FAILURE_STATES = frozenset({"failed", "cancelled"})
 
 

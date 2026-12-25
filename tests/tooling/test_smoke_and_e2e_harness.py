@@ -1,4 +1,4 @@
-"""Smoke script, test DB reaper, E2E auto-accept poller, version check pin, PDF oracle, and FX seeding."""
+"""Smoke script, test DB reaper, E2E booked-statement poller, version check pin, PDF oracle, and FX seeding."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ from decimal import Decimal  # noqa: E402
 from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
 from _pytest.outcomes import Failed  # noqa: E402
 from tests.benchmarks import pdf_corpus_oracle as oracle_mod  # noqa: E402
-from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement  # noqa: E402
+from tests.e2e.booked_statement_poll import wait_for_booked_statement  # noqa: E402
 from tests.e2e import pdf_fixture_paths  # noqa: E402
 
 VERSION_CHECK_COMMIT = "962a038f0629ad1db0860f2e9a2cb6a063cd97c1"
@@ -440,7 +440,7 @@ def _make_poll_client(steps: list[tuple[dict, list[dict]]]) -> httpx.AsyncClient
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
+def test_e2e_booked_statement_poller_waits_and_fails_fast() -> None:
     steps = [
         ({"id": "stmt-1", "status": "parsing"}, []),
         (
@@ -456,7 +456,7 @@ def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
 
     async def _run() -> tuple[dict, list[dict]]:
         async with _make_poll_client(steps) as client:
-            return await wait_for_auto_approved_statement(
+            return await wait_for_booked_statement(
                 client,
                 api_url=lambda p: f"http://test.local/api{p}",
                 statement_id="stmt-1",
@@ -487,7 +487,7 @@ def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
                     )
                 ]
             ) as client:
-                await wait_for_auto_approved_statement(
+                await wait_for_booked_statement(
                     client,
                     api_url=lambda p: f"http://test.local/api{p}",
                     statement_id="stmt-1",
@@ -512,7 +512,7 @@ def test_e2e_auto_accept_poller_waits_and_fails_fast() -> None:
                 )
             ]
         ) as client:
-            await wait_for_auto_approved_statement(
+            await wait_for_booked_statement(
                 client,
                 api_url=lambda p: f"http://test.local/api{p}",
                 statement_id="stmt-1",
@@ -568,16 +568,14 @@ def test_parse_chat_sse_stream_accumulates_deltas_raises_on_error_and_supports_p
     assert plain.model_name == "m1"
 
 
-async def test_wait_for_auto_approved_statement_handles_atomic_transition_race() -> (
-    None
-):
+async def test_wait_for_booked_statement_handles_atomic_transition_race() -> None:
     """A statement transitioning parsed -> approved while classify ends triggers a re-check instead of false failure."""
     import asyncio
     from dataclasses import dataclass
 
     import pytest
 
-    from tests.e2e.auto_accept_poll import wait_for_auto_approved_statement
+    from tests.e2e.booked_statement_poll import wait_for_booked_statement
 
     @dataclass
     class _FakeResp:
@@ -622,7 +620,7 @@ async def test_wait_for_auto_approved_statement_handles_atomic_transition_race()
 
     # Race case: first GET sees parsed before commit, recheck sees approved, next poll succeeds.
     race_client = _RaceClient(["parsed", "approved", "approved"])
-    stmt, entries = await wait_for_auto_approved_statement(
+    stmt, entries = await wait_for_booked_statement(
         race_client,  # type: ignore[arg-type]
         api_url=lambda p: f"/api{p}",
         statement_id="stmt-1",
@@ -633,10 +631,10 @@ async def test_wait_for_auto_approved_statement_handles_atomic_transition_race()
     assert stmt["status"] == "approved"
     assert len(entries) == 1
 
-    # Genuine non-auto-approve case: recheck still sees parsed -> fails deterministically.
+    # A file that stays parsed: recheck still sees parsed -> fails deterministically.
     stuck_client = _RaceClient(["parsed", "parsed"])
     with pytest.raises(pytest.fail.Exception, match="status=parsed"):
-        await wait_for_auto_approved_statement(
+        await wait_for_booked_statement(
             stuck_client,  # type: ignore[arg-type]
             api_url=lambda p: f"/api{p}",
             statement_id="stmt-2",
