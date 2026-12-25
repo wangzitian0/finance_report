@@ -19,3 +19,14 @@ report:
   net_worth: "59001.64"
   income: "3638.97"
   expenses: "17323.72"
+# The owner's totals by category, added up from its own sheets (pages 2, 15 and 22), each with the categories of
+# the product that say the same. A line sums two payments or more.
+by_category:
+  income:
+    - ["0.67", [INTEREST]]
+    - ["2333.00", [SALES]]
+    - ["1305.30", [GRANTS, REFUND, OTHER_INCOME]]
+  expenses:
+    - ["11465.00", [MEMBERSHIP]]
+    - ["5406.39", [OFFICE, OTHER_EXPENSE]]
+    - ["423.13", [SHOPPING, UTILITIES]]
