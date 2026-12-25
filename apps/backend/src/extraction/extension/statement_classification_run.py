@@ -88,14 +88,21 @@ _FAILURES = {
 
 async def judge_new_payers(
     session_maker: async_sessionmaker[AsyncSession], user_id: UUID, dependencies: StatementPostingDependencies
-) -> None:
-    """Ask what the payers are that nobody judged yet, unless the user turned the AI off, and work the books out again."""
+) -> tuple[bool, Mapping[str, int]]:
+    """Ask what the payers are that nobody judged yet, unless the user turned the AI off, and work the books out again.
+
+    Returns whether the model answered a call, and how many calls failed of each kind.
+    """
     async with session_maker() as session:
         may_ask = await classification_enabled(session, user_id)
-    if may_ask and await dependencies.ask_payers(session_maker, user_id):
+    if not may_ask:
+        return False, {}
+    answered, failures = await dependencies.ask_payers(session_maker, user_id)
+    if answered:
         async with session_maker() as session:
             await dependencies.rebuild_book(session, user_id)
             await session.commit()
+    return answered, failures
 
 
 async def execute_classify_run(
@@ -133,13 +140,26 @@ async def execute_classify_run(
     posted = 0
     phase_deadline_at = time.monotonic() + deadline_seconds
     if posting_dependencies.rebuild_book is not None:
+        failed: ClassifyOutcome | None = None
+        summary: dict = {}
         try:
-            await asyncio.wait_for(judge_new_payers(session_maker, user_id, posting_dependencies), deadline_seconds)
-        except Exception as exc:  # noqa: BLE001 - what was not asked stays to confirm, and the run still ends
+            answered, failures = await asyncio.wait_for(
+                judge_new_payers(session_maker, user_id, posting_dependencies), deadline_seconds
+            )
+            if failures:
+                summary = {"model_failures": dict(failures)}
+                # Calls that all fail fail the run. With no model configured it is a model that is off, as below.
+                if not answered and set(failures) != {ModelFailureKind.NOT_CONFIGURED.value}:
+                    failed = ClassifyOutcome.FAILED
+        except Exception as exc:  # noqa: BLE001 - a proven file is booked all the same, and the run says what happened
+            timed_out = isinstance(exc, TimeoutError) and time.monotonic() >= phase_deadline_at
+            failed = ClassifyOutcome.TIMED_OUT if timed_out else ClassifyOutcome.FAILED
             logger.warning("statement.classification.payers_failed", run_id=str(run_id), error_type=type(exc).__name__)
         if candidate:
-            return await _approve_and_finish(session_maker, run_id, statement_id, user_id, {}, posting_dependencies)
-        await _finish(session_maker, run_id, {})
+            return await _approve_and_finish(
+                session_maker, run_id, statement_id, user_id, summary, posting_dependencies, failed
+            )
+        await _finish(session_maker, run_id, summary, failed)
         return 0
     try:
         hints = RunHints.model_validate(run.hints)  # after the claim committed; the run row is immutable
@@ -535,9 +555,24 @@ async def _write_batch(
             )
 
 
-async def _finish(session_maker: async_sessionmaker[AsyncSession], run_id: UUID, summary: dict) -> None:
-    async with session_maker() as session:
+async def _end_run(session: AsyncSession, run_id: UUID, summary: dict, failed: ClassifyOutcome | None) -> None:
+    """Move the run to succeeded, or to failed with the code and the message of `failed`."""
+    if failed is None:
         await finish_run(session, run_id, result_summary=summary)
+        return
+    code, message = _FAILURES[failed]
+    message += _failure_detail(summary)
+    await fail_run(session, run_id, error_code=code, error_message=message, result_summary=summary)
+
+
+async def _finish(
+    session_maker: async_sessionmaker[AsyncSession],
+    run_id: UUID,
+    summary: dict,
+    failed: ClassifyOutcome | None = None,
+) -> None:
+    async with session_maker() as session:
+        await _end_run(session, run_id, summary, failed)
         await session.commit()
 
 
@@ -572,6 +607,7 @@ async def _approve_and_finish(
     user_id: UUID,
     summary: dict,
     posting_dependencies: StatementPostingDependencies,
+    failed: ClassifyOutcome | None = None,
 ) -> int:
     """Approve a marked statement and end the run in one transaction, so no moment shows PARSED without an active run.
 
@@ -582,12 +618,12 @@ async def _approve_and_finish(
             posted = await auto_approve_parsed_candidate(
                 session, statement_id, user_id, dependencies=posting_dependencies, ignore_run_id=run_id
             )
-            await finish_run(session, run_id, result_summary=summary)
+            await _end_run(session, run_id, summary, failed)
             await session.commit()
         return posted
     except StaleRun:
         raise
     except Exception as exc:  # noqa: BLE001 - the statement stays PARSED, and the user approves it
         logger.warning("statement.auto_approve.failed", statement_id=str(statement_id), error_type=type(exc).__name__)
-    await _finish(session_maker, run_id, summary)
+    await _finish(session_maker, run_id, summary, failed)
     return 0

@@ -6,13 +6,18 @@ import asyncio
 import json
 from datetime import date
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src import reconciliation
 from src.book.extension import payers
 from src.config import settings
+from src.extraction.orm.statement_run import StatementRun
+from src.llm import ModelCallFailed, ModelFailureKind
 from src.pricing.orm.market_data import FxRate
 from tests.api._statement_router_fixtures import approve_reviewed
 from tests.integration.test_core_journeys_books import _flows
@@ -283,31 +288,65 @@ async def test_a_payment_that_a_person_splits_by_hand_counts_once(client: AsyncC
     assert (await _balances(client))["DBS Savings"] == Decimal("1310.00")
 
 
-@pytest.mark.parametrize("fault", ["error", "no_answer"])
-async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, fault: str
-) -> None:
-    """The model call ends in an error that nobody expects, or in no answer in time."""
+JANUARY_PAYERS = {"in PAY ACME", "out CITI CARD PAYMENT", "out GROCER"}
 
-    async def broken(*_args, **_options) -> str:
+
+@pytest.mark.parametrize(
+    "fault,state,code,says",
+    [
+        pytest.param(
+            "refused", "failed", "classification_failed", "Every model call failed: unavailable x3.", id="all-refused"
+        ),
+        pytest.param("error", "failed", "classification_failed", "The classification failed.", id="error"),
+        pytest.param("no_answer", "failed", "classification_timeout", "ran past its deadline", id="no-answer-in-time"),
+        pytest.param("one_refused", "succeeded", None, None, id="some-answered"),
+    ],
+)
+async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
+    client: AsyncClient,
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+    state: str,
+    code: str | None,
+    says: str | None,
+) -> None:
+    """The file is booked all the same, and the run says what became of the question about the payers."""
+    calls: list[str] = []
+
+    async def model(_site, _role, prompt: str, **_options) -> str:
+        calls.append(prompt)
         if fault == "no_answer":
             await asyncio.sleep(60)
-        raise RuntimeError("the model is gone")
+        if fault == "error":
+            raise RuntimeError("the model is gone")
+        if fault == "refused" or len(calls) == 1:
+            raise ModelCallFailed(ModelFailureKind.UNAVAILABLE, "the stub refuses")
+        rows = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
+        return json.dumps([{"index": row["index"], "category": SAYS.get(row["text"], "TO_CONFIRM")} for row in rows])
 
-    monkeypatch.setattr(payers, "complete_text", broken)
+    monkeypatch.setattr(payers, "complete_text", model)
+    # One payer in each question, so that three calls are made.
+    monkeypatch.setattr(payers, "AT_ONCE", 1)
     monkeypatch.setattr(settings, "enable_ai_classification", True)
-    monkeypatch.setattr(reconciliation, "CLASSIFICATION_PHASE_DEADLINE_SECONDS", 0.5)
+    monkeypatch.setattr(reconciliation, "CLASSIFICATION_PHASE_DEADLINE_SECONDS", 0.5 if fault == "no_answer" else 30.0)
 
     statement = await _upload(client, "january.csv", FILES["january"][1], "DBS")
 
     assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
-    assert [run["state"] for run in (await _get(client, f"/statements/{statement}/runs"))["items"]] == [
-        "succeeded",
-        "succeeded",
-    ]
-    # 500.00 in and 150.00 out, and nobody knows yet what for.
+    # 500.00 in and 150.00 out, whether or not somebody knows what for.
     assert await _flows(client) == _money("500.00", "150.00", "350.00")
-    assert (await _get(client, "/book/payers?to_confirm=true"))["items"]
+    unknown = (await _get(client, "/book/payers?to_confirm=true"))["items"]
+    assert {of["payer"] for of in unknown} == ({"in PAY ACME"} if state == "succeeded" else JANUARY_PAYERS)
+
+    runs = (await _get(client, f"/statements/{statement}/runs"))["items"]
+    classify = next(run for run in runs if run["kind"] == "classify")
+    assert (classify["state"], classify["error_code"]) == (state, code)
+    if says is None:
+        summary = await db.scalar(select(StatementRun.result_summary).where(StatementRun.id == UUID(classify["id"])))
+        assert summary == {"model_failures": {"unavailable": 1}}
+    else:
+        assert says in classify["error_message"]
 
 
 async def test_a_category_given_while_the_statement_waits_is_in_the_reports(client: AsyncClient) -> None:
