@@ -365,3 +365,37 @@ async def test_two_sides_of_a_transfer_clear_each_other_only_for_the_same_amount
     assert (balances["DBS Current"], balances["DBS Savings"]) == (Decimal("4000.00"), Decimal(arrived))
     # What left one account and reached no other one is of an account that these books do not hold.
     assert abs(balances.get("Own Accounts Outside These Books", Decimal(0))) == Decimal(outside)
+
+
+@pytest.mark.uc("UC-04")
+async def test_the_first_statement_of_an_account_opens_it_once(client: AsyncClient) -> None:
+    """The bank printed 51730.82 before the first row. The next month goes on from the last closing balance."""
+    june = [("2026-06-05", "LOAN PRINCIPAL PAYMENT", "48800.00", ""), ("2026-06-30", "INTEREST", "", "22.32")]
+    july = [("2026-07-15", "SALARY CREDIT", "", "100.00")]
+    bank = await _account(client, "GXS Savings", "ASSET")
+
+    content = _bank_csv("2026-06-01", "2026-06-30", "51730.82", "2953.14", june)
+    statement = await _upload(client, "june.csv", content, "GXS", account_id=bank)
+    await _say(client, statement, "LOAN PRINCIPAL PAYMENT", "LOAN_PRINCIPAL")
+    content = _bank_csv("2026-07-01", "2026-07-31", "2953.14", "3053.14", july)
+    await _upload(client, "july.csv", content, "GXS", account_id=bank)
+
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert [entry["memo"] for entry in entries].count("Opening balance") == 1
+    assert len(entries) == 4  # the opening balance and the three rows
+    assert (await _balances(client))["GXS Savings"] == Decimal("3053.14")
+    report = await _get(client, "/reports/income-statement?start_date=2026-06-01&end_date=2026-06-30")
+    assert (Decimal(report["total_income"]), Decimal(report["total_expenses"])) == (Decimal("22.32"), 0)
+
+
+async def test_an_account_that_opens_with_nothing_has_no_opening_entry(client: AsyncClient) -> None:
+    rows = [("2026-06-05", "SALARY CREDIT", "", "100.00")]
+    bank = await _account(client, "GXS Savings", "ASSET")
+
+    await _upload(
+        client, "june.csv", _bank_csv("2026-06-01", "2026-06-30", "0.00", "100.00", rows), "GXS", account_id=bank
+    )
+
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert [entry["memo"] for entry in entries] == ["SALARY CREDIT"]
+    assert (await _balances(client))["GXS Savings"] == Decimal("100.00")
