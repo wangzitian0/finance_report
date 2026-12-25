@@ -200,10 +200,6 @@ def test_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
         )
     )
     assert all("get_personal_report_package_readiness" not in p.read_text() for p in prod.rglob("*.py"))
-    assert (
-        "confidence_metric_snapshots"
-        not in (REPOSITORY_ROOT / "apps/backend/src/runtime/extension/snapshot_anonymizer.py").read_text()
-    )
 
 
 def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None:

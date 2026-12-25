@@ -55,12 +55,9 @@ from src.extraction.base.read_models import (
     UploadedDocumentView,
 )
 from src.extraction.base.result import (
-    SOURCE_CAPABILITIES,
     ExtractedPositionFact,
     ExtractedTransactionFact,
     ExtractionMethod,
-    SourceCapability,
-    SourceCapabilityStatus,
     SourceProvenance,
     StatementBalanceFact,
     StatementExtractionResult,
@@ -123,9 +120,6 @@ __all__ = [
     "build_redacted_diagnostics",
     "classify_run_failure_code",
     "classify_statement_issue_codes",
-    "SourceCapability",
-    "SOURCE_CAPABILITIES",
-    "SourceCapabilityStatus",
     "SourceProvenance",
     "StatementBalanceFact",
     "StatementConfidenceRow",
