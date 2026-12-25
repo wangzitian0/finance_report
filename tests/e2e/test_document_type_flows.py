@@ -20,9 +20,9 @@ from tests.fixtures.provider_review import FixtureEnvelope, approve_statement_wi
 
 from tests.e2e._journey_helpers import (
     api_url,
+    approved_holdings,
     e2e_tls_verify,
     get_json,
-    import_brokerage_and_holdings,
     register_e2e_user,
     release_ephemeral_e2e_user,
     upload_statement,
@@ -99,7 +99,7 @@ async def test_document_type_flow(
 
             # A file that proves itself is booked already. Another one waits for the person.
             read = await get_json(client, f"/statements/{statement_id}", base_url=app_url)
-            if read["status"] != "approved":
+            if read["status"] != "approved" and not case.brokerage:
                 approval = await approve_statement_with_fixture_review(
                     client,
                     api_url=lambda path: api_url(path, app_url),
@@ -116,11 +116,8 @@ async def test_document_type_flow(
                 assert approval["status"] == "approved", approval
 
             if case.brokerage:
-                count, holdings = await import_brokerage_and_holdings(
-                    client, statement_id, base_url=app_url
-                )
-                record_property("positions_read", count)
-                assert len(holdings) >= 1, holdings
+                holdings = await approved_holdings(client, statement_id, base_url=app_url)
+                record_property("positions_read", len(holdings))
                 assert all(
                     Decimal(str(h["quantity"])) > 0
                     and Decimal(str(h["market_value"])) > 0

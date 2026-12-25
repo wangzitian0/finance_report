@@ -28,10 +28,7 @@ from src.extraction.base.result import (
 )
 from src.extraction.extension import statement_parsing
 from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload, parse_brokerage_positions
-from src.extraction.extension.brokerage_statement_payload import (
-    _enrich_brokerage_payload_from_statement,
-    brokerage_payload_from_extraction_result,
-)
+from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
 from src.extraction.extension.prompts.statement import get_parsing_prompt
 from src.extraction.extension.result_contract import build_statement_extraction_result
 from src.extraction.extension.service import ExtractionError, ExtractionService
@@ -99,7 +96,7 @@ def _brokerage_result(source: DocumentSource, summary: StatementSummary, payload
     )
 
 
-def test_looks_like_brokerage_payload_detection_enrichment_and_prompt():
+def test_looks_like_brokerage_payload_detection_and_prompt():
     assert (
         not looks_like_brokerage_payload({"positions": []}, filename="unknown.pdf")
         and looks_like_brokerage_payload(
@@ -116,88 +113,7 @@ def test_looks_like_brokerage_payload_detection_enrichment_and_prompt():
         _count_brokerage_positions({}),
         _count_brokerage_positions({"statement": {"holdings": "unstructured"}}),
     ) == (2, 1, 3, None, None)
-    assert (
-        parse_brokerage_positions(
-            {
-                "institution": "Moomoo",
-                "transactions": [{"raw_text": "Subscription X FULLERTON SGD CASH FUND SGD 2026/05/18 X . . ."}],
-            },
-            filename="moomoo-statement.pdf",
-        )
-        == []
-    )
-
-    res = StatementExtractionResult.create(
-        producer_version="extractor@brokerage-test",
-        source_content_digest="c" * 64,
-        source_type=StatementSourceType.BROKERAGE,
-        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
-        statement_currency="SGD",
-        institution="Moomoo",
-        account_last4="1582",
-        period_start=date(2026, 5, 1),
-        period_end=date(2026, 5, 31),
-        balances=(),
-        transactions=(
-            ExtractedTransactionFact(
-                fact_id="moomoo-txn-1",
-                transaction_date=date(2026, 5, 18),
-                description="Fullerton SGD Money Market Fund",
-                amount=Decimal("1250.50"),
-                direction="IN",
-                currency="SGD",
-                balance_after=None,
-                confidence=Decimal("0.95"),
-            ),
-        ),
-        positions=(),
-        confidence=Decimal("0.95"),
-        balance_validated=None,
-        warnings=(),
-        review_reasons=(),
-        provenance=SourceProvenance(
-            intake_mode="pdf",
-            method=ExtractionMethod.GOLDEN_FIXTURE,
-            provider="fixture-provider",
-            model="fixture-model-v1",
-        ),
-    )
-    payload = brokerage_payload_from_extraction_result(res)
-    snaps = parse_brokerage_positions(payload, filename="moomoo-2605.pdf")
-    assert payload is not None and (
-        payload["positions"],
-        payload["statement"]["currency"],
-        len(payload["transactions"]),
-        payload["transactions"] == payload["events"],
-        len(snaps),
-        snaps[0].asset_identifier,
-        snaps[0].market_value,
-    ) == ([], "SGD", 1, True, 1, "Fullerton SGD Money Market Fund", Decimal("1250.50"))
-
-    stmt = StatementSummaryFactory.build(
-        institution="Moomoo",
-        currency="SGD",
-        period_start=date(2026, 5, 1),
-        period_end=date(2026, 5, 31),
-        status=BankStatementStatus.PARSED,
-    )
-    txn = AtomicTransaction(
-        user_id=stmt.user_id,
-        txn_date=date(2026, 5, 18),
-        description="Fullerton SGD Money Market Fund",
-        amount=Decimal("1250.50"),
-        direction=TransactionDirection.IN,
-        currency="SGD",
-        dedup_hash="d" * 64,
-        source_documents=[],
-    )
-    enriched = _enrich_brokerage_payload_from_statement({"positions": []}, stmt, [txn])
     prompt = get_parsing_prompt(document_kind="brokerage").lower()
-    assert (
-        enriched["transactions"] == enriched["events"]
-        and parse_brokerage_positions(enriched, filename="moomoo-fallback.pdf")[0].asset_identifier
-        == "Fullerton SGD Money Market Fund"
-    )
     assert "extract both" in prompt and "no cash transactions occurred" in prompt
 
 
@@ -324,8 +240,8 @@ def test_looks_like_brokerage_payload_detection_enrichment_and_prompt():
             "moomoo-statement.pdf",
             1,
             1,
-            "Balance mismatch: expected 1250.50, got 0.00",
-            False,
+            "was not taken as cash",
+            None,
             None,
         ),
         (
@@ -420,7 +336,7 @@ async def test_route_brokerage_for_review_paths(db, test_user, monkeypatch):
     assert (
         refreshed is not None
         and refreshed.stage1_status == Stage1Status.PENDING_REVIEW
-        and "no positions detected" in (refreshed.validation_error or "")
+        and "No holdings were read" in (refreshed.validation_error or "")
     )
 
     nested_stmt, events = _parsed_stmt(uid, "nested-broker-hash"), []
@@ -438,6 +354,15 @@ async def test_route_brokerage_for_review_paths(db, test_user, monkeypatch):
     assert [kw for ev, kw in events if ev == "statement.brokerage_review_routing.started"][0][
         "broker"
     ] == "Interactive Brokers" and nested_stmt.stage1_status == Stage1Status.PENDING_REVIEW
+
+
+async def _approve(client, statement_id) -> None:
+    review = (await client.get(f"/statements/{statement_id}/review")).json()
+    approved = await client.post(
+        f"/statements/{statement_id}/approvals",
+        json={"expected_source_result_digest": review["source_result_digest"], "create_account_if_missing": True},
+    )
+    assert approved.status_code == 200, approved.text
 
 
 @pytest.mark.parametrize("with_import", [True, False])
@@ -520,9 +445,8 @@ async def test_parse_statement_background_brokerage_review_and_import(client, db
         assert provenance["resolved_model_id"] == "fixture-model"
         assert len(provenance["artifact_dependency_digest"]) == 64
         return
-    assert (await client.get("/portfolio/holdings", params={"as_of_date": "2026-05-18"})).json()["items"] == [] and (
-        await client.post("/portfolio/brokerage-imports", json={"statement_id": str(sid)})
-    ).status_code == 200
+    assert (await client.get("/portfolio/holdings", params={"as_of_date": "2026-05-18"})).json()["items"] == []
+    await _approve(client, sid)
     db.expire_all()
     managed, holdings, bs = (
         (await db.execute(select(ManagedPosition).where(ManagedPosition.user_id == uid))).scalars().all(),

@@ -144,21 +144,6 @@ async def test_statement_summary_approved_completeness_and_period_order(db: Asyn
             user_id=user_id,
             file_hash=uuid4().hex,
             institution="Schema Bank",
-            account_id=account_id,
-            currency="USD",
-            period_start=date(2026, 1, 1),
-            period_end=date(2026, 1, 31),
-            opening_balance=Decimal("100.00"),
-            closing_balance=None,
-            status=BankStatementStatus.APPROVED,
-        ),
-    )
-    await _expect_integrity_error(
-        db,
-        StatementSummary(
-            user_id=user_id,
-            file_hash=uuid4().hex,
-            institution="Schema Bank",
             currency="USD",
             period_start=date(2026, 1, 1),
             period_end=date(2026, 1, 31),

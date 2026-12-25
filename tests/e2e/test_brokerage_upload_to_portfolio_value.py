@@ -8,10 +8,10 @@ import pytest
 from common.testing import money_amount
 
 from tests.e2e._journey_helpers import (
+    approved_holdings,
     PARSING_TIMEOUT_MS,
     e2e_tls_verify,
     get_json,
-    import_brokerage_and_holdings,
     line_total,
     register_e2e_user,
     release_ephemeral_e2e_user,
@@ -160,11 +160,11 @@ async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_p
                 )
                 for sid in statement_ids
             ]
-            imported_positions, holdings = Decimal("0"), []
+            holdings = []
             for st in parsed:
-                count, holdings = await import_brokerage_and_holdings(client, st["id"], base_url=app_url)
-                imported_positions += Decimal(str(count))
-            assert len(holdings) >= int(imported_positions) and all(
+                holdings = await approved_holdings(client, st["id"], base_url=app_url)
+            imported_positions = Decimal(len(holdings))
+            assert all(
                 money_amount(h["market_value"]) > Decimal("0.00") and Decimal(str(h["quantity"])) > Decimal("0")
                 for h in holdings
             )

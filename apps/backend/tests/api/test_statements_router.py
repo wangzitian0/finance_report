@@ -285,48 +285,6 @@ async def test_upload_storage_failure_logs_safe_audit_context(client: AsyncClien
     )
 
 
-async def test_statement_scoped_brokerage_import_audit_logs(client: AsyncClient, db, test_user, monkeypatch):
-    statement = await add_statement(db, test_user.id, "manual_brokerage_audit", confidence=95, institution="Moomoo")
-    await db.commit()
-    mock_info = MagicMock()
-    result = SimpleNamespace(
-        broker="Moomoo",
-        parsed_positions=1,
-        created_atomic_positions=1,
-        existing_atomic_positions=0,
-        reconcile_created=1,
-        reconcile_updated=0,
-        reconcile_disposed=0,
-        skipped=0,
-        account_id=None,
-    )
-    monkeypatch.setattr("src.routers.portfolio.logger.info", mock_info)
-    monkeypatch.setattr(
-        "src.routers.portfolio._brokerage_import_service.import_positions", AsyncMock(return_value=result)
-    )
-
-    resp = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(statement.id)})
-    assert resp.status_code == status.HTTP_200_OK and resp.json()["created_atomic_positions"] == 1
-    by_event = {call.args[0]: call.kwargs for call in mock_info.call_args_list}
-    assert (
-        by_event["statement.brokerage_import.started"].items()
-        >= {
-            "audit_event": "statement.brokerage_import.started",
-            "statement_id": str(statement.id),
-            "phase": "brokerage_import_started",
-        }.items()
-    )
-    assert (
-        by_event["statement.brokerage_import.completed"].items()
-        >= {
-            "audit_event": "statement.brokerage_import.completed",
-            "statement_id": str(statement.id),
-            "phase": "brokerage_import_completed",
-            "created_atomic_positions": 1,
-        }.items()
-    )
-
-
 async def test_pending_review_and_decisions(client: AsyncClient, db, monkeypatch, storage_stub, test_user):
     contents = [b"review-70", b"review-90"]
     score_by_hash = {hashlib.sha256(c).hexdigest(): s for c, s in zip(contents, [70, 90])}

@@ -1434,8 +1434,6 @@ async def verify_invalid_custody_evidence_case(db, test_user, failure: str) -> N
     summary = await custody_history(db, test_user.id, account)
     if failure == "missing_document":
         summary.uploaded_document_id = None
-    elif failure == "brokerage_document":
-        (await db.get(UploadedDocument, summary.uploaded_document_id)).document_type = DocumentType.BROKERAGE_STATEMENT
     elif failure in {"invalid_payload", "source_digest", "payload_digest"}:
         orig = await db.get(StatementExtractionResultRecord, summary.current_extraction_result_id)
         rep = StatementExtractionResultRecord(

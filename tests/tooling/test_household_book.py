@@ -1436,47 +1436,6 @@ def test_a_replaced_statement_is_deleted_and_the_same_file_uploaded() -> None:
     assert (step.done, step.note) == (False, "upload 422: no")
 
 
-def test_a_brokers_holdings_are_imported_as_the_page_button_does() -> None:
-    """The statement is uploaded, its positions are imported, and the line is that account."""
-    seen: list[tuple[str, str, Any]] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        body = (
-            json.loads(request.content)
-            if request.content and "json" in request.headers.get("content-type", "")
-            else None
-        )
-        seen.append((request.method, path, body))
-        if path == "/statements":
-            return httpx.Response(202, json={"id": "s1"})
-        if path == "/statements/s1":
-            return httpx.Response(
-                200,
-                json={
-                    "id": "s1",
-                    "status": "parsed",
-                    "account_id": None,
-                    "transactions": [],
-                },
-            )
-        if path == "/statements/s1/runs":
-            return httpx.Response(200, json={"items": []})
-        if path == "/portfolio/brokerage-imports":
-            return httpx.Response(200, json={"account_id": "broker-1"})
-        return httpx.Response(404, json={})
-
-    with httpx.Client(
-        base_url="http://test", transport=httpx.MockTransport(answer)
-    ) as client:
-        household = _Household(client, LEDGER, Books(order=[]), by_hand=False)
-        outcome = household.put(_statement("moomoo-2026-01"))
-
-    assert (outcome.parsed, outcome.approved, outcome.problem) == (True, True, "")
-    assert ("POST", "/portfolio/brokerage-imports", {"statement_id": "s1"}) in seen
-    assert household.books.held == {"broker-1": {"moomoo"}}
-
-
 def test_voiding_picks_the_live_entry_of_the_row() -> None:
     shoes = next(r for r in LEDGER.rows if r.event == "shoes")
     voided: list[str] = []

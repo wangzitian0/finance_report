@@ -171,8 +171,6 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
         "/statements/{statement_id}/review/approve": "/statements/{statement_id}/approvals",
         "/statements/{statement_id}/review/reject": "/statements/{statement_id}/rejections",
         "/statements/{statement_id}/review/envelope": "/statements/{statement_id}/review-envelopes",
-        "/statements/{statement_id}/brokerage/import": "/portfolio/brokerage-imports",
-        "/portfolio/brokerage/import": "/portfolio/brokerage-imports",
         "/portfolio/prices/update": "/pricing/price-overrides",
         "/reports/package/generate": "/reports/package/snapshots",
         "/reports/export": "/reports/exports",
@@ -210,6 +208,7 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
         ("post", "/reconciliation/batch-accept"),
         ("post", "/statements/batch-approve-matches"),
         ("post", "/statements/batch-reject-matches"),
+        ("post", "/portfolio/brokerage-imports"),
     )
     required = (
         ("get", "/statements/{statement_id}/conflicts"),
@@ -243,7 +242,6 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
     assert paths["/users/me/settings/base-currency"]["get"]["tags"] == ["user-settings"]
     assert paths["/users/me/settings/base-currency"]["put"]["tags"] == ["user-settings"]
     assert "/statements/{statement_id}/brokerage-imports" not in paths
-    assert paths["/portfolio/brokerage-imports"]["post"]["tags"] == ["portfolio"]
 
 
 _undocumented = lambda routes: [

@@ -1,0 +1,237 @@
+"""The holdings of broker files, read over the API: upload, then the balance sheet. Nothing is imported by hand."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import fitz
+import pytest
+from httpx import AsyncClient
+
+from src.extraction import wait_for_parse_tasks
+from src.pricing.orm.market_data import FxRate
+from tests._support.fake_llm import install_fake_model
+from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
+from tests.integration.test_user_case_journeys import _approve, _bank_csv, _get
+
+MARCH = ("2026-03-01", "2026-03-31")
+APRIL = ("2026-04-01", "2026-04-30")
+NO_ENTRY = pytest.mark.no_ledger_journey(reason="A list of holdings posts no journal entry.")
+
+
+def _holding(symbol: str, quantity: str, value: str | None) -> dict[str, Any]:
+    return {"symbol": symbol, "quantity": quantity, "market_value": value, "currency": "SGD", "asset_type": "stock"}
+
+
+def _file(month: tuple[str, str], *holdings: dict[str, Any], number: str | None = "1582", **printed: Any) -> dict:
+    start, end = month
+    return {
+        "institution": "Moomoo",
+        "account_last4": number,
+        "currency": "SGD",
+        "period_start": start,
+        "period_end": end,
+        "opening_balance": printed.get("opening"),
+        "closing_balance": printed.get("closing"),
+        "transactions": printed.get("rows", []),
+        "positions": list(holdings),
+    }
+
+
+def _row(day: str, text: str, amount: str, direction: str) -> dict[str, Any]:
+    return {"date": day, "description": text, "amount": amount, "direction": direction, "currency": "SGD"}
+
+
+@pytest.fixture
+def upload(client: AsyncClient, monkeypatch, model_names_rows):
+    """Upload one broker statement, which the fake model reads as ``payload``."""
+    model_names_rows(
+        {"CASH DIVIDEND": "INVESTMENT_INCOME", "SELL NVDA": "INVESTMENT_TRADE", "BUY AAPL": "INVESTMENT_TRADE"}
+    )
+    shown: dict[str, Any] = {}
+
+    def reply(content) -> str:
+        text = content if isinstance(content, str) else " ".join(part for part in content if isinstance(part, str))
+        if "TRANSACTION ROWS EXTRACTION" in text:
+            return json.dumps({**shown, "opening_balance": None, "closing_balance": None})
+        if "HEADER & BALANCES CHECK ONLY" in text:
+            return json.dumps({**shown, "transactions": []})
+        return json.dumps(shown)
+
+    install_fake_model(monkeypatch, reply)
+
+    async def send(payload: dict[str, Any]) -> str:
+        shown.clear()
+        shown.update(payload)
+        with fitz.open() as document:
+            document.new_page().insert_text((72, 72), f"Statement {json.dumps(payload)[:2000]}")
+            content = document.tobytes()
+        response = await client.post(
+            "/statements",
+            files={"file": ("moomoo.pdf", content, "application/pdf")},
+            data={"institution": payload["institution"]},
+        )
+        assert response.status_code == 202, response.text
+        await wait_for_parse_tasks()
+        return response.json()["id"]
+
+    return send
+
+
+async def _total(client: AsyncClient, as_of: str = "2026-04-30") -> str:
+    sheet = await _get(client, f"/reports/balance-sheet?as_of_date={as_of}&currency=SGD")
+    assert sheet["is_balanced"], sheet
+    return sheet["total_assets"]
+
+
+async def _held(client: AsyncClient) -> dict[str, str]:
+    items = (await _get(client, "/portfolio/holdings"))["items"]
+    return {item["asset_identifier"]: item["market_value"] for item in items}
+
+
+@NO_ENTRY
+@pytest.mark.uc("UC-32")
+async def test_a_file_with_holdings_is_in_the_balance_sheet_after_the_upload(client, upload):
+    short = _holding("SPY PUT", "-1", "-100.00")
+    await upload(_file(MARCH, _holding("NVDA", "50", "6000.00"), _holding("VOO", "20", "10200.00"), short))
+
+    assert await _held(client) == {"NVDA": "6000.00", "VOO": "10200.00", "SPY PUT": "-100.00"}
+    assert await _total(client, "2026-03-31") == "16100.00"
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["march-first", "april-first"])
+async def test_two_months_give_the_same_totals_in_any_order(client, upload, order):
+    march = _file(
+        MARCH,
+        _holding("NVDA", "50", "6000.00"),
+        _holding("VOO", "20", "10200.00"),
+        opening="10000.00",
+        closing="10185.50",
+        rows=[_row("2026-03-04", "CASH DIVIDEND", "185.50", "IN")],
+    )
+    april = _file(
+        APRIL,
+        _holding("VOO", "20", "10500.00"),
+        _holding("AAPL", "10", "2000.00"),
+        opening="10185.50",
+        closing="14285.50",
+        rows=[_row("2026-04-04", "SELL NVDA", "6100.00", "IN"), _row("2026-04-05", "BUY AAPL", "2000.00", "OUT")],
+    )
+    for payload in [march, april][::order]:
+        await upload(payload)
+
+    # Between the lists: the March list, and what was traded since at cost.
+    totals = [await _total(client, day) for day in ("2026-03-31", "2026-04-10", "2026-04-30")]
+    assert totals == ["26385.50", "26385.50", "26785.50"]
+    assert await _held(client) == {"VOO": "10500.00", "AAPL": "2000.00"}
+    income = await _get(client, "/reports/income-statement?start_date=2026-03-01&end_date=2026-04-30&currency=SGD")
+    assert (income["total_income"], income["total_expenses"]) == ("185.50", "0.00")
+
+
+@NO_ENTRY
+@pytest.mark.parametrize("order", [1, -1], ids=["forward", "backward"])
+async def test_two_accounts_at_one_broker_add_up(client, upload, order):
+    files = [
+        _file(MARCH, _holding("VOO", "10", "5000.00")),
+        _file(MARCH, _holding("VOO", "4", "2000.00"), _holding("AAPL", "1", "200.00"), number="7777"),
+        _file(APRIL, _holding("VOO", "10", "5200.00")),
+        _file(APRIL, _holding("AAPL", "1", "210.00"), number="7777"),
+    ]
+    for payload in files[::order]:
+        await upload(payload)
+
+    assert (await _total(client, "2026-03-31"), await _total(client)) == ("7200.00", "5410.00")
+
+
+@NO_ENTRY
+@pytest.mark.parametrize("unnumbered", [MARCH, APRIL], ids=["march", "april"])
+async def test_a_list_without_the_account_number_is_not_a_second_account(client, upload, unnumbered):
+    for month, value in ((MARCH, "5000.00"), (APRIL, "5100.00")):
+        number = None if month == unnumbered else "1582"
+        await upload(_file(month, _holding("VOO", "10", value), number=number))
+
+    assert await _total(client) == "5100.00"
+
+
+@NO_ENTRY
+async def test_delete_takes_the_holdings_of_the_file_away(client, upload):
+    march = await upload(_file(MARCH, _holding("NVDA", "50", "6000.00")))
+    april = await upload(_file(APRIL, _holding("VOO", "20", "10500.00")))
+
+    assert (await client.delete(f"/statements/{april}")).status_code == 204
+    assert (await _held(client), await _total(client)) == ({"NVDA": "6000.00"}, "6000.00")
+    assert (await client.delete(f"/statements/{march}")).status_code == 204
+    assert (await _held(client), await _total(client)) == ({}, "0.00")
+
+
+@NO_ENTRY
+async def test_a_file_whose_holdings_do_not_add_up_waits_for_a_person(client, upload):
+    statement = await upload(_file(MARCH, _holding("NVDA", "50", None), _holding("VOO", "20", "10200.00")))
+    assert await _held(client) == {}
+
+    approved = await _approve(client, statement, create_account_if_missing=True)
+    assert approved.status_code == 200, approved.text
+    # What can be stored is held. The file says what was left out.
+    assert await _held(client) == {"VOO": "10200.00"}
+    review = await _get(client, f"/statements/{statement}/review")
+    assert "'NVDA' was left out" in review["validation_error"]
+
+
+@NO_ENTRY
+async def test_a_bank_file_without_balances_is_not_approved(client):
+    content = _bank_csv(*MARCH, "", "", [("2026-03-02", "TRANSFER OUT", "5000.00", "")])
+    response = await client.post(
+        "/statements", files={"file": ("dbs.csv", content, "text/csv")}, data={"institution": "DBS"}
+    )
+    await wait_for_parse_tasks()
+    statement = response.json()["id"]
+
+    refused = await _approve(client, statement, create_account_if_missing=True)
+
+    assert refused.status_code == 400, refused.text
+    assert (await _get(client, f"/statements/{statement}/review"))["status"] != "approved"
+
+
+async def test_a_typed_trade_on_the_brokers_account_does_not_disappear_with_the_next_list(client, upload):
+    await upload(_file(MARCH, _holding("VOO", "10", "5000.00")))
+    accounts = (await _get(client, "/accounts"))["items"]
+    securities = next(account for account in accounts if account["name"] == "Moomoo")
+    trade = {"side": "BUY", "transaction_date": "2026-04-10", "asset_identifier": "NVDA", "currency": "SGD"}
+    typed = await client.post(
+        "/portfolio/trades",
+        json={**trade, "quantity": "10", "unit_price": "100.00", "investment_account_id": securities["id"]},
+    )
+    assert typed.status_code == 201, typed.text
+
+    await upload(_file(APRIL, _holding("AAPL", "1", "1000.00")))
+
+    assert await _held(client) == {"AAPL": "1000.00", "NVDA": "1000.00"}
+    # AAPL and NVDA, less the 1000 paid for NVDA.
+    assert await _total(client) == "1000.00"
+
+
+async def test_only_the_currency_whose_figures_are_cash_is_booked_as_cash(client, upload, db):
+    db.add(
+        FxRate(
+            base_currency="USD",
+            quote_currency="SGD",
+            rate=Decimal("1.350000"),
+            rate_date=date(2026, 3, 1),
+            source="test",
+        )
+    )
+    await db.commit()
+    american = {**_holding("VOO", "1", "500.00"), "currency": "USD"}
+    printed = _file(MARCH, _holding("NVDA", "50", "5000.00"), american, opening="5000.00", closing="5000.00")
+    # SGD prints the total of its holdings. USD prints cash.
+    printed["balances"] = [
+        {"currency": "SGD", "opening": "5000.00", "closing": "5000.00"},
+        {"currency": "USD", "opening": "100.00", "closing": "100.00"},
+    ]
+    await upload(printed)
+
+    # 5000 SGD of shares, and 500 USD of shares and 100 USD of cash at 1.35.
+    assert await _total(client, "2026-03-31") == "5810.00"

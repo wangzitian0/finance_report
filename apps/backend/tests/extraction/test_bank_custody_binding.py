@@ -224,7 +224,6 @@ def test_bank_source_classification_is_shared(typed, document_kind):
     "failure",
     [
         "missing_document",
-        "brokerage_document",
         "invalid_payload",
         "source_digest",
         "payload_digest",
