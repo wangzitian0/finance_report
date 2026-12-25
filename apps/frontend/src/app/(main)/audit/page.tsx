@@ -143,7 +143,7 @@ export default function AuditPage() {
 }
 
 /**
- * The hold of the audit-ready grade (#2646). A blocker of the workflow or an unmatched row is an
+ * The hold of the audit-ready grade (#2646). A blocker of the workflow or a row without a category is an
  * open item: the books are not ready while one exists. `reason` is null when no item holds the
  * grade. `settled` is false while a read loads: the Health tab shows no grade until it is true.
  * A failed read holds the grade, because it cannot show that no open item exists.
@@ -160,7 +160,7 @@ function useAuditHold(): { settled: boolean; reason: string | null } {
   }
   const unmatched = stats.data?.unmatched_transactions ?? 0;
   if (unmatched > 0) {
-    reasons.push(`${countLabel(unmatched, "transaction")} ${unmatched === 1 ? "has" : "have"} no ledger match.`);
+    reasons.push(`${countLabel(unmatched, "transaction")} ${unmatched === 1 ? "waits" : "wait"} for a category.`);
   }
   return { settled: !workflow.isPending && !stats.isPending, reason: reasons.length > 0 ? reasons.join(" ") : null };
 }

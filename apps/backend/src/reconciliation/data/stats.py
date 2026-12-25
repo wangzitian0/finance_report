@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import RECONCILIATION_AUTO_ACCEPT_SCORE, RECONCILIATION_REVIEW_SCORE
 from src.audit.ratio import Ratio
+from src.book import read_book_rows
+from src.config import settings
 from src.extraction import list_effective_atomic_transaction_ids
 from src.observability import get_logger
 from src.reconciliation.base.classification_vocabulary import ClassificationStatus
@@ -43,6 +45,22 @@ class ReconciliationStats:
     unclassified_or_low_confidence_count: int = 0
 
 
+async def _stats_of_the_book(db: AsyncSession, user_id: UUID) -> ReconciliationStats:
+    """The movements in the books. One without a real category waits for a person."""
+    waits = {of.event_id: of.to_confirm for of in await read_book_rows(db, user_id) if of.event_id is not None}
+    unknown = sum(waits.values())
+    known = len(waits) - unknown
+    return ReconciliationStats(
+        total_transactions=len(waits),
+        matched_transactions=known,
+        unmatched_transactions=unknown,
+        pending_review=0,
+        auto_accepted=known,
+        match_rate=float(Ratio.fraction_or_zero(known, len(waits)).to_percent()),
+        score_distribution={},
+    )
+
+
 async def get_reconciliation_stats(
     db: AsyncSession,
     user_id: UUID,
@@ -55,6 +73,8 @@ async def get_reconciliation_stats(
     A transaction is "matched" when it has an active (non-superseded)
     accepted/auto-accepted match; "unmatched" otherwise.
     """
+    if settings.book_from_rows:
+        return await _stats_of_the_book(db, user_id)
     # The effective transactions of the user. The membership filter is costly, so it runs once.
     # Each later statement names these ids. A statement on ``reconciliation_matches`` then reads
     # the matches of these transactions through the ``atomic_txn_id`` index. A match has no
