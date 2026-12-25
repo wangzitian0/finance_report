@@ -110,8 +110,8 @@ export default function StatementDetailPage() {
         updatePolling(true);
         setParsingStartTime((prev) => prev ?? Date.now());
       } else {
-        // A proven file is approved while its classify run goes on: read until the statement shows it.
-        updatePolling(data.status === "parsed" && Boolean(data.active_run_kind));
+        // A file goes into the books while its run goes on: read until the statement shows it.
+        updatePolling((data.status === "parsed" || data.status === "approved") && Boolean(data.active_run_kind));
         setParsingStartTime(null);
       }
     } catch (err) {
@@ -252,7 +252,7 @@ export default function StatementDetailPage() {
     void queryClient.invalidateQueries({ queryKey: ["statement-runs", statementId] });
   };
 
-  // The end of a classify run changes the answers of the rows, and its auto-approve can change the status.
+  // The end of a classify run changes the answers of the rows, and the file then enters the books.
   const wasClassifyingRef = useRef(false);
   useEffect(() => {
     if (wasClassifyingRef.current && !classifyActive) void refreshAfterReview();
@@ -262,7 +262,8 @@ export default function StatementDetailPage() {
 
   const wasExtractActiveRef = useRef(false);
   useEffect(() => {
-    if (wasExtractActiveRef.current && !extractActive && statement?.status === "parsing") {
+    // A file that is in the books keeps its status while it is read again.
+    if (wasExtractActiveRef.current && !extractActive && (statement?.status === "parsing" || statement?.status === "approved")) {
       void refreshAfterReview();
     }
     wasExtractActiveRef.current = extractActive;
@@ -494,7 +495,7 @@ export default function StatementDetailPage() {
     );
   }
 
-  const canRunAgain = statement.status === "parsed" || statement.status === "rejected" || (statement.status === "parsing" && Boolean(pollingStoppedReason));
+  const canRunAgain = statement.status === "parsed" || statement.status === "approved" || statement.status === "rejected" || (statement.status === "parsing" && Boolean(pollingStoppedReason));
   const validationResult = review?.balance_validation_result ?? null;
   // A file that lists holdings has no balance check.
   const balanceValid = Boolean(review && (!validationResult || validationResult.closing_match));
@@ -612,7 +613,7 @@ export default function StatementDetailPage() {
           data-testid="statement-validation-warning"
           className="mb-4 p-4 border border-[var(--warning)]/40 bg-[var(--warning-muted)] rounded-lg"
         >
-          <div className="font-medium text-[var(--warning)] mb-1">Source Review Warning</div>
+          <div className="font-medium text-[var(--warning)] mb-1">About this file</div>
           <div className="text-sm text-[var(--foreground)] break-words">{statement.validation_error}</div>
         </div>
       )}

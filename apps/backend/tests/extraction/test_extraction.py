@@ -575,14 +575,12 @@ async def test_brokerage_position_snapshot_without_institution_persists_as_parse
     assert any("institution" in reason.lower() for reason in result.review_reasons)
 
 
-async def test_validate_balance_chain_refuses_missing_opening_balance(db, test_user):
+async def test_validate_balance_chain_reports_a_missing_opening_balance(db, test_user):
     """#3112: missing opening_balance must not silently substitute Decimal('0') and pass validation."""
     from datetime import date
 
     from src.extraction.base.source_vocabulary import BankStatementStatus, TransactionDirection
     from src.extraction.extension.statement_validation import (
-        BalanceChainValidationError,
-        _raise_if_balance_chain_invalid,
         validate_balance_chain,
     )
     from src.extraction.orm.layer2 import AtomicTransaction
@@ -619,8 +617,6 @@ async def test_validate_balance_chain_refuses_missing_opening_balance(db, test_u
         validation["closing_match"],
         validation["balance_valid"],
     ) == (None, False, False, False, False)
-    with pytest.raises(BalanceChainValidationError, match="Opening balance is required"):
-        _raise_if_balance_chain_invalid(validation)
 
 
 @pytest.mark.no_db

@@ -199,7 +199,7 @@ def test_extraction_11_1_2_period_guards():
     ) == (date(2026, 1, 12), None, None, ("period",), True)
 
 
-async def test_extraction_11_3_missing_transaction_date_rejects_and_unqualified_needs_review():
+async def test_extraction_11_3_missing_transaction_date_rejects_and_unqualified_names_its_gaps():
     service = ExtractionService()
     service.extract_financial_data = AsyncMock(
         return_value={
@@ -236,9 +236,7 @@ async def test_extraction_11_3_missing_transaction_date_rejects_and_unqualified_
         ("statement_currency", "period", "balances", "transaction_currency"),
         None,
         True,
-        (
-            "Source is missing required facts: statement currency, statement period, opening and closing balances, transaction currency",
-        ),
+        ("This file prints no opening and closing balance. Its account counts from its rows and from what you type.",),
     )
 
 

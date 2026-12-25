@@ -111,7 +111,7 @@ async def test_rejected_parse_deletes_orphan_account_but_preserves_preexisting(d
         user_id=test_user.id,
     )
     await db.flush()
-    assert first.status == BankStatementStatus.APPROVED and first.account_id is not None
+    assert first.status == BankStatementStatus.PARSED and first.account_id is not None
 
     service.extract_financial_data = AsyncMock(return_value=_unreconciled_payload("GXS", "7174"))
     _, second, _ = await parse_and_load_statement_projection(

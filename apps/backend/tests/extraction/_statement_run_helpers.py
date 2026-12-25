@@ -78,7 +78,6 @@ from src.extraction.extension.statement_posting import (
     release_statement_ledger_effects,
 )
 from src.extraction.extension.statement_validation import (
-    _raise_if_balance_chain_invalid,
     resolve_statement_transactions,
     validate_balance_chain,
 )
@@ -1969,8 +1968,6 @@ async def verify_counterfactual_404_matrix(db, test_user) -> None:
     await db.flush()
     validation = await validate_balance_chain(db, statement.id)
     assert next(r for r in validation["per_currency"] if r["currency"] == "USD")["declared_balance"] is False
-    with pytest.raises(ValueError, match="currency"):
-        _raise_if_balance_chain_invalid(validation)
     await retire_statement(
         db,
         RetireStatementCommand(statement_id=statement.id, user_id=test_user.id),

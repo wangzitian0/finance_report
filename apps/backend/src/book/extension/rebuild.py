@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.book.base.categories import CATEGORIES, Category
-from src.book.base.postings import Book, Entry, Line, Side, without_hand_entries
+from src.book.base.postings import Book, Entry, Line, Side, booked_by_hand
 from src.book.base.resolution import LATEST, Event, events_of, judge, pair_transfers
 from src.book.extension.accounts import settle_accounts
 from src.book.orm.tables import Judgement, Resolution
@@ -39,6 +39,8 @@ _OTHER_SIDES: dict[Side, tuple[str, AccountType, AccountNature]] = {
     Side.CARD_BILL: ("Expense - Card Bills", AccountType.EXPENSE, AccountNature.OPERATING_EXPENSE),
     Side.CONFIRM_INCOME: ("Income - To Confirm", AccountType.INCOME, AccountNature.OPERATING_INCOME),
     Side.CONFIRM_EXPENSE: ("Expense - To Confirm", AccountType.EXPENSE, AccountNature.OPERATING_EXPENSE),
+    # One line for both directions: below zero where the file shows more money than its rows.
+    Side.ON_STATEMENT: ("Unexplained on statements", AccountType.EXPENSE, AccountNature.OPERATING_EXPENSE),
 }
 
 
@@ -165,7 +167,7 @@ async def rebuild(db: AsyncSession, user_id: UUID, securities: Mapping[str, UUID
     await settle_accounts(db, user_id)
     rows, printed = await read_statement_rows(db, user_id)
     events = events_of(rows)
-    hand = await lines_by_hand(db, user_id, {balance.account_id for balance in printed})
+    hand = await lines_by_hand(db, user_id, {of.account_id for of in (*rows, *printed)})
     base = await get_effective_base_currency(db, user_id=user_id)
     days = _days(events)
     for balance in printed:
@@ -174,8 +176,8 @@ async def rebuild(db: AsyncSession, user_id: UUID, securities: Mapping[str, UUID
     book = Book(base, lambda currency, on: rates[(currency, on)])
 
     judge(events, *await _judgements(db, user_id))
-    new = without_hand_entries(events, hand)
-    pair_transfers(new, book.value)
+    typed = booked_by_hand(events, hand, printed)
+    pair_transfers([event for event in events if event.id not in typed], book.value)
 
     await db.execute(delete(Resolution).where(Resolution.user_id == user_id))
     if events:
@@ -193,5 +195,5 @@ async def rebuild(db: AsyncSession, user_id: UUID, securities: Mapping[str, UUID
             ],
         )
     of_rows = {row.id: securities[row.broker] for row in rows if row.broker in securities}
-    entries = await _derived(db, user_id, base, book.entries(new, printed, hand), of_rows)
+    entries = await _derived(db, user_id, base, book.entries(events, printed, hand, typed), of_rows)
     await replace_derived_entries(db, user_id, base, entries)

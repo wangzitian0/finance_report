@@ -100,7 +100,7 @@ async def test_extraction_of_a_text_pdf_through_the_service_via_replay(vcr_llm) 
 
 
 @pytest.mark.no_db
-async def test_llm_14_1_missing_period_remains_review_only_via_stub(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_llm_14_1_missing_period_stays_a_missing_fact_via_stub(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = {
         "institution": "ACME",
         "account_last4": "5678",
@@ -130,7 +130,7 @@ async def test_llm_14_1_missing_period_remains_review_only_via_stub(monkeypatch:
         result.missing_required_facts,
         result.review_reasons,
         len(result.transactions),
-    ) == (True, None, None, ("period",), ("Source is missing required facts: statement period",), 3)
+    ) == (True, None, None, ("period",), (), 3)
 
 
 @pytest.mark.vcr

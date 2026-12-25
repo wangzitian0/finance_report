@@ -476,7 +476,9 @@ async def start_user_extract_run(
     3. The statement row is locked with FOR NO KEY UPDATE and its status checked against `allowed_statuses`.
        A status that changed after the caller's read raises `StatementStatusChanged`.
     4. The run is inserted with the latest run as its parent. An active run raises `ActiveRunExists`.
-    5. `while_pending` runs (the reject workflow), then the status is set to PARSING and the error cleared.
+    5. `while_pending` runs (the reject workflow), then the status is set to PARSING and the error cleared. A file
+       that is in the books keeps its status: its old reading counts until the new one is in, and stays when the
+       new one fails.
 
     The statement row comes first and the run insert second, the order of the whole change. The function does
     not commit: the caller commits, then dispatches the job.
@@ -491,8 +493,9 @@ async def start_user_extract_run(
         db, statement_id, user_id, allowed_statuses, kind=RunKind.EXTRACT, hints=effective
     )
     statement = await while_pending() if while_pending is not None else locked
-    statement.status = BankStatementStatus.PARSING
-    statement.validation_error = None
+    if statement.status is not BankStatementStatus.APPROVED:
+        statement.status = BankStatementStatus.PARSING
+        statement.validation_error = None
     # A new extraction gives new rows. The reviewer confirmed the rows of the earlier one (#3178).
     statement.clear_conflict_resolution()
     return StartedRun(run_id=run.id, statement=statement, content=content)

@@ -53,7 +53,7 @@ MODEL_URL = "https://api.z.ai/api/coding/paas/v4"
 WAIT_SECONDS = 900
 NEAR = timedelta(days=3)
 #: The lines of a report that say nothing about the money on them.
-NO_CATEGORY = re.compile(r"\b(General|Other|Unclassified|To confirm)\b", re.IGNORECASE)
+NO_CATEGORY = re.compile(r"\b(General|Other|Unclassified|To confirm|Unexplained)\b", re.IGNORECASE)
 
 
 def load(name: str) -> dict[str, Any]:
@@ -176,8 +176,9 @@ class _User:
         """Wait as the page does. None: still being read when a person would long have given up."""
         deadline = time.monotonic() + WAIT_SECONDS
         while time.monotonic() < deadline:
-            statement = self.get(f"/statements/{statement_id}")
+            # The runs first: a run that ends between the two reads must not leave an old status.
             runs = self.get(f"/statements/{statement_id}/runs")["items"]
+            statement = self.get(f"/statements/{statement_id}")
             if any(run["state"] in ("requested", "running") for run in runs):
                 pass
             elif statement["status"] not in ("uploaded", "parsing"):

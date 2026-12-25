@@ -282,7 +282,7 @@ async def reject_statement_stage1(
             statement,
             user_id,
             hints=RunHints(note=decision.notes or None),
-            allowed_statuses=_pkg._REJECT_STATUSES,
+            allowed_statuses=_pkg._RERUN_STATUSES,
             while_pending=lambda: _pkg.reject_statement_workflow(
                 db,
                 statement_id,

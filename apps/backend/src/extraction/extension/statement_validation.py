@@ -11,14 +11,12 @@ from uuid import UUID
 from sqlalchemy import and_, desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import STATEMENT_BALANCE_TOLERANCE, InvariantResult, evaluate_promotion
+from src.audit import STATEMENT_BALANCE_TOLERANCE
 from src.audit.money.adopt import balance_check
-from src.extraction.base.result import StatementEvidenceType
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status, TransactionDirection
 from src.extraction.base.validation import evaluate_statement_balance
 from src.extraction.extension.reviewed_statement_envelope import (
     get_current_statement_extraction_result,
-    require_current_statement_envelope_trust,
 )
 from src.extraction.extension.source_document_links import (
     atomic_txn_matches_any_document,
@@ -38,12 +36,6 @@ from src.ledger import account_name_scalar_subquery, account_service
 from src.platform import ConflictError, ResourceNotFoundError, ValidationFailedError
 
 BALANCE_TOLERANCE = STATEMENT_BALANCE_TOLERANCE
-
-
-class BalanceChainValidationError(ValidationFailedError):
-    """Raise when statement balance-chain validation fails."""
-
-    default_error_id = "balance_chain_mismatch"
 
 
 def pending_stage1_review_filter():
@@ -457,45 +449,6 @@ async def _get_statement_for_update(db: AsyncSession, statement_id: UUID, user_i
     return statement
 
 
-def _raise_if_balance_chain_invalid(validation_result: dict) -> None:
-    failed_currencies = [
-        row["currency"] for row in validation_result.get("per_currency", []) if not row["closing_match"]
-    ]
-    if failed_currencies:
-        raise BalanceChainValidationError(f"Balance mismatch for currency: {', '.join(failed_currencies)}")
-    if validation_result.get("opening_known") is False:
-        raise BalanceChainValidationError("Opening balance is required to validate statement balance chain")
-
-    verdict = evaluate_promotion(
-        [
-            InvariantResult(
-                name="opening_balance_chain",
-                passed=validation_result["opening_match"],
-                delta=Decimal(validation_result["opening_delta"]),
-                tolerance=BALANCE_TOLERANCE,
-            ),
-            InvariantResult(
-                name="closing_balance_chain",
-                passed=(not validation_result.get("closing_known", True)) or validation_result["closing_match"],
-                delta=Decimal(validation_result["closing_delta"]),
-                tolerance=BALANCE_TOLERANCE,
-            ),
-        ],
-        confidence_rank=0,
-        min_confidence=0,
-    )
-    if verdict.is_authoritative:
-        return
-    if verdict.failed_invariant == "opening_balance_chain":
-        raise BalanceChainValidationError(
-            f"Opening balance mismatch: delta={validation_result['opening_delta']} exceeds tolerance "
-            f"{BALANCE_TOLERANCE}"
-        )
-    raise BalanceChainValidationError(
-        f"Balance mismatch: delta={validation_result['closing_delta']} exceeds tolerance {BALANCE_TOLERANCE}"
-    )
-
-
 async def acquire_user_statement_approval_lock(db: AsyncSession, user_id: UUID) -> None:
     """Serialize statement approvals for one user so concurrent cross-account uploads cannot race past duplicate detection (#2966)."""
     bind = db.get_bind()
@@ -721,24 +674,7 @@ def other_account_matches_not_confirmed(
     return [match for match in matches if match.approved_at is not None and match.approved_at > confirmed_at]
 
 
-async def _raise_if_statement_conflicts_unresolved(
-    db: AsyncSession,
-    statement: StatementSummary,
-    transactions: list[AtomicTransaction],
-    *,
-    current_result_digest: str | None = None,
-) -> None:
-    conflicts_confirmed = conflict_resolution_is_current(statement, current_result_digest)
-    matches = await find_other_account_statement_matches(db, statement, transactions)
-    unconfirmed = matches if not conflicts_confirmed else other_account_matches_not_confirmed(statement, matches)
-    for match in unconfirmed:
-        raise ValidationFailedError(
-            f"{match.matched_rows} of {match.total_rows} rows equal the rows of an approved statement of account "
-            f"{match.account_name}. Confirm that this statement is a different account before posting."
-        )
-
-
-def _raise_if_approved_envelope_incomplete(statement: StatementSummary, *, lists_holdings: bool = False) -> None:
+def _raise_if_approved_envelope_incomplete(statement: StatementSummary) -> None:
     if statement.account_id is None:
         raise ValidationFailedError(
             "Account mapping required before posting. Confirm the statement account before posting."
@@ -753,15 +689,11 @@ def _raise_if_approved_envelope_incomplete(statement: StatementSummary, *, lists
         )
     if statement.period_start > statement.period_end:
         raise ValidationFailedError("Statement period is invalid. Confirm the source date range before posting.")
-    if not lists_holdings and (statement.opening_balance is None or statement.closing_balance is None):
-        raise ValidationFailedError(
-            "Statement opening and closing balances required before approval. Confirm the source balances first."
-        )
 
 
-# PARSED is the status that waits for a review. APPROVED passes too: the auto-approve sets it as the candidate mark
-# before it posts (`auto_approve_parsed_candidate`), and a repeated approve posts nothing new. Any other status, such
-# as the PARSING of a rerun, must not be approved: its entries would disagree with the statement.
+# PARSED is a file that is read and not in the books yet. APPROVED passes too: a repeated approve posts nothing new.
+# Any other status, such as the PARSING of a rerun, must not be approved: its entries would disagree with the
+# statement.
 _APPROVABLE_STATUSES = frozenset({BankStatementStatus.PARSED, BankStatementStatus.APPROVED})
 
 
@@ -779,8 +711,8 @@ async def approve_statement_with_transactions(
     if statement is None:
         statement = await _get_statement_for_update(db, statement_id, user_id)
     # An active run changes the statement under the approve, whatever its status says: a rerun parses it again, or a
-    # classify run writes answers. The route answers 409 with its id. Only the auto-approve of a classify run passes
-    # `ignore_run_id`: that run ends in the transaction of its approve.
+    # classify run writes answers. The route answers 409 with its id. Only the booking at the end of a classify run
+    # passes `ignore_run_id`: that run ends in the transaction of its approve.
     active_run = await get_active_run(db, statement_id)
     if active_run is not None and active_run.id != ignore_run_id:
         raise ActiveRunExists(active_run.id)
@@ -799,28 +731,11 @@ async def approve_statement_with_transactions(
         raise ValidationFailedError(
             f"Statement cannot be approved while its status is {statement.status.value}. Reload the statement."
         )
-    await require_current_statement_envelope_trust(db, statement=statement)
-    # A file that lists holdings states what is held. Its balances are booked only where they are cash, so none is asked.
-    lists_holdings = (
-        current_result is not None and current_result.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
-    )
-    _raise_if_approved_envelope_incomplete(statement, lists_holdings=lists_holdings)
+    _raise_if_approved_envelope_incomplete(statement)
     transactions = await resolve_statement_transactions(db, statement)
-    validation_result = None
-    if not lists_holdings:
-        validation_result = await validate_balance_chain(
-            db,
-            statement_id,
-            statement=statement,
-            transactions=transactions,
-            include_previous_statement=False,
-        )
-        _raise_if_balance_chain_invalid(validation_result)
-    await _raise_if_statement_conflicts_unresolved(db, statement, transactions, current_result_digest=current_digest)
 
     statement.stage1_status = Stage1Status.APPROVED
     statement.stage1_reviewed_at = datetime.now(UTC)
-    statement.balance_validation_result = validation_result
     statement.status = BankStatementStatus.APPROVED
     await db.flush()
     return statement, transactions

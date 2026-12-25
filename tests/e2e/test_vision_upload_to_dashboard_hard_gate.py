@@ -37,49 +37,19 @@ async def test_statement_upload_to_dashboard_vision_hard_gate(
     )
     statement_link = page.locator(f'a[href="/statements/{statement_id}"]').filter(has_text=FIXTURE_PATH.name)
     await expect(statement_link).to_be_visible(timeout=15000)
-    parsed = await poll_statement_via_page(
-        page, statement_id, timeout_ms=120000, poll_ms=1000, target_statuses=("parsed",)
+    booked = await poll_statement_via_page(
+        page, statement_id, timeout_ms=120000, poll_ms=1000, target_statuses=("approved",)
     )
-    assert len(parsed.get("transactions") or []) == expected_count
+    assert len(booked.get("transactions") or []) == expected_count
 
     await statement_link.click()
     await expect(page).to_have_url(re.compile(f"/statements/{re.escape(statement_id)}$"), timeout=15000)
-    approve_btn = page.get_by_role("button", name="Approve", exact=True)
-    await expect(approve_btn).to_be_visible(timeout=25000)
-    await expect(approve_btn).to_be_disabled(timeout=15000)
-    acc_resp = await page.request.post(
-        get_url("/api/accounts"),
-        data={"name": "Generated CSV custody", "type": "ASSET", "currency": "SGD"},
+    # The CSV prints no balance: the page says so, and asks for nothing.
+    await expect(page.get_by_test_id("statement-validation-warning")).to_contain_text(
+        "This file prints no opening and closing balance", timeout=25000
     )
-    assert acc_resp.status == 201
-    acc_id = (await acc_resp.json())["id"]
-    await page.reload(wait_until="domcontentloaded")
-    await page.get_by_label("Custody account").select_option(acc_id)
-    for label, value in (
-        ("Statement currency", "SGD"),
-        ("Period start", "2026-05-01"),
-        ("Period end", "2026-05-31"),
-        ("Opening balance", "0.00"),
-        ("Closing balance", "3000.00"),
-        (
-            "Why are these facts confirmed?",
-            "Confirmed against the generated CSV header and its six transactions.",
-        ),
-    ):
-        await page.get_by_label(label, exact=True).fill(value)
-    async with page.expect_response(lambda r: f"/api/statements/{statement_id}/review-envelopes" in r.url) as env_info:
-        await page.get_by_role("button", name="Confirm statement details").click()
-    assert (await env_info.value).status == 200
-    await expect(approve_btn).to_be_enabled(timeout=20000)
-    async with page.expect_response(lambda r: f"/api/statements/{statement_id}/approvals" in r.url) as approve_info:
-        await approve_btn.click()
-        dialog = page.locator('[role="dialog"]')
-        await expect(dialog).to_be_visible(timeout=5000)
-        await dialog.get_by_role("button", name="Approve").click()
-    assert (await approve_info.value).status == 200
+    await expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
 
-    reviewed = await (await page.request.get(get_url(f"/api/statements/{statement_id}/review"))).json()
-    assert reviewed["status"] == "approved" and reviewed["stage1_status"] == "approved"
     je_payload = await (await page.request.get(get_url("/api/journal-entries?status_filter=posted&limit=20"))).json()
     assert je_payload["total"] > 0
     for entry in je_payload["items"]:

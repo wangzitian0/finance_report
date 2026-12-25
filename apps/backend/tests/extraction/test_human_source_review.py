@@ -154,14 +154,11 @@ async def test_revoked_retired_and_stale_reparse_envelope_guards(client, db, tes
     await posting_dependencies().trace_emitter_factory(db).emit_many((obs, revoked))
     await db.commit()
     after_revoke = await resolve_statement_contribution(db, user_id=test_user.id, statement_id=statement.id)
-    approve_revoked = await approve_reviewed(client, statement.id, {})
     assert (
         confirmation.status_code,
         after_revoke.state,
         after_revoke.decision,
-        approve_revoked.status_code,
-        (await db.execute(select(JournalEntry))).scalars().all(),
-    ) == (200, "unproven", None, 400, [])
+    ) == (200, "unproven", None)
 
     result2 = await _parse(
         _payload(
@@ -283,7 +280,6 @@ async def test_multi_caliber_review_promotion_allows_envelope_despite_high_raw_c
     await db.commit()
 
     review = await client.get(f"/statements/{statement.id}/review")
-    before = await approve_reviewed(client, statement.id, {})
     confirmation = await client.post(
         f"/statements/{statement.id}/review-envelopes",
         json={
@@ -301,10 +297,9 @@ async def test_multi_caliber_review_promotion_allows_envelope_despite_high_raw_c
     assert (
         review.status_code,
         review.json()["source_envelope_reviewable"],
-        before.status_code,
         confirmation.status_code,
         approved.status_code,
-    ) == (200, True, 400, 200, 200)
+    ) == (200, True, 200, 200)
 
 
 async def test_balanced_caliber_disagreement_is_reviewable_and_approvable_after_envelope(client, db, test_user):
@@ -345,7 +340,6 @@ async def test_balanced_caliber_disagreement_is_reviewable_and_approvable_after_
     await db.commit()
 
     review = await client.get(f"/statements/{statement.id}/review")
-    before = await approve_reviewed(client, statement.id, {})
     confirmation = await client.post(
         f"/statements/{statement.id}/review-envelopes",
         json={
@@ -363,8 +357,6 @@ async def test_balanced_caliber_disagreement_is_reviewable_and_approvable_after_
     assert (
         review.status_code,
         review.json()["source_envelope_reviewable"],
-        before.status_code,
-        before.json()["error_id"],
         confirmation.status_code,
         approved.status_code,
-    ) == (200, True, 400, "envelope_confirmation_required", 200, 200)
+    ) == (200, True, 200, 200)

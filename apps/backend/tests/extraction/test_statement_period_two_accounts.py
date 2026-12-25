@@ -134,37 +134,6 @@ async def _entry_count(db, user_id) -> int:
     return len(rows.scalars().all())
 
 
-@pytest.mark.uc("UC-15")
-async def test_same_month_on_a_second_account_needs_review_before_it_posts(client: AsyncClient, db, test_user):
-    pdf_month = await _month_on_account(db, test_user.id, "hash_2917_pdf", "DBS From PDF", suffix="", last4="1234")
-    csv_month = await _month_on_account(
-        db, test_user.id, "hash_2917_csv", "DBS From CSV", suffix=" REF 7781", last4="5678"
-    )
-    await db.commit()
-
-    first = await approve_reviewed(client, pdf_month.id)
-    assert first.status_code == status.HTTP_200_OK
-    assert await _entry_count(db, test_user.id) == 3
-
-    blocked = await approve_reviewed(client, csv_month.id)
-    assert blocked.status_code == status.HTTP_400_BAD_REQUEST
-    assert "DBS From PDF" in blocked.json()["detail"]
-    assert await _entry_count(db, test_user.id) == 3
-
-    conflicts = (await client.get(f"/statements/{csv_month.id}/conflicts")).json()
-    assert conflicts["other_statement_matches"] == [
-        {"statement_id": str(pdf_month.id), "account_name": "DBS From PDF", "matched_rows": 3, "total_rows": 3}
-    ]
-
-    assert (
-        await client.post(f"/statements/{csv_month.id}/conflict-resolutions", json={})
-    ).status_code == status.HTTP_200_OK
-    confirmed = await approve_reviewed(client, csv_month.id)
-    assert confirmed.status_code == status.HTTP_200_OK
-    assert confirmed.json()["status"] == BankStatementStatus.APPROVED.value
-    assert await _entry_count(db, test_user.id) == 6
-
-
 async def test_two_matching_rows_of_another_account_do_not_block(client: AsyncClient, db, test_user):
     pdf_month = await _month_on_account(db, test_user.id, "hash_2917_a", "DBS Main", suffix="", last4="1234")
     other = await create_statement_account(db, test_user.id, "DBS Second")
@@ -257,52 +226,6 @@ async def test_the_other_account_match_follows_its_definition(client: AsyncClien
         assert resp.status_code == status.HTTP_200_OK, (case, resp.text)
         found = resp.json()["other_statement_matches"]
         assert [match["statement_id"] for match in found] == ([str(approved.id)] if matches else []), case
-
-
-async def test_a_quarter_after_an_approved_month_needs_review_before_it_posts(client: AsyncClient, db, test_user):
-    """#2917: the month rows are one third of the quarter, and all of the approved month."""
-    month = await _month_on_account(db, test_user.id, "hash_2917_month", "DBS Month", suffix="", last4="1234")
-    account = await create_statement_account(db, test_user.id, "DBS Quarter")
-    quarter = await add_statement(
-        db, test_user.id, "hash_2917_quarter", confidence=89, account_id=account.id, closing="16.00", account_last4=None
-    )
-    later = tuple((date(2025, 1, 22 + day), f"{day + 1}.50") for day in range(6))
-    for txn_date, amount in (*ROWS, *later):
-        await add_txn(
-            db, quarter, txn_date=txn_date, description="PAYNOW GROCER", amount=Decimal(amount), direction="OUT"
-        )
-    await db.commit()
-
-    assert (await approve_reviewed(client, month.id)).status_code == status.HTTP_200_OK
-    blocked = await approve_reviewed(client, quarter.id)
-    assert blocked.status_code == status.HTTP_400_BAD_REQUEST
-    assert "3 of 9 rows" in blocked.json()["detail"] and "DBS Month" in blocked.json()["detail"]
-    assert await _entry_count(db, test_user.id) == 3
-
-
-async def test_a_confirmation_does_not_cover_a_statement_approved_after_it(client: AsyncClient, db, test_user):
-    """#2917: the reviewer confirmed before the other account held an approved month."""
-    pdf_month = await _month_on_account(db, test_user.id, "hash_2917_late_a", "DBS Late PDF", suffix="", last4="1234")
-    csv_month = await _month_on_account(
-        db, test_user.id, "hash_2917_late_b", "DBS Late CSV", suffix=" REF 7781", last4="5678"
-    )
-    await db.commit()
-
-    confirm_url = f"/statements/{csv_month.id}/conflict-resolutions"
-    assert (await client.post(confirm_url, json={})).status_code == status.HTTP_200_OK
-    assert (await client.get(f"/statements/{csv_month.id}/conflicts")).json()["resolved"] is True
-    assert (await approve_reviewed(client, pdf_month.id)).status_code == status.HTTP_200_OK
-
-    blocked = await approve_reviewed(client, csv_month.id)
-    assert blocked.status_code == status.HTTP_400_BAD_REQUEST
-    assert "DBS Late PDF" in blocked.json()["detail"]
-    assert await _entry_count(db, test_user.id) == 3
-    assert (await client.get(f"/statements/{csv_month.id}/conflicts")).json()["resolved"] is False
-
-    assert (await client.post(confirm_url, json={})).status_code == status.HTTP_200_OK
-    assert (await client.get(f"/statements/{csv_month.id}/conflicts")).json()["resolved"] is True
-    assert (await approve_reviewed(client, csv_month.id)).status_code == status.HTTP_200_OK
-    assert await _entry_count(db, test_user.id) == 6
 
 
 async def test_a_new_extract_run_ends_the_confirmation(db, test_user):
@@ -428,39 +351,3 @@ async def test_resolve_statement_conflicts_guards_status_digest_and_persists_sib
     assert meta["matched_statement_ids"] == [str(pdf_id)]
     assert conflict_resolution_is_current(csv_month_row, res_csv.content_digest) is True
     assert conflict_resolution_is_current(csv_month_row, "c" * 64) is False
-
-
-async def test_concurrent_cross_account_approvals_serialize_on_user_advisory_lock(client, db, test_user):
-    """#2966: concurrent approvals across two accounts with identical rows serialize and block the second."""
-    user_id = test_user.id
-    s1 = await _month_on_account(db, user_id, "hash_2966_conc_a", "Concurrent Acct A", suffix="", last4="3301")
-    s2 = await _month_on_account(db, user_id, "hash_2966_conc_b", "Concurrent Acct B", suffix="", last4="3302")
-    s1_id, s2_id = s1.id, s2.id
-    await db.commit()
-
-    maker = create_session_maker_from_db(db)
-
-    digests = {
-        stmt_id: (await client.get(f"/statements/{stmt_id}/review")).json()["source_result_digest"]
-        for stmt_id in (s1_id, s2_id)
-    }
-
-    async def _approve(stmt_id):
-        async with maker() as session:
-            return await approve_statement_workflow(
-                session,
-                stmt_id,
-                user_id,
-                expected_source_result_digest=digests[stmt_id],
-                dependencies=compose_statement_posting_dependencies(),
-            )
-
-    results = await asyncio.gather(_approve(s1_id), _approve(s2_id), return_exceptions=True)
-    errors = [item for item in results if isinstance(item, Exception)]
-    successes = [item for item in results if not isinstance(item, Exception)]
-
-    assert len(successes) == 1
-    assert len(errors) == 1
-    assert isinstance(errors[0], ValidationFailedError)
-    assert "equal the rows of an approved statement" in str(errors[0])
-    assert await _entry_count(db, user_id) == len(ROWS)

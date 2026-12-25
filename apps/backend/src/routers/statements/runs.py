@@ -154,7 +154,7 @@ async def create_statement_run(
             raise ValidationFailedError("Can only classify again for a parsed statement")
         return await _pkg._queue_classify_run(db, statement_id, user_id, request.hints)
     if statement.status not in _pkg._RERUN_STATUSES:
-        raise ValidationFailedError("Can only run again for parsed, rejected, or stuck parsing statements")
+        raise ValidationFailedError("Can only run again for a statement that is read or stuck in parsing")
     try:
         return await _pkg._queue_statement_reparse(
             db,

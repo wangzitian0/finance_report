@@ -78,10 +78,16 @@ from src.schemas.extraction import (
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 _UPLOAD_CHUNK_BYTES = 64 * 1024
 _ALLOWED_EXTENSIONS = {"pdf", "csv", "png", "jpg", "jpeg"}
-# A user can run the extraction again from these statuses.
-_RERUN_STATUSES = frozenset({BankStatementStatus.PARSED, BankStatementStatus.REJECTED, BankStatementStatus.PARSING})
-# A reject can start from these statuses. A retired or uploaded statement has no parse to run again.
-_REJECT_STATUSES = _RERUN_STATUSES | {BankStatementStatus.APPROVED}
+# A user can run the extraction again, or reject, from these statuses. A retired or uploaded statement has no parse
+# to run again.
+_RERUN_STATUSES = frozenset(
+    {
+        BankStatementStatus.PARSED,
+        BankStatementStatus.APPROVED,
+        BankStatementStatus.REJECTED,
+        BankStatementStatus.PARSING,
+    }
+)
 logger = get_logger(__name__)
 
 
@@ -226,7 +232,6 @@ router.include_router(review.router, prefix="/statements")
 __all__ = [
     "MAX_UPLOAD_BYTES",
     "_ALLOWED_EXTENSIONS",
-    "_REJECT_STATUSES",
     "_RERUN_STATUSES",
     "_UPLOAD_CHUNK_BYTES",
     "_approval_response",

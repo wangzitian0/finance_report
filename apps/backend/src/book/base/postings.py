@@ -1,4 +1,4 @@
-"""The entries of a book: one for each event, and one for each balance that the statements print and the rows do not
+"""The entries of a book: one for each event, and those for the balances that the statements print and the rows do not
 explain. The same rows give the same entries with the same ids.
 """
 
@@ -27,7 +27,10 @@ class Side(StrEnum):
 
     IN_TRANSIT = "in transit"
     OPENING = "opening balance"
+    # What no file covers: money that moved between the last balance of one and the first of the next.
     UNEXPLAINED = "unexplained"
+    # What the rows of a file leave open between the two balances that it prints.
+    ON_STATEMENT = "unexplained on statements"
     # An own account that has no statements here.
     OUTSIDE = "outside"
     CARD_BILL = "card bill"
@@ -60,6 +63,12 @@ class Entry:
 
 
 Rates = Callable[[str, date], Decimal]
+
+_MEMOS = {
+    Side.OPENING: "Opening balance",
+    Side.UNEXPLAINED: "Balance that no statement row explains",
+    Side.ON_STATEMENT: "Unexplained on a statement",
+}
 
 
 def signed(event: Event) -> Decimal:
@@ -117,9 +126,13 @@ class Book:
         return Entry(event.id, row.on, row.text, tuple(lines), row.id)
 
     def _balances(
-        self, printed: Sequence[PrintedBalance], events: Sequence[Event], hand: Sequence[HandLine]
+        self,
+        printed: Sequence[PrintedBalance],
+        events: Sequence[Event],
+        hand: Sequence[HandLine],
+        typed: Mapping[UUID, Decimal],
     ) -> Iterable[Entry]:
-        """The first balance of an own account, and each later one that its rows do not reach."""
+        """The first balance of an own account, and what the rows leave open of each later one."""
         first = min(printed, key=lambda balance: (balance.start, balance.end))
         account, currency = first.account_id, first.currency
         before = sum((line.amount for line in hand if line.on < first.start), Decimal("0"))
@@ -135,22 +148,24 @@ class Book:
                 + sum(
                     signed(event)
                     for event in events
-                    if event.first.on < balance.start or any(row.statement_id in seen for row in event.rows)
+                    if event.id not in typed
+                    and (event.first.on < balance.start or any(row.statement_id in seen for row in event.rows))
                 )
                 + sum((line.amount for line in hand if line.on <= balance.end), Decimal("0"))
             )
             missing = to_money(balance.closing - reached)
             if missing:
-                own = sum(
-                    signed(event)
-                    for event in events
-                    if any(row.statement_id == balance.statement_id for row in event.rows)
-                )
-                # Its own rows lead from its first balance to its last: what is missing happened before it.
-                on = balance.start if to_money(balance.opening + own - balance.closing) == 0 else balance.end
-                entry_id = uuid5(NAMESPACE, f"{account} {balance.start} {balance.end}")
-                gap = (until, on) if on == balance.start and until < on else None
-                checks.append((entry_id, Side.UNEXPLAINED, on, missing, balance, gap))
+                # The file prints both balances, so what its own rows leave open is money that it did not show right.
+                inside = _left_open(balance, printed, events, typed)
+                of_the_days = f"{account} {balance.start} {balance.end}"
+                if inside:
+                    entry_id = uuid5(NAMESPACE, f"{of_the_days} rows")
+                    checks.append((entry_id, Side.ON_STATEMENT, balance.end, inside, balance, None))
+                if between := missing - inside:
+                    gap = (until, balance.start) if until < balance.start else None
+                    checks.append(
+                        (uuid5(NAMESPACE, of_the_days), Side.UNEXPLAINED, balance.start, between, balance, gap)
+                    )
                 added += missing
             until = max(until, balance.end)
         for entry_id, side, on, amount, of, gap in checks:
@@ -158,7 +173,7 @@ class Book:
                 yield Entry(
                     entry_id,
                     on,
-                    "Opening balance" if side is Side.OPENING else "Balance that no statement row explains",
+                    _MEMOS[side],
                     (
                         self._line(account, amount > 0, abs(amount), currency, on),
                         self._line(side, amount < 0, abs(amount), currency, on),
@@ -168,8 +183,13 @@ class Book:
                 )
 
     def entries(
-        self, events: Sequence[Event], printed: Sequence[PrintedBalance], hand: Sequence[HandLine]
+        self,
+        events: Sequence[Event],
+        printed: Sequence[PrintedBalance],
+        hand: Sequence[HandLine],
+        typed: Mapping[UUID, Decimal],
     ) -> list[Entry]:
+        """``typed`` names the events that a person booked by hand, with the amount that they typed."""
         by_account: Mapping[UUID, list[Event]] = defaultdict(list)
         by_hand: Mapping[UUID, list[HandLine]] = defaultdict(list)
         balances: Mapping[UUID, list[PrintedBalance]] = defaultdict(list)
@@ -180,31 +200,68 @@ class Book:
         for balance in printed:
             balances[balance.account_id].append(balance)
         read_until = {account: max(balance.end for balance in own) for account, own in balances.items()}
-        entries = [self._entry(event, read_until) for event in events]
+        entries = [self._entry(event, read_until) for event in events if event.id not in typed]
         for account, own in balances.items():
-            entries += self._balances(own, by_account[account], by_hand[account])
+            entries += self._balances(own, by_account[account], by_hand[account], typed)
         return entries
 
 
-def without_hand_entries(events: Iterable[Event], hand: Iterable[HandLine], near_days: int = 3) -> list[Event]:
-    """An event that a person already booked by hand is not booked again."""
+def _left_open(
+    balance: PrintedBalance,
+    printed: Iterable[PrintedBalance],
+    events: Iterable[Event],
+    typed: Mapping[UUID, Decimal],
+) -> Decimal:
+    """What the rows of these days leave open between the two balances. A typed line that replaced a row counts.
+
+    Another file of the same account and days, such as a CSV beside its PDF, adds its rows.
+    """
+    of_the_days = {
+        other.statement_id
+        for other in printed
+        if (other.account_id, other.start, other.end) == (balance.account_id, balance.start, balance.end)
+    }
+    moved = sum(
+        typed.get(event.id, signed(event))
+        for event in events
+        if event.first.account_id == balance.account_id and any(row.statement_id in of_the_days for row in event.rows)
+    )
+    return to_money(balance.closing - balance.opening - moved)
+
+
+def booked_by_hand(
+    events: Iterable[Event], hand: Iterable[HandLine], printed: Sequence[PrintedBalance], near_days: int = 3
+) -> dict[UUID, Decimal]:
+    """The events that a person already booked by hand, with the typed amount. They are not booked again.
+
+    A line and a row of one account and about one day are one event when their amounts are equal. They are one event
+    too when the difference is exactly what a file leaves open between its balances: the row was read wrong.
+    """
+    events = sorted(events, key=lambda event: (event.first.on, str(event.id)))
     free = list(hand)
-    left = []
-    for event in sorted(events, key=lambda event: (event.first.on, str(event.id))):
+    typed: dict[UUID, Decimal] = {}
+
+    def take(event: Event, amount: Decimal) -> None:
         row = event.first
-        booked = min(
-            (
-                line
-                for line in free
-                if line.account_id == row.account_id
-                and line.amount == signed(event)
-                and abs((line.on - row.on).days) <= near_days
-            ),
-            key=lambda line: abs((line.on - row.on).days),
-            default=None,
+        near = (
+            line
+            for line in free
+            if line.account_id == row.account_id and line.amount == amount and abs((line.on - row.on).days) <= near_days
         )
-        if booked is None:
-            left.append(event)
-        else:
-            free.remove(booked)
-    return left
+        if line := min(near, key=lambda line: abs((line.on - row.on).days), default=None):
+            typed[event.id] = line.amount
+            free.remove(line)
+
+    for event in events:
+        take(event, signed(event))
+    for balance in sorted(printed, key=lambda balance: (balance.end, balance.start)):
+        if not free or not (left_open := _left_open(balance, printed, events, typed)):
+            continue
+        for event in events:
+            if event.id in typed or event.first.account_id != balance.account_id:
+                continue
+            if any(row.statement_id == balance.statement_id for row in event.rows):
+                take(event, signed(event) + left_open)
+                if event.id in typed:
+                    break
+    return typed

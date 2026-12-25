@@ -1,4 +1,4 @@
-"""Stage 1 statement posting guards and auto-approval helpers."""
+"""Putting a read statement into the books."""
 
 from __future__ import annotations
 
@@ -19,10 +19,10 @@ from src.audit import (
     TraceEmitter,
 )
 from src.audit.money.currency import normalize_currency_code
+from src.extraction.base.result import StatementExtractionResult
 from src.extraction.base.shared_days import last_listing
 from src.extraction.base.source_vocabulary import BankStatementStatus, Stage1Status
 from src.extraction.base.types import StatementIngestionConfigurationError
-from src.extraction.base.validation import HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD, READING_PROVEN
 from src.extraction.extension.custody_binding import (
     custody_account_names,
     custody_account_type_for_statement,
@@ -39,7 +39,6 @@ from src.extraction.extension.source_document_links import list_atomic_txn_sourc
 from src.extraction.extension.statement_runs import ActiveRunExists, lock_statement_for_run
 from src.extraction.extension.shared_days import listings_of
 from src.extraction.extension.statement_validation import (
-    BalanceChainValidationError,
     acquire_user_statement_approval_lock,
     approve_statement_with_transactions,
     resolve_statement_transactions,
@@ -113,18 +112,26 @@ class StatementPostingDependencies:
                 raise StatementIngestionConfigurationError(f"Missing statement posting dependency: {field.name}")
 
 
-def is_high_confidence_auto_approve_candidate(statement: StatementSummary) -> bool:
-    """True when parse marked the statement as an auto-approve candidate before any entry exists."""
-    proven = (statement.extraction_metadata or {}).get(READING_PROVEN) is True
-    proven_without_account = statement.status == BankStatementStatus.PARSED and statement.account_id is None and proven
-    if not (statement.status == BankStatementStatus.APPROVED or proven_without_account):
-        return False
-    # A proven reading of holdings prints no balance to check.
-    return proven or (
-        statement.balance_validated is True
-        and statement.confidence_score is not None
-        and statement.confidence_score >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
-    )
+def holds_something(result: StatementExtractionResult | None) -> bool:
+    """Whether a reading has a row, a balance or a holding: what it takes to be in the books."""
+    return result is not None and bool(result.transactions or result.balances or result.positions)
+
+
+def _take_what_is_known(statement: StatementSummary, result: StatementExtractionResult, base_currency: str) -> None:
+    """A currency or a date that the file does not name is taken from what is known, and the file says so."""
+    said = []
+    if not statement.currency:
+        statement.currency = base_currency
+        said.append(f"This file names no currency: {base_currency} is used.")
+    if statement.period_start is None or statement.period_end is None:
+        days = [row.transaction_date for row in result.transactions]
+        days += [day for day in (statement.period_start, statement.period_end) if day]
+        if days:
+            statement.period_start = statement.period_start or min(days)
+            statement.period_end = statement.period_end or max(days)
+            said.append("This file names no period: the days of its rows are used.")
+    if said:
+        statement.validation_error = " ".join(filter(None, [statement.validation_error, *said]))[:500]
 
 
 async def assign_statement_account(
@@ -848,6 +855,15 @@ async def reconcile_account_statement_chain(
             )
             changed = True
 
+    source_decision_id = None
+    if need_opening_post and earliest.current_extraction_result_id is not None:
+        contribution = await resolve_statement_contribution(db, user_id=user_id, statement_id=earliest.id)
+        if contribution.state != "authoritative" or contribution.decision is None:
+            # The reading is not proven. The book states this opening from the rows; the chain adds none.
+            need_opening_post = False
+        else:
+            source_decision_id = contribution.decision.decision_id
+
     if need_opening_post:
         remaining_plugs: list[JournalLineEntryPairView] = []
         for pair in existing_plugs:
@@ -863,12 +879,6 @@ async def reconcile_account_statement_chain(
             else:
                 remaining_plugs.append(pair)
         existing_plugs = remaining_plugs
-        source_decision_id = None
-        if earliest.current_extraction_result_id is not None:
-            contribution = await resolve_statement_contribution(db, user_id=user_id, statement_id=earliest.id)
-            if contribution.state != "authoritative" or contribution.decision is None:
-                raise ValidationFailedError("Statement opening balance requires current source authority")
-            source_decision_id = contribution.decision.decision_id
         fx_rates: dict[str, Decimal] = {}
         if currency != base_currency and earliest_opening != 0:
             fx_rates[currency] = await _lookup_fx_rate(
@@ -1097,26 +1107,35 @@ async def reconcile_statement_custody_chains(
     return changed
 
 
-async def try_auto_approve_high_confidence_statement(
+async def book_read_statement(
     db: AsyncSession,
     statement_id: UUID,
     user_id: UUID,
     *,
     dependencies: StatementPostingDependencies,
     ignore_run_id: UUID | None = None,
-    locked_statement: StatementSummary | None = None,
 ) -> None:
-    statement = (
-        locked_statement
-        if locked_statement is not None
-        else (
-            await db.execute(
-                select(StatementSummary).where(StatementSummary.id == statement_id, StatementSummary.user_id == user_id)
-            )
-        ).scalar_one_or_none()
-    )
-    if statement is None or not is_high_confidence_auto_approve_candidate(statement):
+    """Put a file that was read into the books. The caller commits.
+
+    The parse leaves it PARSED, so a statement is APPROVED only when its entries are in the books. The row is locked
+    first (FOR NO KEY UPDATE), and a statement that is no longer PARSED stays as it is. It also stays PARSED when the
+    reading holds nothing, or when the account cannot be told. ``ignore_run_id`` is the classify run of the caller,
+    which is still active (#2994).
+    """
+    await acquire_user_statement_approval_lock(db, user_id)
+    statement = await lock_statement_for_run(db, statement_id, user_id, allowed=frozenset({BankStatementStatus.PARSED}))
+    if statement is None:
         return
+    result = await get_current_statement_extraction_result(
+        db, user_id=user_id, statement_id=statement.id, statement=statement
+    )
+    # A statement from before the readings were kept has none. Its stored rows decide.
+    if statement.current_extraction_result_id is not None:
+        if not holds_something(result):
+            return
+        base = await resolve_statement_base_currency(db, user_id, dependencies=dependencies)
+        _take_what_is_known(statement, result, base)
+        await db.flush()
 
     try:
         async with db.begin_nested():
@@ -1124,9 +1143,8 @@ async def try_auto_approve_high_confidence_statement(
                 await create_statement_account_from_confirmation(
                     db, statement, user_id, settle_accounts=dependencies.settle_accounts
                 )
-                statement.status = BankStatementStatus.APPROVED
             await approve_statement_with_transactions(
-                db, statement_id, user_id, ignore_run_id=ignore_run_id, statement=locked_statement
+                db, statement_id, user_id, ignore_run_id=ignore_run_id, statement=statement
             )
             await dependencies.rebuild_book(db, user_id)
             await db.flush()
@@ -1138,40 +1156,4 @@ async def try_auto_approve_high_confidence_statement(
             refreshed.status = BankStatementStatus.PARSED
             refreshed.stage1_status = Stage1Status.PENDING_REVIEW
             refreshed.validation_error = str(exc)[:500]
-            if isinstance(exc, BalanceChainValidationError):
-                refreshed.balance_validated = False
             await db.flush()
-
-
-async def auto_approve_parsed_candidate(
-    db: AsyncSession,
-    statement_id: UUID,
-    user_id: UUID,
-    *,
-    dependencies: StatementPostingDependencies,
-    ignore_run_id: UUID | None = None,
-) -> None:
-    """Approve a statement that the parse marked as a candidate, while its classify run is still active (#2994).
-
-    The parse leaves it PARSED, so a statement is APPROVED only when its entries are in the books. The row is locked first
-    (FOR NO KEY UPDATE), and a statement that is no longer PARSED stays as it is. The candidate mark that
-    `try_auto_approve_high_confidence_statement` consumes is set here. `ignore_run_id` is the classify run of the
-    caller, which is still active. The caller commits.
-    """
-    await acquire_user_statement_approval_lock(db, user_id)
-    statement = await lock_statement_for_run(db, statement_id, user_id, allowed=frozenset({BankStatementStatus.PARSED}))
-    if statement is None:
-        return
-    if statement.account_id is not None:
-        statement.status = BankStatementStatus.APPROVED
-    if not is_high_confidence_auto_approve_candidate(statement):
-        statement.status = BankStatementStatus.PARSED
-        return
-    await try_auto_approve_high_confidence_statement(
-        db,
-        statement_id,
-        user_id,
-        dependencies=dependencies,
-        ignore_run_id=ignore_run_id,
-        locked_statement=statement,
-    )

@@ -587,17 +587,6 @@ async def upload_statement_via_ui(
     return str(sid)
 
 
-async def take_out_of_the_books(page: Page, statement_id: str, *, base_url: str = APP_URL) -> None:
-    """A person rejects a statement. It is read once more, and then it waits for them."""
-    # A statement can be rejected when no run is active.
-    await poll_statement_via_page(
-        page, statement_id, poll_ms=1000, target_statuses=("approved",), base_url=base_url, idle=True
-    )
-    taken_out = await page.request.post(get_url(f"/api/statements/{statement_id}/rejections", base_url), data={})
-    assert taken_out.status == 200, await taken_out.text()
-    await poll_statement_via_page(page, statement_id, poll_ms=1000, target_statuses=("parsed",), base_url=base_url)
-
-
 async def say_what_the_money_was(client: httpx.AsyncClient, said: dict[str, str]) -> None:
     """A person answers "what was this money?": ``said`` names each payer by the text of its latest row."""
     payers = (await get_json(client, "/book/payers", to_confirm=True))["items"]

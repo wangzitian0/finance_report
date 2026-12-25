@@ -51,11 +51,11 @@ user_cases:
   level: edge
   domain: extraction
 - id: UC-13
-  title: "Stage-1 Review Quick Human Approval"
+  title: "An Uploaded File Is in the Reports Without an Approval"
   level: core
   domain: extraction
 - id: UC-14
-  title: "Stage-1 Balance Mismatch Defense & Rejection Guidance"
+  title: "A File That Does Not Add Up Is Booked and Says What It Leaves Open"
   level: core
   domain: extraction
 - id: UC-15

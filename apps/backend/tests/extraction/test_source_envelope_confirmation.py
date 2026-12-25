@@ -20,7 +20,6 @@ from src.extraction.extension.reviewed_statement_envelope import (
     ReviewedStatementEnvelopeCommand,
     confirm_reviewed_statement_envelope,
     persist_statement_extraction_result,
-    require_current_statement_envelope_trust,
 )
 from src.extraction.orm.statement_summary import StatementSummary
 from tests.extraction._statement_run_helpers import make_account
@@ -102,7 +101,6 @@ async def test_extraction_2723_1_same_digest_retry_and_reconfirm_preserve_review
     confirmed = await confirm_reviewed_statement_envelope(
         db, user_id=test_user.id, statement_id=statement.id, command=command, trace_emitter=emitter
     )
-    await require_current_statement_envelope_trust(db, statement=statement)
 
     for persist_first, err in ((True, "Balance validation failed"), (False, "Diverged projection")):
         (
@@ -135,4 +133,3 @@ async def test_extraction_2723_1_same_digest_retry_and_reconfirm_preserve_review
             statement.balance_validated,
             statement.validation_error,
         ) == (account.id, "SGD", date(2026, 1, 1), date(2026, 1, 31), Decimal("100.00"), Decimal("110.00"), True, None)
-        await require_current_statement_envelope_trust(db, statement=statement)
