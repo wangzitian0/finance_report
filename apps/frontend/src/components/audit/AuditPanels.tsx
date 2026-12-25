@@ -200,7 +200,7 @@ export function ActionChecklist({
           const ActionIcon =
             item.action_type === "UPLOAD_STATEMENT"
               ? Upload
-              : item.action_type === "REVIEW_STATEMENT"
+              : item.action_type === "OPEN_FILE"
                 ? FileText
                 : item.action_type === "CATEGORIZE_TRANSACTIONS"
                   ? GitMerge
@@ -403,12 +403,8 @@ export function TemporalTimelineGrid({ timeline }: { timeline: MonthContinuityBu
   );
 }
 
-const KIND_TERM: Partial<Record<AttentionKind, GlossaryTerm>> = { statement_review: "needs_review" };
-const confidenceVariant = (c: number): BadgeVariant => (c < 40 ? "error" : c < 70 ? "warning" : "info");
-
 /**
- * The one queue of items the user must confirm. Each row has the lowest
- * confidence first and links in one step to what resolves it.
+ * The one queue of items that need the person. Each row links in one step to what resolves it.
  * The rows of every source that loaded show, even when another source failed.
  */
 export function NeedsConfirmationQueue() {
@@ -418,35 +414,25 @@ export function NeedsConfirmationQueue() {
     <section id="needs-confirmation" data-testid="needs-confirmation-queue" className="space-y-3">
       <div>
         <h2 className="text-sm font-semibold">Needs Confirmation</h2>
-        <p className="text-xs text-muted">The lowest-confidence items first — the few things the system could not settle on its own. Everything else is already handled automatically.</p>
+        <p className="text-xs text-muted">The few things the system could not settle on its own. Everything else is already handled automatically.</p>
       </div>
       {items === null && !error && <LoadingState label="Loading items that need confirmation" />}
       {error && <EmptyState role="alert" title="Couldn't load the items that need confirmation" description={error} action={<button onClick={retry} className="btn-secondary text-sm">Retry</button>} />}
-      {items !== null && !failed && items.length === 0 && <EmptyState title="All clear" description="Nothing needs your review right now — the system trusts the rest of your data." />}
+      {items !== null && !failed && items.length === 0 && <EmptyState title="All clear" description="Nothing needs you right now." />}
       {items !== null && items.length > 0 && (
         <>
           <div className="card divide-y divide-[var(--border)]">
             {items.map((item) => (
               <Link key={item.id} href={withAttentionSource(item.href)} className="flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-[var(--background-muted)]/50">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium line-clamp-2 break-words">{item.title}</span>
-                    {KIND_TERM[item.kind] && <InfoHint term={KIND_TERM[item.kind] as GlossaryTerm} label={item.detail} />}
-                  </div>
+                  <span className="font-medium line-clamp-2 break-words">{item.title}</span>
                   <p className="text-xs text-muted mt-0.5">{item.detail}</p>
                   <p className="text-xs text-muted mt-1 max-w-prose">{item.reason}</p>
                 </div>
-                <div className="flex flex-shrink-0 items-center gap-3">
-                  <Badge variant={confidenceVariant(item.confidence)}>{item.confidence}% confidence</Badge>
-                  <ArrowRight className="h-4 w-4 text-muted" aria-hidden="true" />
-                </div>
+                <ArrowRight className="h-4 w-4 flex-shrink-0 text-muted" aria-hidden="true" />
               </Link>
             ))}
           </div>
-          <p className="inline-flex items-center gap-1.5 text-xs text-muted">
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            Sorted by confidence — clearing these drives your low-confidence data down.
-          </p>
         </>
       )}
     </section>

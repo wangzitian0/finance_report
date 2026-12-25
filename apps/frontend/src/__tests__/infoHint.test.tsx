@@ -19,7 +19,6 @@ describe("InfoHint", () => {
     for (const term of [
       "balanced",
       "drift",
-      "needs_review",
       "transfers_in_transit",
     ] as const) {
       expect(GLOSSARY[term]).toBeTruthy();

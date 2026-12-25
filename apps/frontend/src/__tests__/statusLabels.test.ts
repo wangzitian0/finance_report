@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import {
-  confidenceLabel,
   countLabel,
   currencyCodeOrDash,
   formatAccountCodeBadge,
@@ -12,14 +11,6 @@ import {
   reportAccountDisplayName,
 } from "@/lib/statusLabels";
 it("statusLabels (#1609 #1868 S5 #2728)", () => {
-  for (const [n, e] of [
-    [92, "Good"],
-    [85, "Good"],
-    [70, "Fair — review advised"],
-    [60, "Fair — review advised"],
-    [40, "Low — review required"],
-  ] as const)
-    expect(confidenceLabel(n)).toBe(e);
   for (const [v, e] of [
     ["SGD", "SGD"],
     [null, "—"],

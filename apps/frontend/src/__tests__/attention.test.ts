@@ -10,15 +10,11 @@ const src: AttentionSources = {
       id: "ok",
       original_filename: "ok.pdf",
       status: "parsed",
-      confidence_score: 90,
-      balance_validated: true,
     },
     {
       id: "bad",
       original_filename: "bad.pdf",
       status: "parsed",
-      confidence_score: 88,
-      balance_validated: false,
     },
     { id: "ap", original_filename: "a.pdf", status: "approved" },
   ],
@@ -28,25 +24,19 @@ it("attention", () => {
   const items = buildAttentionItems(src),
     byId = Object.fromEntries(items.map((i) => [i.id, i]));
   E(items.map((i) => i.id)).toEqual([
-    "book:payers",
-    "statement:bad",
     "statement:ok",
+    "statement:bad",
+    "book:payers",
   ]);
-  E(items.map((i) => i.confidence)).toEqual(
-    [...items.map((i) => i.confidence)].sort((a, b) => a - b),
-  );
   E([byId["statement:bad"].href, byId["book:payers"].href]).toEqual([
     "/statements/bad",
     "/audit?tab=needs-you",
   ]);
   for (const i of items) E(i.reason.length).toBeGreaterThan(20);
-  E(byId["statement:bad"].reason).toMatch(/balance/i);
-  E(byId["statement:bad"].reason).not.toBe(byId["statement:ok"].reason);
   E(byId["book:payers"]).toMatchObject({
     kind: "payers_to_confirm",
     title: "PayNow 4471 and 2 more",
     detail: "3 payers to confirm",
-    confidence: 0,
   });
   E(buildAttentionItems({ payers: payers("PayNow 4471") })[0]).toMatchObject({
     title: "PayNow 4471",
@@ -68,6 +58,8 @@ it("attention", () => {
           reason: "Missing intermediate statement month(s): 2025-02.",
           action_href: "/upload?month=2025-02",
         },
+        // What a file leaves open holds no report back, so the list does not repeat it.
+        { code: "file_left_open", reason: "a.pdf prints no balance.", action_href: "/statements/ap", severity: "open" },
       ],
     },
   });
@@ -78,7 +70,6 @@ it("attention", () => {
       title: "Statement continuity gap",
       detail: "Report package blocker",
       reason: "Missing intermediate statement month(s): 2025-02.",
-      confidence: 0,
       href: "/upload?month=2025-02",
     },
   ]);

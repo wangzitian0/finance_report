@@ -10,6 +10,7 @@ import { useApiQuery } from "@/hooks/useApiQuery";
 import { apiOperation } from "@/lib/api";
 import type { Schemas } from "@/lib/api-schema";
 import { formatCurrencyLocale } from "@/lib/audit/money";
+import { AskAiButton } from "@/components/statements/StatementView";
 import { PAYERS_TO_CONFIRM_QUERY_KEY, PAYERS_TO_CONFIRM_REQUEST } from "@/lib/sharedQueries";
 
 export type BookRow = Schemas["BookRowResponse"];
@@ -88,7 +89,7 @@ export function BookRowTable({ rows }: { rows: BookRow[] }) {
         {[...unknown, ...rows.filter((row) => !row.to_confirm)].map((row) => {
           const single = onlyThis || row.single || Boolean(row.transfer_with);
           return (
-            <li key={row.id} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-4 py-2 text-sm md:grid-cols-[5.5rem_1fr_8rem_11rem]">
+            <li key={row.id} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-4 py-2 text-sm md:grid-cols-[5.5rem_1fr_10rem_11rem]">
               <span className="text-muted">{row.on}</span>
               <span className="order-3 col-span-2 min-w-0 md:order-none md:col-span-1">
                 <span className="block break-words">{row.text}</span>
@@ -99,7 +100,10 @@ export function BookRowTable({ rows }: { rows: BookRow[] }) {
                 )}
                 {!row.transfer_with && row.by_person && <Badge variant="success">{row.single ? "You said, for this row" : "You said"}</Badge>}
               </span>
-              <span className="text-right"><Amount moneyIn={row.money_in} amount={row.amount} currency={row.currency} /></span>
+              <span className="flex items-center justify-end gap-1">
+                <Amount moneyIn={row.money_in} amount={row.amount} currency={row.currency} />
+                <AskAiButton text={row.text} amount={row.amount} currency={row.currency} moneyIn={row.money_in} on={row.on} />
+              </span>
               <span className="order-4 col-span-2 md:order-none md:col-span-1">
                 <CategorySelect
                   about={single ? `event ${row.event_id}` : row.payer}

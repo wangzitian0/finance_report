@@ -21,7 +21,6 @@ export type JournalLine = Schemas["JournalLineResponse"];
 export type JournalEntry = JournalEntryViewModel;
 export type JournalEntryResponse = Schemas["JournalEntryResponse"];
 export type BankStatementTransaction = Schemas["AtomicTransactionResponse"];
-export type BalanceValidationResult = Schemas["BalanceValidationResult"];
 
 export interface BankStatementViewModel
   extends Omit<Schemas["BankStatementResponse"], "transactions"> {
@@ -385,9 +384,6 @@ export type PriceUpdateBatchResponse = Schemas["PriceUpdateBatchResponse"];
 export type StatementRun = Schemas["StatementRunRecord"];
 export type StatementRunHints = Schemas["RunHints"];
 export type StatementRunKind = Schemas["StatementRunRequest"]["kind"];
-export type CaliberObservation = Schemas["CaliberObservationResponse"];
-export type CaliberCheckpointBreak = Schemas["CaliberCheckpointBreakResponse"];
-export type CaliberReconciliation = Schemas["CaliberReconciliationResponse"];
 export type UserAiSettings = Schemas["UserAiSettingsResponse"];
 export type PersonalDataQualityHealthResponse = Schemas["PersonalDataQualityHealthResponse"];
 export type QualityGrade = Schemas["QualityGrade"];

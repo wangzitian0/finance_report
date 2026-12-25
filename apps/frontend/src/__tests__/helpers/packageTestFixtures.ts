@@ -311,7 +311,7 @@ const WF_SESS = {
   source_count: 4, primary_state: "needs_action", report_readiness: { state: "blocked", blocking_count: 2, href: "/reports/package" }, event_counts: { unread: 3, action_required: 2, blocked: 1 },
 };
 export const WF_ST_ACT = mkWfSt({
-  primary_state: "needs_action", next_action: { type: "review_required", count: 2, href: "/inbox", label: "Review required", summary: "C" },
+  primary_state: "needs_action", next_action: { type: "open_file", count: 2, href: "/inbox", label: "Open the file", summary: "C" },
   report_readiness: { state: "blocked", blocking_count: 2, href: "/reports/package" }, event_counts: { unread: 3, action_required: 2, blocked: 1 }, active_session: WF_SESS,
 });
 const WF_ST_EMPTY = mkWfSt({ primary_state: "empty", next_action: { type: "upload", count: 0, href: "/upload", label: "Upload statements", summary: "A" }, report_readiness: { state: "none", blocking_count: 0, href: "/reports/package" } });
@@ -319,7 +319,7 @@ export const WF_EVS: WorkflowEventListResponse = {
   total: 4, sessions: [WF_SESS as never],
   items: [
     mkWfEv("e1", "blocked", "unread", "Payers to confirm", "journal", "/audit?tab=needs-you", "blocked") as never,
-    mkWfEv("e2", "action_required", "unread", "Review required", "bank_statement", "/inbox", "blocked") as never,
+    mkWfEv("e2", "action_required", "unread", "File not in the books", "bank_statement", "/inbox", "blocked") as never,
     mkWfEv("e3", "success", "read", "Safe entries posted", "journal", "/journal", "ready") as never,
     mkWfEv("e4", "info", "read", "Statement uploaded", "bank_statement", "/statements/s4", "processing") as never,
   ],
@@ -543,7 +543,7 @@ const WF_HUMANIZE_CASES = [
   ["Package section invariant failed", "Statement balance check needed"], ["Ordinary", "Ordinary"], [undefined, ""], [null, ""],
 ] as const;
 const WF_ACTION_LINKS = [
-  ["unknown", "Open workflow", "/inbox"], ["upload", "Upload statements", "/upload"], ["review_required", "Review required", "/inbox"],
+  ["unknown", "Open workflow", "/inbox"], ["upload", "Upload statements", "/upload"], ["open_file", "Open the file", "/inbox"],
   ["resolve_blocker", "Resolve blocker", "/audit?tab=needs-you"], ["open_report", "Open report package", "/reports/package"], ["wait", "View processing", "/inbox"],
 ] as const;
 export const WF_POLL_CASES = [
@@ -561,7 +561,7 @@ export async function assertWfNotifCenter(
     expect(within(d).getAllByRole("link", { name: "Open Payers to confirm" })[0]).toHaveAttribute("href", "/audit?tab=needs-you");
     fireEvent.click(within(d).getAllByRole("button", { name: "Mark as read" })[0]); await wfCall(upd, "e1", "read");
     fireEvent.click(within(d).getAllByRole("button", { name: "Archive" })[1]); await wfCall(upd, "e2", "archived");
-    const attn = lnk(/needs confirmation/i, d); expect(attn).toHaveAttribute("href", "/audit?tab=needs-you");
+    const attn = lnk(/everything that needs you/i, d); expect(attn).toHaveAttribute("href", "/audit?tab=needs-you");
     fireEvent.click(attn); await waitFor(() => expect(screen.queryByRole("dialog", { name: "Workflow events" })).not.toBeInTheDocument());
   });
   fSt.mockResolvedValue(WF_ST_EMPTY);

@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PdfPreviewPane } from "@/components/statements/StatementReview";
+import { PdfPreviewPane } from "@/components/statements/StatementView";
 import { apiOperationDownload } from "@/lib/api";
 vi.mock("@/lib/api", () => ({ apiOperationDownload: vi.fn() }));
 describe("PdfPreviewPane (BUG-04 resilience & fallback)", () => {

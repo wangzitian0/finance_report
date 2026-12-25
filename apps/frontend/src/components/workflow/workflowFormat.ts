@@ -30,7 +30,7 @@ export const routineEvents = (events: WorkflowEventResponse[]) => events.filter(
 
 export function nextActionLabel(status: WorkflowStatusResponse) {
   if (status.next_action.label) return status.next_action.label;
-  const map: Record<string, string> = { upload: "Upload statements", review_required: "Review required", resolve_blocker: "Resolve blocker", open_report: "Open report package", wait: "View processing" };
+  const map: Record<string, string> = { upload: "Upload statements", open_file: "Open the file", resolve_blocker: "Resolve blocker", open_report: "Open report package", wait: "View processing" };
   return map[status.next_action.type] ?? "Open workflow";
 }
 

@@ -9,8 +9,7 @@ import { Trash2 } from "lucide-react";
 import StatementUploader from "@/components/statements/StatementUploader";
 import GuidedEvidenceForm from "@/components/pricing/GuidedEvidenceForm";
 import { StatementCoverageCard } from "@/components/statements/StatementCoverageCard";
-import { FlowStepBanner, WorkflowNotices } from "@/components/workflow/WorkflowNotifications";
-import { InfoHint } from "@/components/ui/InfoHint";
+import { WorkflowNotices } from "@/components/workflow/WorkflowNotifications";
 import { AuditBackLink } from "@/components/ui/SmartBackLink";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
@@ -21,24 +20,12 @@ import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
 import { SHARED_STALE_MS, STATEMENTS_LIST_QUERY_KEY } from "@/lib/sharedQueries";
 import { BankStatement, normalizeBankStatement } from "@/lib/types";
 import { formatCurrencyLocale } from "@/lib/audit/money";
-import { currencyCodeOrDash, institutionLabel, statementDisplayTitle } from "@/lib/statusLabels";
+import { currencyCodeOrDash, institutionLabel, statementDisplayTitle, statementStatus } from "@/lib/statusLabels";
 import { formatPeriod } from "@/lib/date";
 
-function statusDisplay(status: string): { label: string; variant: BadgeVariant } {
-  switch (status) {
-    case "approved": return { label: "Approved", variant: "success" };
-    case "rejected": return { label: "Rejected", variant: "error" };
-    case "parsed": return { label: "Ready to review", variant: "info" };
-    case "parsing": return { label: "Parsing", variant: "muted" };
-    case "uploaded": return { label: "Uploaded", variant: "muted" };
-    default: return { label: status, variant: "muted" };
-  }
-}
-
-/** The balance check badge (#2648). */
 function balanceCheckDisplay(statement: BankStatement): { label: string; variant: BadgeVariant } {
   if (statement.balance_validated === null || statement.balance_validated === undefined) return { label: "Not checked", variant: "muted" };
-  return statement.balance_validated ? { label: "✓ Verified", variant: "success" } : { label: "Needs Review", variant: "warning" };
+  return statement.balance_validated ? { label: "✓ Adds up", variant: "success" } : { label: "Does not add up", variant: "warning" };
 }
 
 export default function UploadPage() {
@@ -97,11 +84,9 @@ export default function UploadPage() {
       <div className="mb-4"><AuditBackLink /></div>
       <PageHeader
         title="Upload"
-        description="Drop a statement and we identify the type for you. Track parsing, review what needs you, and approve here. CSV imports and manual records are tucked away until you need them."
+        description="Drop a statement and we identify the type for you. Its rows are in your reports once it is read. CSV imports and manual records are tucked away until you need them."
         className="sm:block"
       />
-
-      <div className="mb-6"><FlowStepBanner current="upload" /></div>
 
       <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Upload mode">
         <button
@@ -154,7 +139,7 @@ export default function UploadPage() {
             {statements.length > 0 && (
               <span data-testid="upload-processing-summary">
                 <Badge variant="muted">
-                  {`${statements.filter((s) => s.status === "parsing").length} parsing · ${statements.filter((s) => s.status === "parsed").length} parsed · ${statements.filter((s) => s.status === "approved").length} approved`}
+                  {`${statements.filter((s) => s.status === "parsing").length} being read · ${statements.filter((s) => s.status === "parsed").length} waiting · ${statements.filter((s) => s.status === "approved").length} in the books`}
                 </Badge>
               </span>
             )}
@@ -183,7 +168,7 @@ export default function UploadPage() {
         ) : (
           <div className="divide-y divide-[var(--border)]">
             {statements.map((statement) => {
-              const state = statusDisplay(statement.status);
+              const state = statementStatus(statement.status, statement.account_id);
               const balanceCheck = balanceCheckDisplay(statement);
               const isParsing = statement.status === "parsing";
               const currency = statement.currency || "SGD";
@@ -217,7 +202,7 @@ export default function UploadPage() {
                   <div className="relative z-10 flex flex-wrap items-center gap-2 sm:flex-shrink-0 sm:flex-col sm:items-end">
                     {statement.status === "parsed" ? (
                       <div className="flex flex-wrap items-center gap-2">
-                        <Button variant="primary" className="text-sm" onClick={() => router.push(`/statements/${statement.id}`)}>Review & Approve →</Button>
+                        <Button variant="primary" className="text-sm" onClick={() => router.push(`/statements/${statement.id}`)}>Open the file →</Button>
                         <Button variant="secondary" className="text-xs hidden sm:inline-flex" onClick={() => router.push("/reports?tab=balance-sheet")}>View Report</Button>
                       </div>
                     ) : statement.status === "approved" ? (
@@ -237,12 +222,6 @@ export default function UploadPage() {
                       }}
                       className="text-muted hover:text-[var(--error)]"
                     />
-                    {!isParsing && (
-                      <div className="sm:text-right">
-                        <div className="text-lg font-semibold text-[var(--accent)]">{statement.confidence_score ?? "—"}%</div>
-                        <div className="text-xs text-muted">confidence</div>
-                      </div>
-                    )}
                   </div>
                 </div>
 
@@ -256,14 +235,7 @@ export default function UploadPage() {
                       <span className="text-muted">Closing:</span>{" "}
                       <span>{statement.closing_balance == null ? "Not printed" : formatCurrencyLocale(statement.closing_balance, currency)}</span>
                     </div>
-                    {balanceCheck.label === "Needs Review" ? (
-                      <span className="relative z-10 inline-flex items-center">
-                        <Badge variant="warning">Needs Review</Badge>
-                        <InfoHint term="needs_review" label="Needs review" />
-                      </span>
-                    ) : (
-                      <Badge variant={balanceCheck.variant}>{balanceCheck.label}</Badge>
-                    )}
+                    <Badge variant={balanceCheck.variant}>{balanceCheck.label}</Badge>
                   </div>
                 )}
               </div>

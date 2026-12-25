@@ -8,10 +8,10 @@ it("fetches workflow status, lists events, and patches lifecycle state", async (
   const body = {
     primary_state: "needs_action",
     next_action: {
-      type: "review_required",
+      type: "open_file",
       count: 2,
       href: "/review",
-      label: "Review required",
+      label: "Open the file",
       summary: "Confirm.",
     },
     report_readiness: {
@@ -41,7 +41,7 @@ it("fetches workflow status, lists events, and patches lifecycle state", async (
     st.primary_state,
     st.next_action.label,
     st.event_counts.action_required,
-  ]).toEqual(["needs_action", "Review required", 2]);
+  ]).toEqual(["needs_action", "Open the file", 2]);
   expect(fm).toHaveBeenCalledWith(
     expect.stringContaining("/api/workflow/status"),
     expect.objectContaining({ headers: expect.any(Object) }),

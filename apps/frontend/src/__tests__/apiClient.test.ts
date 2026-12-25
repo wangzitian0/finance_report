@@ -263,7 +263,6 @@ describe("apiOperationAllPages (#3156)", () => {
   it("MAX_PAGE_LIMIT equals the limit maximum in openapi.json of each list that the screens read in full", () => {
     const paths = [
       "/statements",
-      "/statements/pending-review",
       "/statements/{statement_id}/runs",
     ];
     const maxima = paths.map(

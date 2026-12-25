@@ -16,7 +16,7 @@ import type { WorkflowStatusResponse } from "@/lib/types";
  *
  * Home shows workflow items only when one needs the user. The banner shows the first item
  * of this list and nothing when no item applies:
- *  1. the confidence queue has items: the count and the first item, with a link to the
+ *  1. the queue has items: the count and the first item, with a link to the
  *     Needs you tab of `/audit`,
  *  2. the workflow is blocked or needs an action: the next action of the workflow status,
  *  3. the workflow has no source yet: upload the first statement.
@@ -30,20 +30,16 @@ export interface HomeAction {
   summary: string;
   cta: string;
   href: string;
-  /** The first item of the confidence queue. The banner names it and links to it. */
+  /** The first item of the queue. The banner names it and links to it. */
   firstItem?: { title: string; detail: string; href: string };
 }
 
 export function pickHomeAction(status: WorkflowStatusResponse | null, queue: readonly AttentionItem[]): HomeAction | null {
   if (queue.length > 0) {
-    const stage1 = queue.find((item) => item.kind === "statement_review");
-    const first =
-      stage1 && (queue[0].kind !== "payers_to_confirm" || status?.primary_state === "needs_action")
-        ? stage1
-        : queue[0];
+    const first = queue[0];
     return {
       title: `${countLabel(queue.length, "item")} ${queue.length === 1 ? "needs" : "need"} you`,
-      summary: "Start with the item that the system is least sure about.",
+      summary: "Start with the first item.",
       cta: "Open Needs you",
       href: NEEDS_YOU_HREF,
       firstItem: { title: first.title, detail: first.detail, href: withAttentionSource(first.href) },
@@ -51,7 +47,7 @@ export function pickHomeAction(status: WorkflowStatusResponse | null, queue: rea
   }
   if (status?.primary_state === "blocked" || status?.primary_state === "needs_action") {
     return {
-      title: status.primary_state === "blocked" ? "A blocker holds your reports" : "An item needs your review",
+      title: status.primary_state === "blocked" ? "A blocker holds your reports" : "An item needs you",
       summary: nextActionSummary(status) || workflowStateCopy(status),
       cta: nextActionLabel(status),
       href: status.next_action.href,
@@ -60,7 +56,7 @@ export function pickHomeAction(status: WorkflowStatusResponse | null, queue: rea
   if (status?.primary_state === "empty") {
     return {
       title: "Upload your first statement",
-      summary: "The three statements fill in after you upload and approve a bank statement.",
+      summary: "The three statements fill in once a bank statement that you upload is read.",
       cta: "Upload statements",
       href: "/upload",
     };

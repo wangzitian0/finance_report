@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowRight, Bell, Check, ChevronRight, ExternalLink, Inbox, Loader2 } from "lucide-react";
+import { ArrowRight, Bell, ExternalLink, Inbox, Loader2 } from "lucide-react";
 
 import { Sheet } from "@/components/ui/Overlay";
 import { Alert, Badge, EmptyState, cx } from "@/components/ui";
@@ -13,46 +13,6 @@ import {
   formatEventTime, groupEventsBySession, humanizeWorkflowText, labelFromSnake, nextActionLabel,
   routineEvents as selectRoutineEvents, sentenceFromSnake, severityBadgeVariant, severityIcon, workflowEventCardClass,
 } from "./workflowFormat";
-
-export type FlowStep = "upload" | "review" | "reports";
-const STEPS: { key: FlowStep; label: string; href: string }[] = [
-  { key: "upload", label: "Upload", href: "/upload" },
-  { key: "review", label: "Review & approve", href: "/upload#statements" },
-  { key: "reports", label: "Reports", href: "/reports" },
-];
-const NEXT_HINT: Record<FlowStep, string> = {
-  upload: "Next: we read your statement and your reports update. We ask only about what we are not sure of.",
-  review: "Next: approve to post entries — your reports update automatically.",
-  reports: "You're all set. Open any amount to trace it back to its source.",
-};
-
-export function FlowStepBanner({ current, toConfirm = 0 }: { current: FlowStep; toConfirm?: number }) {
-  const currentIndex = STEPS.findIndex((s) => s.key === current);
-  return (
-    <nav aria-label="Upload to reports progress" className="card flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
-      <ol className="flex flex-wrap items-center gap-1 text-sm">
-        {STEPS.map((step, index) => {
-          const isCurrent = step.key === current;
-          const isDone = index < currentIndex;
-          return (
-            <li key={step.key} className="flex items-center gap-1">
-              <Link href={step.href} aria-current={isCurrent ? "step" : undefined} className={`min-h-8 inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-colors ${isCurrent ? "bg-[var(--accent-muted)] font-semibold text-[var(--accent)]" : "text-muted hover:text-[var(--foreground)]"}`}>
-                <span aria-hidden="true" className={`flex h-5 w-5 items-center justify-center rounded-full text-xs ${isCurrent ? "bg-[var(--accent)] text-white" : isDone ? "bg-[var(--success-muted)] text-[var(--success)]" : "bg-[var(--background-muted)] text-muted"}`}>
-                  {isDone ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : index + 1}
-                </span>
-                {step.label}
-              </Link>
-              {index < STEPS.length - 1 && <span aria-hidden="true" className="px-1 text-muted"><ChevronRight className="h-4 w-4" /></span>}
-            </li>
-          );
-        })}
-      </ol>
-      <p className="text-xs text-muted">
-        {toConfirm > 0 ? `In your reports. ${countLabel(toConfirm, "transaction")} below still to confirm.` : NEXT_HINT[current]}
-      </p>
-    </nav>
-  );
-}
 
 export interface WorkflowStatusFeedProps {
   status: WorkflowStatusResponse;
@@ -89,7 +49,7 @@ export function WorkflowEventCard({ event, className = workflowEventCardClass(ev
 export function WorkflowInbox({ events, sessions = [], onStatusChange }: {
   events: WorkflowEventResponse[]; sessions?: WorkflowSessionSummaryResponse[]; onStatusChange?: (eventId: string, status: WorkflowEventStatus) => void;
 }) {
-  if (events.length === 0) return <EmptyState title="No action required" description="Workflow events will appear here when review or blockers need attention." action={<Link href="/upload" className="btn-primary inline-flex">Upload statements</Link>} />;
+  if (events.length === 0) return <EmptyState title="No action required" description="Workflow events will appear here when a file or a blocker needs you." action={<Link href="/upload" className="btn-primary inline-flex">Upload statements</Link>} />;
   return (
     <div className="space-y-3">
       {groupEventsBySession(events, sessions).map(({ session, events: sessionEvents }) => (
@@ -243,7 +203,7 @@ export function WorkflowNotificationCenter() {
           {eventsQuery.isLoading && <div className="flex items-center gap-2 text-sm text-muted" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />Loading workflow events...</div>}
           {eventsQuery.isError && <Alert variant="error">Unable to load workflow events.</Alert>}
           {!eventsQuery.isLoading && !eventsQuery.isError && <WorkflowInbox events={eventsQuery.data?.items ?? []} sessions={eventsQuery.data?.sessions ?? []} onStatusChange={(eventId, nextStatus) => lifecycleMutation.mutate({ eventId, status: nextStatus })} />}
-          <Link href="/audit?tab=needs-you" onClick={() => setIsOpen(false)} className="flex items-center justify-center gap-1 rounded-md border border-border px-3 py-2 text-sm text-content transition-colors hover:bg-surface-muted">Open everything that needs confirmation<ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
+          <Link href="/audit?tab=needs-you" onClick={() => setIsOpen(false)} className="flex items-center justify-center gap-1 rounded-md border border-border px-3 py-2 text-sm text-content transition-colors hover:bg-surface-muted">Open everything that needs you<ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
         </div>
       </Sheet>
     </div>

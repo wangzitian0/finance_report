@@ -7,6 +7,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { apiOperation } from "@/lib/api";
 import { createAppQueryClient } from "@/lib/queryClient";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), apiOperation: vi.fn() }));
 
 const CATEGORIES = [

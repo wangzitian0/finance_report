@@ -94,15 +94,8 @@ export interface paths {
   "/statements": _P<{ get: _O["list_statements_statements_get"]; post: _O["upload_statement_statements_post"] }>;
   "/statements/coverage": _P<{ get: _O["list_statement_coverage_statements_coverage_get"] }>;
   "/statements/evidence-lineage": _P<{ get: _O["get_evidence_lineage_statements_evidence_lineage_get"] }>;
-  "/statements/pending-review": _P<{ get: _O["list_pending_review_statements_pending_review_get"] }>;
-  "/statements/{statement_id}": _P<{ get: _O["get_statement_statements__statement_id__get"]; delete: _O["delete_statement_statements__statement_id__delete"] }>;
-  "/statements/{statement_id}/approvals": _P<{ post: _O["approve_statement_stage1_statements__statement_id__approvals_post"] }>;
-  "/statements/{statement_id}/conflict-resolutions": _P<{ post: _O["resolve_review_conflicts_statements__statement_id__conflict_resolutions_post"] }>;
-  "/statements/{statement_id}/conflicts": _P<{ get: _O["get_review_conflicts_statements__statement_id__conflicts_get"] }>;
+  "/statements/{statement_id}": _P<{ get: _O["get_statement_statements__statement_id__get"]; delete: _O["delete_statement_statements__statement_id__delete"]; patch: _O["update_statement_statements__statement_id__patch"] }>;
   "/statements/{statement_id}/document": _P<{ get: _O["get_statement_document_statements__statement_id__document_get"] }>;
-  "/statements/{statement_id}/rejections": _P<{ post: _O["reject_statement_stage1_statements__statement_id__rejections_post"] }>;
-  "/statements/{statement_id}/review": _P<{ get: _O["get_statement_for_review_statements__statement_id__review_get"] }>;
-  "/statements/{statement_id}/review-envelopes": _P<{ post: _O["confirm_statement_review_envelope_statements__statement_id__review_envelopes_post"] }>;
   "/statements/{statement_id}/runs": _P<{ get: _O["list_statement_runs_statements__statement_id__runs_get"]; post: _O["create_statement_run_statements__statement_id__runs_post"] }>;
   "/users/me/settings": _P<{ get: _O["get_current_user_settings_users_me_settings_get"]; patch: _O["patch_current_user_settings_users_me_settings_patch"] }>;
   "/users/me/settings/base-currency": _P<{ get: _O["get_base_currency_users_me_settings_base_currency_get"]; put: _O["update_base_currency_users_me_settings_base_currency_put"] }>;
@@ -316,21 +309,6 @@ export interface components {
       total_liabilities: string;
       unrealized_fx_gain_loss: string;
     };
-    BalanceValidationResult: {
-      calculated_closing: string;
-      closing_balance: string | null;
-      closing_delta: string;
-      closing_match: boolean;
-      cross_period_delta?: string | null;
-      cross_period_match?: boolean | null;
-      has_date_gap?: boolean | null;
-      opening_balance?: string | null;
-      opening_delta: string;
-      opening_match: boolean;
-      previous_closing_balance?: string | null;
-      previous_period_end?: string | null;
-      validated_at: string;
-    };
     BankStatementListItemResponse: {
       account_id: string | null;
       account_last4: string | null;
@@ -358,6 +336,7 @@ export interface components {
       account_last4: string | null;
       active_run_kind?: string | null;
       balance_validated: boolean | null;
+      balances?: _S["StatementCurrencyBalance"][];
       closing_balance: string | null;
       confidence_score: number | null;
       created_at: string;
@@ -412,35 +391,6 @@ export interface components {
     BookStatsResponse: {
       movements: number;
       to_confirm: number;
-    };
-    CaliberCheckpointBreakResponse: {
-      expected_delta?: string | null;
-      page_numbers?: number[];
-      reason: string;
-    };
-    CaliberObservationResponse: {
-      caliber: _S["ExtractionCaliber"];
-      closing_balance?: string | null;
-      content_digest: string;
-      created_at: string;
-      currency?: string | null;
-      discrepancy_reason?: string | null;
-      opening_balance?: string | null;
-      page_numbers?: number[];
-      period_end?: string | null;
-      period_start?: string | null;
-      run_id?: string | null;
-      transaction_count: number;
-    };
-    CaliberReconciliationResponse: {
-      agreed: boolean;
-      calibers_checked?: string[];
-      chain_break_index?: number | null;
-      checkpoint_breaks?: _S["CaliberCheckpointBreakResponse"][];
-      discrepancy_pages?: number[];
-      header_closing_match?: boolean | null;
-      header_vs_rows_meta_match?: boolean | null;
-      review_reasons?: string[];
     };
     CashFlowBridge: {
       cash_delta: string;
@@ -687,7 +637,6 @@ export interface components {
     };
     ExportFormat: "csv";
     ExportReportType: "balance-sheet" | "income-statement" | "cash-flow";
-    ExtractionCaliber: "header_summary" | "line_items" | "page_checkpoints" | "targeted_page" | "reconciled";
     FrameworkPolicyDecision: {
       accepted_value?: string | null;
       classification?: string | null;
@@ -1067,12 +1016,6 @@ export interface components {
       on: string;
       statement_id: string;
     };
-    OtherStatementMatchResponse: {
-      account_name: string;
-      matched_rows: number;
-      statement_id: string;
-      total_rows: number;
-    };
     PackageSnapshotExportFormat: "json" | "csv" | "zip";
     PayerListResponse: {
       items: _S["PayerResponse"][];
@@ -1432,7 +1375,7 @@ export interface components {
       threshold: string;
     };
     QualityActionItem: {
-      action_type: "UPLOAD_STATEMENT" | "REVIEW_STATEMENT" | "CATEGORIZE_TRANSACTIONS" | "RESOLVE_EQUATION" | "RESOLVE_FX_RATE";
+      action_type: "UPLOAD_STATEMENT" | "OPEN_FILE" | "CATEGORIZE_TRANSACTIONS" | "RESOLVE_EQUATION" | "RESOLVE_FX_RATE";
       action_url: string;
       description: string;
       id: string;
@@ -1492,43 +1435,6 @@ export interface components {
     ReportingStandardUpdate: {
       reporting_standard: _S["PersonalReportingFrameworkId"];
     };
-    ResolveConflictsRequest: {
-      expected_source_result_digest?: string | null;
-      note?: string | null;
-    };
-    ReviewConflictsResolveResponse: {
-      resolved: boolean;
-      resolved_at?: string | null;
-    };
-    ReviewConflictsResponse: {
-      other_statement_matches?: _S["OtherStatementMatchResponse"][];
-      resolved: boolean;
-    };
-    ReviewedStatementEnvelopeRequest: {
-      account_id: string;
-      closing_balance: number | string;
-      currency: string;
-      institution?: string | null;
-      opening_balance: number | string;
-      period_end: string;
-      period_start: string;
-      rationale: string;
-      source_result_digest: string;
-    };
-    ReviewedStatementEnvelopeResponse: {
-      account_id: string;
-      closing_balance: string;
-      created_at: string;
-      currency: string;
-      id: string;
-      institution?: string | null;
-      opening_balance: string;
-      period_end: string;
-      period_start: string;
-      rationale: string;
-      review_trace_record_id: string;
-      source_result_digest: string;
-    };
     RunActorKind: "user" | "ai" | "system";
     RunDiagnosticsSnapshot: {
       balance_gap?: string | null;
@@ -1554,57 +1460,16 @@ export interface components {
     SourceDocumentProperties: {
       [key: string]: unknown;
     };
-    Stage1ApprovalRequest: {
-      account_id?: string | null;
-      create_account_if_missing: boolean;
-      expected_source_result_digest?: string | null;
+    StatementAccountRequest: {
+      account_id: string;
     };
-    Stage1ApprovalResponse: {
-      account_id: string | null;
-      id: string;
-      status: _S["BankStatementStatus"];
-      validation_error: string | null;
-    };
-    Stage1Status: "pending_review" | "approved" | "rejected" | "edited";
-    StatementDecisionRequest: {
-      notes?: string | null;
+    StatementCurrencyBalance: {
+      closing_balance: string | null;
+      currency: string;
+      opening_balance: string | null;
+      rows_lead_to: string | null;
     };
     StatementIssueCode: "MISSING_INSTITUTION" | "MISSING_STATEMENT_CURRENCY" | "MISSING_TRANSACTION_CURRENCY" | "MISSING_PERIOD" | "MISSING_BALANCES" | "MISSING_POSITIONS" | "BALANCE_CHAIN_MISMATCH" | "MULTI_ACCOUNT_SUBSECTION" | "CLOSING_NOT_IN_SOURCE_TEXT" | "OPENING_NOT_IN_SOURCE_TEXT" | "ROWS_NOT_IN_TEXT" | "UNVERIFIABLE_TEXT_LAYER" | "ECONOMIC_DISPOSITION_REQUIRED" | "CUSTODY_ACCOUNT_REQUIRED" | "LEDGER_EMPTY_NO_DATA" | "CROSS_PERIOD_GAP_3198";
-    StatementReviewResponse: {
-      account_id: string | null;
-      account_last4: string | null;
-      active_run_kind?: string | null;
-      balance_validated: boolean | null;
-      balance_validation_result?: _S["BalanceValidationResult"] | null;
-      caliber_observations?: _S["CaliberObservationResponse"][];
-      caliber_reconciliation?: _S["CaliberReconciliationResponse"] | null;
-      closing_balance: string | null;
-      confidence_score: number | null;
-      created_at: string;
-      currency: string | null;
-      custody_account_type: "ASSET" | "LIABILITY";
-      file_path: string;
-      id: string;
-      institution: string | null;
-      issue_codes?: _S["StatementIssueCode"][];
-      manual_opening_balance?: string | null;
-      opening_balance: string | null;
-      original_filename: string;
-      period_end: string | null;
-      period_start: string | null;
-      quarantined_transactions?: _S["QuarantinedTransactionPreview"][];
-      reviewed_envelope?: _S["ReviewedStatementEnvelopeResponse"] | null;
-      source_envelope_reviewable: boolean;
-      source_missing_facts?: string[];
-      source_result_digest?: string | null;
-      stage1_reviewed_at?: string | null;
-      stage1_status?: _S["Stage1Status"] | null;
-      status: _S["BankStatementStatus"];
-      transactions?: _S["AtomicTransactionResponse"][];
-      updated_at: string;
-      user_id: string;
-      validation_error: string | null;
-    };
     StatementRunRecord: {
       actor_kind: _S["RunActorKind"];
       diagnostics?: _S["RunDiagnosticsSnapshot"] | null;
@@ -1734,7 +1599,7 @@ export interface components {
       summary: string;
       type: _S["WorkflowNextActionType"];
     };
-    WorkflowNextActionType: "upload" | "wait" | "review_required" | "resolve_blocker" | "open_report" | "none";
+    WorkflowNextActionType: "upload" | "wait" | "open_file" | "resolve_blocker" | "open_report" | "none";
     WorkflowPrimaryState: "empty" | "processing" | "needs_action" | "blocked" | "ready";
     WorkflowReportImpact: "none" | "processing" | "ready" | "blocked" | "stale";
     WorkflowReportReadinessResponse: {
@@ -2296,14 +2161,6 @@ export interface operations {
     requestBody?: never;
     responses: _R<_S["EvidenceLineageResponse"]>;
   };
-  list_pending_review_statements_pending_review_get: {
-    parameters: _QP<{
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["ListResponse_BankStatementListItemResponse_"]>;
-  };
   get_statement_statements__statement_id__get: {
     parameters: _PP<{
         statement_id: string;
@@ -2318,26 +2175,12 @@ export interface operations {
     requestBody?: never;
     responses: _R204;
   };
-  approve_statement_stage1_statements__statement_id__approvals_post: {
+  update_statement_statements__statement_id__patch: {
     parameters: _PP<{
         statement_id: string;
       }>;
-    requestBody?: _B<_S["Stage1ApprovalRequest"] | null>;
-    responses: _R<_S["Stage1ApprovalResponse"]>;
-  };
-  resolve_review_conflicts_statements__statement_id__conflict_resolutions_post: {
-    parameters: _PP<{
-        statement_id: string;
-      }>;
-    requestBody?: _B<_S["ResolveConflictsRequest"] | null>;
-    responses: _R<_S["ReviewConflictsResolveResponse"]>;
-  };
-  get_review_conflicts_statements__statement_id__conflicts_get: {
-    parameters: _PP<{
-        statement_id: string;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["ReviewConflictsResponse"]>;
+    requestBody: _B<_S["StatementAccountRequest"]>;
+    responses: _R<_S["BankStatementResponse"]>;
   };
   get_statement_document_statements__statement_id__document_get: {
     parameters: _PP<{
@@ -2364,27 +2207,6 @@ export interface operations {
       429: _E;
       500: _E;
     };
-  };
-  reject_statement_stage1_statements__statement_id__rejections_post: {
-    parameters: _PP<{
-        statement_id: string;
-      }>;
-    requestBody: _B<_S["StatementDecisionRequest"]>;
-    responses: _R<_S["BankStatementResponse"]>;
-  };
-  get_statement_for_review_statements__statement_id__review_get: {
-    parameters: _PP<{
-        statement_id: string;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["StatementReviewResponse"]>;
-  };
-  confirm_statement_review_envelope_statements__statement_id__review_envelopes_post: {
-    parameters: _PP<{
-        statement_id: string;
-      }>;
-    requestBody: _B<_S["ReviewedStatementEnvelopeRequest"]>;
-    responses: _R<_S["ReviewedStatementEnvelopeResponse"]>;
   };
   list_statement_runs_statements__statement_id__runs_get: {
     parameters: _PQP<{

@@ -106,17 +106,16 @@ describe("analytics track wrapper", () => {
     delete (window as { op?: unknown }).op;
   });
 
-  it("exposes a typed taxonomy of at least six named product events", () => {
+  it("exposes a typed taxonomy of at least five named product events", () => {
     const names = Object.values(ANALYTICS_EVENTS);
     expect(new Set(names).size).toBe(names.length);
-    expect(names.length).toBeGreaterThanOrEqual(6);
+    expect(names.length).toBeGreaterThanOrEqual(5);
     expect(names).toEqual(
       expect.arrayContaining([
         "signup",
         "upload_started",
         "upload_succeeded",
         "upload_failed",
-        "review_approved",
         "report_generated",
       ]),
     );

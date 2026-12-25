@@ -9,8 +9,6 @@
 export const GLOSSARY = {
     balanced: "Your books balance: assets equal liabilities plus equity.",
     drift: "Your books don't balance yet — assets don't equal liabilities plus equity. Usually a missing or miscategorised entry.",
-    needs_review:
-        "We parsed this statement, but its totals need a human check before it updates your reports.",
     transfers_in_transit:
         "Money moving between your own accounts where only one side of the transfer has arrived so far.",
 } as const;
