@@ -63,8 +63,6 @@ from src.extraction.base.shared_days import ListedRow, Listing
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType, Stage1Status, TransactionDirection
 from src.extraction.base.types import DocumentSource, ExtractedTransactionRow, RunHints
 from src.extraction.base.validation import (
-    HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD,
-    READING_PROVEN,
     UNVERIFIED_SOURCE_SCORE_CAP,
     AccountExtractionSlice,
     DuplicateCurrencyError,
@@ -186,6 +184,19 @@ def _format_failed_currencies(per_currency_result: dict[str, Any], prefix: str) 
         if not r.get("balance_valid")
     ]
     return f"{prefix}: {', '.join(failed)}" if failed else prefix
+
+
+def _say_open_currencies(per_currency_result: dict[str, Any]) -> str:
+    """One sentence for each currency of a bank file whose rows its printed balances do not explain."""
+    said = [
+        f"The {r['currency']} rows of this file lead to {r['expected_closing']}, but it prints {r['actual_closing']}. "
+        "The difference is in the income statement as Unexplained on statements."
+        if r.get("declared_balance")
+        else f"This file prints no full balance for {r['currency']}: those rows count without one."
+        for r in per_currency_result.get("per_currency", [])
+        if not r.get("balance_valid")
+    ]
+    return " ".join(said)[:500] or "Per-currency balance self-check failed"
 
 
 class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
@@ -667,6 +678,13 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 if source_fact_gaps
                 else None
             )
+            # A currency, a period and balances that a file does not print have their own sentence on the page.
+            unsaid = [gap for gap in source_fact_gaps if gap not in ("statement_currency", "period", "balances")]
+            to_say = (
+                f"Source is missing required facts: {', '.join(StatementExtractionResult.required_fact_labels(tuple(unsaid)))}"
+                if unsaid
+                else None
+            )
 
             source_verified: bool | None = None
             if file_type == "csv":
@@ -683,8 +701,8 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     source_review_reason = (
                         f"{source_review_reason}; {caliber_reason}" if source_review_reason else caliber_reason
                     )
-
-            effective_balance_valid = is_valid and (caliber_verdict.agreed if caliber_verdict is not None else True)
+                    if balance_evaluable:
+                        to_say = f"{to_say}; {caliber_reason}" if to_say else caliber_reason
             breakdown = compute_confidence_breakdown(
                 extracted,
                 {
@@ -702,57 +720,47 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             )
 
             confidence = breakdown.score
-            if is_position_snapshot:
-                # The verdict: the holdings add up, and the rows lead to a printed closing that is not their total.
-                reading_proven = (
-                    caliber_verdict is not None
-                    and caliber_verdict.agreed
-                    and within_doc_collapse == 0
-                    and not source_fact_gaps
-                )
-            else:
-                reading_proven = (
-                    effective_balance_valid
-                    and within_doc_collapse == 0
-                    and not csv_balance_missing
-                    and not source_fact_gaps
-                    and source_review_reason is None
-                    and confidence >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
-                )
-            # No row is approved without an account. A proven reading gets one when it posts.
-            status = (
-                BankStatementStatus.APPROVED
-                if reading_proven and account_id is not None
-                else BankStatementStatus.PARSED
-            )
+            # It is booked after this, by the run that follows.
+            status = BankStatementStatus.PARSED
 
             statement.balance_validated = (
                 None if (not balance_evaluable and per_currency_invalid_note is None) else is_valid
             )
 
-            if not transactions and not brokerage_positions and not reading_proven:
+            prints_balances = balance_evaluable or bool(statement.currency_balances)
+            if not transactions and not brokerage_positions and not prints_balances:
                 statement.validation_error = (
                     "Document appears to contain no transactions or holdings in recognizable format."
                 )
             elif per_currency_invalid_note is not None:
                 statement.validation_error = per_currency_invalid_note
             elif not is_valid and balance_evaluable:
-                statement.validation_error = balance_result["notes"]
-            elif source_review_reason is not None:
-                statement.validation_error = source_review_reason
-            elif csv_balance_missing:
-                statement.validation_error = "Source CSV does not declare opening and closing balances"
+                statement.validation_error = (
+                    f"The rows of this file lead to {balance_result['expected_closing']}, but it prints "
+                    f"{balance_result['actual_closing']}. The difference is in the income statement as "
+                    "Unexplained on statements."
+                )
+            elif not prints_balances and not is_position_snapshot:
+                statement.validation_error = "; ".join(
+                    filter(
+                        None,
+                        [
+                            "This file prints no opening and closing balance. Its account counts from its rows "
+                            "and from what you type.",
+                            to_say,
+                        ],
+                    )
+                )
+            elif to_say is not None:
+                statement.validation_error = to_say
 
             if notes:
                 statement.validation_error = "; ".join(filter(None, [statement.validation_error, *notes]))[:500]
 
             if within_doc_collapse > 0:
-                status = BankStatementStatus.PARSED
                 statement.balance_validated = False
                 confidence = min(confidence, UNVERIFIED_SOURCE_SCORE_CAP)
-                collapse_msg = (
-                    "Within-document duplicate row identity collision detected; human review required before approval."
-                )
+                collapse_msg = "Two rows of this file have the same identity."
                 statement.validation_error = (
                     f"{collapse_msg} ({statement.validation_error})" if statement.validation_error else collapse_msg
                 )
@@ -774,8 +782,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     )
                     record_financial_invariant_violation(kind="chain_break", institution_class=institution_class)
 
-            if status == BankStatementStatus.PARSED:
-                statement.stage1_status = Stage1Status.PENDING_REVIEW
+            statement.stage1_status = Stage1Status.PENDING_REVIEW
 
             try:
                 extraction_result = build_statement_extraction_result(
@@ -800,7 +807,6 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             result_metadata: dict[str, Any] = {
                 "is_brokerage": bool(is_brokerage_payload),
                 "result_id": str(extraction_result.result_id),
-                READING_PROVEN: reading_proven,
             }
             if caliber_verdict is not None:
                 result_metadata["caliber_reconciliation"] = caliber_verdict.to_metadata_dict()
@@ -1029,9 +1035,7 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 {"balances": bank_balances, "transactions": extracted.get("transactions", [])}
             )
             if not bank_per_currency["balance_valid"]:
-                per_currency_invalid_note = _format_failed_currencies(
-                    bank_per_currency, "Per-currency balance self-check failed"
-                )
+                per_currency_invalid_note = _say_open_currencies(bank_per_currency)
                 record_financial_invariant_violation(kind="per_currency_balance", institution_class=institution_class)
             currency_balances_value = bank_balances
         return bank_balances, currency_balances_value, per_currency_invalid_note
@@ -1643,12 +1647,19 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             hints_block=hints_block,
         )
         messages = [{"role": "user", "content": [{"type": "text", "text": targeted_prompt}, *rendered]}]
-        targeted_part = await call_fn(
-            messages,
-            batch_index=99,
-            pages=len(render_pages),
-            escalate=(_RETRY_ESCALATE_CV.get() or bool(valid_forced)),
-        )
+        try:
+            targeted_part = await call_fn(
+                messages,
+                batch_index=99,
+                pages=len(render_pages),
+                escalate=(_RETRY_ESCALATE_CV.get() or bool(valid_forced)),
+            )
+        except ModelCallFailed as exc:
+            if exc.retryable:
+                raise
+            # The provider refuses this second look. The first reading is complete, and it stands.
+            logger.warning("statement.extraction.targeted_refused", kind=exc.kind.value)
+            return rows_obs.payload, verdict
         targeted_obs = CaliberObservation(
             caliber=ExtractionCaliber.TARGETED_PAGE,
             payload=targeted_part,

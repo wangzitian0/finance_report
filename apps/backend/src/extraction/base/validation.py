@@ -15,8 +15,6 @@ from src.audit.money.adopt import balance_check
 from src.extraction.base.normalization_engine import sanitize_account_last4
 
 HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD = 85
-#: In the metadata of a statement: its rows add up to the balances that the file prints, and no fact is in doubt.
-READING_PROVEN = "reading_proven"
 IN_DIRECTION_ALIASES = {"IN", "CREDIT", "CR", "DEPOSIT", "INFLOW"}
 OUT_DIRECTION_ALIASES = {"OUT", "DEBIT", "DR", "WITHDRAWAL", "WITHDRAW", "OUTFLOW", "PAYMENT"}
 BROKERAGE_MIN_PLAUSIBLE_TXNS = 2
@@ -262,7 +260,8 @@ def _currency_buckets(extracted: dict[str, Any]) -> list[dict[str, Any]]:
             opening = _safe_parse_decimal(entry.get("opening"))
             closing = _safe_parse_decimal(entry.get("closing"))
             if opening is None or closing is None:
-                raise ValueError("Printed opening and closing balances are required")
+                # A currency without both figures has no balance to check. The others keep theirs.
+                continue
             buckets.append(
                 {
                     "currency": currency,
@@ -335,11 +334,12 @@ def validate_balance_per_currency(
 
 
 def bank_currency_balances(extracted: dict[str, Any]) -> list[dict[str, str]] | None:
-    """Return printed per-currency bank balances when spanning >= 2 currencies, else None."""
+    """Return the complete per-currency balances of a bank file that lists >= 2 currencies, else None."""
     if not isinstance(extracted, dict) or not extracted.get("balances"):
         return None
     buckets = _currency_buckets(extracted)
-    if len({bucket["currency"] for bucket in buckets}) < 2:
+    listed = {(entry.get("currency") or "*").strip().upper() for entry in extracted["balances"]}
+    if len(listed) < 2 or not buckets:
         return None
     return [
         {"currency": bucket["currency"], "opening": str(bucket["opening"]), "closing": str(bucket["closing"])}

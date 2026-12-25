@@ -20,10 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.audit import TraceEmitter
 from src.config import settings
 from src.extraction.base.issue_codes import build_redacted_diagnostics, classify_run_failure_code
-from src.extraction.base.validation import READING_PROVEN, AccountExtractionSlice
+from src.extraction.base.validation import AccountExtractionSlice
 from src.extraction.base.result import (
     SCHEMA_VERSION,
-    StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
 )
@@ -57,19 +56,17 @@ from src.extraction.extension.reviewed_statement_envelope import (
     persist_statement_extraction_result,
 )
 from src.extraction.extension.service import (
-    HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD,
     ExtractionError,
     ExtractionService,
 )
 from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError, parsing_heartbeat
 from src.extraction.extension.statement_classification_run import (
-    AUTO_APPROVE_CANDIDATE,
     execute_classify_run,
     judge_new_payers,
 )
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
-    is_high_confidence_auto_approve_candidate,
+    holds_something,
 )
 from src.extraction.extension.statement_runs import (
     StaleRun,
@@ -699,19 +696,8 @@ async def _materialize_non_split_results(
             target.currency = res.statement_currency
 
         is_brokerage = res.source_type is StatementSourceType.BROKERAGE
-        is_position_snapshot = is_brokerage and res.evidence_type is StatementEvidenceType.POSITION_SNAPSHOT
-        reading_proven = (
-            not is_position_snapshot
-            and res.balance_validated is True
-            and not res.review_reasons
-            and not res.missing_required_facts
-            and target.confidence_score >= HIGH_CONFIDENCE_AUTO_APPROVE_THRESHOLD
-        )
-        if reading_proven and target.account_id is not None:
-            target.status = BankStatementStatus.APPROVED
-        else:
-            target.status = BankStatementStatus.PARSED
-            target.stage1_status = Stage1Status.PENDING_REVIEW
+        target.status = BankStatementStatus.PARSED
+        target.stage1_status = Stage1Status.PENDING_REVIEW
 
         extracted_rows = [
             ExtractedTransactionRow(
@@ -740,17 +726,10 @@ async def _materialize_non_split_results(
             extraction_metadata={
                 "is_brokerage": is_brokerage,
                 "result_id": str(res.result_id),
-                READING_PROVEN: reading_proven,
             },
             envelope_only=False,
             new_result_payload=res.to_payload(),
         )
-
-
-def _books_itself(statement: StatementSummary) -> bool:
-    """A proven reading needs no click. The statement that a person rejected is read again and waits for the person."""
-    rejected = statement.stage1_status is Stage1Status.REJECTED and statement.stage1_reviewed_at is not None
-    return is_high_confidence_auto_approve_candidate(statement) and not rejected
 
 
 async def _persist_statement_ingestion_phase(
@@ -784,6 +763,7 @@ async def _persist_statement_ingestion_phase(
                 statement_id=statement_id, status=StatementIngestionStatus.STATEMENT_NOT_FOUND
             )
 
+        in_the_books = statement.status is BankStatementStatus.APPROVED
         try:
             if slices is not None:
                 extraction_results = list(
@@ -810,6 +790,8 @@ async def _persist_statement_ingestion_phase(
                     results=extraction_results,
                 )
             extraction_result = extraction_results[0]
+            if in_the_books and not holds_something(extraction_result):
+                raise ExtractionError("The new reading holds no row, no balance and no holding.")
         except StaleRun:
             await session.rollback()
             logger.warning(
@@ -948,11 +930,7 @@ async def _persist_statement_ingestion_phase(
                 },
             }
 
-            candidate = _books_itself(statement)
-            if is_high_confidence_auto_approve_candidate(statement):
-                statement.status = BankStatementStatus.PARSED
-                statement.stage1_status = Stage1Status.PENDING_REVIEW
-            primary_summary: dict[str, Any] = {AUTO_APPROVE_CANDIDATE: candidate}
+            primary_summary: dict[str, Any] = {}
             caliber_verdict = getattr(service_instance, "last_caliber_verdict", None)
             if caliber_verdict is not None:
                 primary_summary["caliber_reconciliation"] = caliber_verdict.to_metadata_dict()
@@ -1039,10 +1017,6 @@ async def _persist_statement_ingestion_phase(
                             "prompt_template_version": PARSING_PROMPT_TEMPLATE_VERSION,
                         },
                     }
-                    sib_candidate = _books_itself(sibling)
-                    if is_high_confidence_auto_approve_candidate(sibling):
-                        sibling.status = BankStatementStatus.PARSED
-                        sibling.stage1_status = Stage1Status.PENDING_REVIEW
                     sib_extract_run = await create_run(
                         session,
                         statement_id=sibling.id,
@@ -1054,7 +1028,7 @@ async def _persist_statement_ingestion_phase(
                         parent_run_id=job.run_id,
                     )
                     await claim_run(session, sib_extract_run.id)
-                    sib_summary: dict[str, Any] = {AUTO_APPROVE_CANDIDATE: sib_candidate}
+                    sib_summary: dict[str, Any] = {}
                     sib_diag = _service_diagnostics(service_instance, slice_index=1 + sib_idx)
                     if sib_diag is not None:
                         sib_summary["diagnostics"] = sib_diag
