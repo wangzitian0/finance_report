@@ -13,8 +13,11 @@ from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.extraction.base.shared_days import ListedRow, Listing
 from src.extraction.base.source_vocabulary import BankStatementStatus
+from src.extraction.extension.custody_binding import custody_account_type_for_statement
 from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.source_row import SourceRow
 from src.extraction.orm.statement_run import RunKind, RunState, StatementRun
@@ -56,6 +59,55 @@ class PrintedBalance:
     end: date
     opening: Decimal
     closing: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class StatementFile:
+    """What is needed to say which own account a statement is of."""
+
+    statement: StatementSummary
+    # Bank or card, as the file itself shows it.
+    account_type: AccountType
+    # What it shows in its own currency. None: it prints no balances or no dates.
+    listing: Listing | None
+
+
+async def read_statement_files(db: AsyncSession, user_id: UUID) -> list[StatementFile]:
+    """The bank and card statements that name their bank and currency, approved or not."""
+    await _keep_rows(db, user_id)
+    found = (
+        await db.execute(
+            select(StatementSummary, UploadedDocument.original_filename)
+            .outerjoin(UploadedDocument, UploadedDocument.id == StatementSummary.uploaded_document_id)
+            .where(StatementSummary.user_id == user_id, StatementSummary.status.in_(READ))
+        )
+    ).all()
+    results = [statement.current_extraction_result_id for statement, _ in found]
+    rows: dict[tuple[UUID, str], list[ListedRow]] = defaultdict(list)
+    for row in await db.scalars(select(SourceRow).where(SourceRow.result_id.in_(results), SourceRow.amount > 0)):
+        amount = row.amount if row.money_in else -row.amount
+        rows[(row.statement_id, row.currency)].append(ListedRow(row.id, row.on, amount))
+    files = []
+    for statement, name in found:
+        if not (statement.institution or "").strip() or not statement.currency:
+            continue
+        balances = {currency: (opening, closing) for currency, opening, closing in _balances(statement)}
+        opening, closing = balances.get(statement.currency, (None, None))
+        start, end = statement.period_start, statement.period_end
+        listing = (
+            None
+            if None in (opening, closing, start, end)
+            else Listing(statement.id, start, end, opening, closing, tuple(rows[(statement.id, statement.currency)]))
+        )
+        kind = custody_account_type_for_statement(
+            institution=statement.institution,
+            filename=name,
+            opening_balance=opening,
+            closing_balance=closing,
+            listing=listing,
+        )
+        files.append(StatementFile(statement, kind, listing))
+    return files
 
 
 async def _keep_rows(db: AsyncSession, user_id: UUID) -> None:

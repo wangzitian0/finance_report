@@ -313,11 +313,15 @@ from src.extraction.extension.statement_validation import (
 )
 from src.extraction.extension.source_rows import (
     PrintedBalance,
+    StatementFile,
     StatementRow,
     is_reading_statements,
     list_source_rows,
+    read_statement_files,
     read_statement_rows,
 )
+from src.extraction.base.account_of_history import is_another, listing_goes_on
+from src.extraction.base.shared_days import Listing
 from src.extraction.extension.source_document_links import (
     list_atomic_txn_source_document_ids,
     list_atomic_txn_source_document_ids_batch,
@@ -388,7 +392,12 @@ __all__ = [
     "JSON_MAX_TOKENS",
     "ParseJob",
     "PrintedBalance",
+    "Listing",
+    "StatementFile",
     "StatementRow",
+    "is_another",
+    "listing_goes_on",
+    "read_statement_files",
     "is_reading_statements",
     "list_source_rows",
     "read_statement_rows",

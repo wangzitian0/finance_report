@@ -13,6 +13,8 @@ from src.book.extension import payers
 from src.config import settings
 from src.pricing.orm.market_data import FxRate
 from tests.integration.test_core_journeys_books import _flows
+from tests.integration.test_files_without_an_account_number import FILES as FILES_OF_TWO_ACCOUNTS
+from tests.integration.test_files_without_an_account_number import MIXED, _assert_two_accounts, _file
 from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _upload
 
 pytestmark = [pytest.mark.integration, pytest.mark.uc("UC-11")]
@@ -219,3 +221,27 @@ async def test_the_books_follow_a_new_base_currency(client: AsyncClient, db, ask
     changed = await client.put("/users/me/settings/base-currency", json={"base_currency": "USD"})
     assert changed.status_code == 200, changed.text
     assert await _flows(client) == _money("400.00", "120.00", "280.00")
+
+
+async def test_a_later_file_corrects_the_account_of_an_earlier_one(client: AsyncClient, asked: list[str]) -> None:
+    """Two accounts of one bank, no file prints a number, and each one is in the books before the next one comes."""
+    for number in MIXED:
+        account, month = FILES_OF_TWO_ACCOUNTS[number]
+        await _upload(client, f"{account}-{month}.csv", _file(account, month), "DBS")
+
+    await _assert_two_accounts(client)
+
+
+async def test_a_file_stays_in_the_account_that_a_person_chose(client: AsyncClient, asked: list[str]) -> None:
+    """March goes on with February, but a person put it into another account."""
+    chosen = await _account(client, "Joint", "ASSET")
+    await _upload(client, "march.csv", _file("current", 2), "DBS", account_id=chosen)
+    for month in (0, 1):
+        await _upload(client, f"{month}.csv", _file("current", month), "DBS")
+
+    statements = (await _get(client, "/statements"))["items"]
+    assert [of["account_id"] == chosen for of in sorted(statements, key=lambda of: of["period_start"])] == [
+        True,
+        True,
+        True,
+    ]

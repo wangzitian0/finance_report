@@ -15,7 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import SqlTraceRecordRepository, TraceDecisionPolicyRegistry, TraceEmitter
-from src.book import ask_payers, rebuild
+from src.book import ask_payers, rebuild, settle_accounts
 from src.config import settings
 from src.database import async_session_maker, create_session_maker_from_db
 from src.extraction import (
@@ -146,6 +146,7 @@ def compose_statement_posting_dependencies(
         settle_transfers=lambda db, uid, base: settle_transfers_of_book(db, uid, base_currency=base),
         rebuild_book=rebuild if settings.book_from_rows else None,
         ask_payers=ask_payers if settings.book_from_rows else None,
+        settle_accounts=settle_accounts if settings.book_from_rows else None,
     )
 
 

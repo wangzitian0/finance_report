@@ -245,14 +245,16 @@ async def approve_statement_stage1(
             "Approve must name the extraction result that you reviewed. Send expected_source_result_digest."
         )
     preloaded_account: Any | None = None
+    dependencies = _pkg.compose_statement_posting_dependencies()
     if request and request.account_id is not None:
-        await _pkg.assign_statement_account(db, statement, request.account_id)
+        await _pkg.assign_statement_account(db, statement, request.account_id, by_person=True)
         preloaded_account = await _pkg.resolve_statement_posting_account(db, statement, user_id)
     elif request and request.create_account_if_missing and not statement.account_id:
-        preloaded_account = await _pkg.create_statement_account_from_confirmation(db, statement, user_id)
+        preloaded_account = await _pkg.create_statement_account_from_confirmation(
+            db, statement, user_id, settle_accounts=dependencies.settle_accounts
+        )
     elif not statement.account_id:
         preloaded_account = await _pkg.resolve_statement_posting_account(db, statement, user_id)
-    dependencies = _pkg.compose_statement_posting_dependencies()
     outcome = await _pkg.approve_statement_workflow(
         db,
         statement_id,

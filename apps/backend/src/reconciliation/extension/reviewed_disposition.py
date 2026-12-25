@@ -140,7 +140,7 @@ async def ensure_statement_cash_account(
         account_type=await custody_account_type_of(db, statement),
         description=f"Created from reviewed disposition on statement {statement.id}",
     )
-    await assign_statement_account(db, statement, bank_account.id)
+    await assign_statement_account(db, statement, bank_account.id, by_person=False)
     return bank_account
 
 

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.book.base.categories import CATEGORIES, Category
 from src.book.base.postings import Book, Entry, Line, Side, without_hand_entries
 from src.book.base.resolution import LATEST, Event, events_of, judge, pair_transfers
+from src.book.extension.accounts import settle_accounts
 from src.book.orm.tables import Judgement, Resolution
 from src.extraction import read_statement_rows
 from src.identity import get_effective_base_currency
@@ -145,6 +146,7 @@ async def rebuild(db: AsyncSession, user_id: UUID) -> None:
     """Make the entries of the user follow from the rows of the approved statements. The caller commits."""
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"book:{user_id}", 0))))
     await db.flush()
+    await settle_accounts(db, user_id)
     rows, printed = await read_statement_rows(db, user_id)
     events = events_of(rows)
     hand = await lines_by_hand(db, user_id, {balance.account_id for balance in printed})
