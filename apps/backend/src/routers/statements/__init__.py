@@ -81,7 +81,12 @@ _ALLOWED_EXTENSIONS = {"pdf", "csv", "png", "jpg", "jpeg"}
 # A user can run the extraction again, or reject, from these statuses. A retired or uploaded statement has no parse
 # to run again.
 _RERUN_STATUSES = frozenset(
-    {BankStatementStatus.PARSED, BankStatementStatus.APPROVED, BankStatementStatus.REJECTED, BankStatementStatus.PARSING}
+    {
+        BankStatementStatus.PARSED,
+        BankStatementStatus.APPROVED,
+        BankStatementStatus.REJECTED,
+        BankStatementStatus.PARSING,
+    }
 )
 logger = get_logger(__name__)
 

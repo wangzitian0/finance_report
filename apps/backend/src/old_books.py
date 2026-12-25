@@ -16,7 +16,13 @@ from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
 from src.book import BookRow, Category, lock_book, payer, read_book_rows, say
 from src.book.orm.tables import Resolution
 from src.composition import compose_statement_posting_dependencies, rebuild_books
-from src.extraction import BankStatementStatus, TransactionDirection, judge_new_payers, read_statement_rows
+from src.extraction import (
+    BankStatementStatus,
+    TransactionDirection,
+    book_read_statement,
+    judge_new_payers,
+    read_statement_rows,
+)
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import get_effective_base_currency
@@ -156,3 +162,27 @@ async def convert_old_books(session_maker: async_sessionmaker[AsyncSession]) -> 
         except Exception:
             # The old entries of this user stand, and the next start tries again.
             logger.exception("old_books.not_converted", user_id=str(user_id))
+    await _book_waiting_files(session_maker)
+
+
+async def _book_waiting_files(session_maker: async_sessionmaker[AsyncSession]) -> None:
+    """A file that waited for an approval goes into the books without anybody touching it."""
+    async with session_maker() as db:
+        waiting = (
+            await db.execute(
+                select(StatementSummary.id, StatementSummary.user_id)
+                .where(StatementSummary.status == BankStatementStatus.PARSED)
+                .order_by(StatementSummary.created_at)
+            )
+        ).all()
+    dependencies = compose_statement_posting_dependencies()
+    for statement_id, user_id in waiting:
+        try:
+            async with session_maker() as db:
+                await book_read_statement(db, statement_id, user_id, dependencies=dependencies)
+                await db.commit()
+        except Exception:
+            # It stays as it is, and the next start tries again.
+            logger.exception("old_books.not_booked", statement_id=str(statement_id))
+    for user_id in {user_id for _, user_id in waiting}:
+        await judge_new_payers(session_maker, user_id, dependencies)

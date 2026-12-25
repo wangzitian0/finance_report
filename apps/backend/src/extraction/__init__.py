@@ -184,6 +184,7 @@ from src.extraction.extension.shared_days import statements_of_one_history
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     assign_statement_account,
+    book_read_statement,
     create_statement_account_from_confirmation,
     create_uploading_statement,
     resolve_statement_base_currency,
@@ -369,6 +370,7 @@ __all__ = [
     "active_run_kinds",
     "approve_statement_workflow",
     "assign_statement_account",
+    "book_read_statement",
     "claim_run",
     "classification_enabled",
     "read_account_institutions",

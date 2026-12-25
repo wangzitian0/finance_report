@@ -691,9 +691,9 @@ def _raise_if_approved_envelope_incomplete(statement: StatementSummary) -> None:
         raise ValidationFailedError("Statement period is invalid. Confirm the source date range before posting.")
 
 
-# PARSED is the status that waits for a review. APPROVED passes too: the auto-approve sets it as the candidate mark
-# before it posts (`auto_approve_parsed_candidate`), and a repeated approve posts nothing new. Any other status, such
-# as the PARSING of a rerun, must not be approved: its entries would disagree with the statement.
+# PARSED is a file that is read and not in the books yet. APPROVED passes too: a repeated approve posts nothing new.
+# Any other status, such as the PARSING of a rerun, must not be approved: its entries would disagree with the
+# statement.
 _APPROVABLE_STATUSES = frozenset({BankStatementStatus.PARSED, BankStatementStatus.APPROVED})
 
 
