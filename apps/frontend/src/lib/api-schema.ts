@@ -5,7 +5,7 @@
  * (`apps/frontend/openapi.json`, staleness-gated by
  * `python -m common.platform.generate_openapi_spec --check`). This module re-exports its schema
  * objects under ergonomic aliases so call sites can type requests/responses
- * against the generated contract — e.g. `apiOperation(...)` + `Schemas["ReconciliationMatchBatchResponse"]`
+ * against the generated contract — e.g. `apiOperation(...)` + `Schemas["BookRowResponse"]`
  * — giving compile-time FE↔BE drift detection instead of hand-written shapes.
  *
  * Migrate high-traffic modules to these aliases incrementally; do not edit
