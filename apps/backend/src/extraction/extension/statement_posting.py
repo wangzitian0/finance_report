@@ -736,7 +736,10 @@ async def reconcile_account_statement_chain(
         if secondary_stmt.id not in seen_ids:
             approved_rows.append(secondary_stmt)
             seen_ids.add(secondary_stmt.id)
-    approved_rows.sort(key=StatementSummary.chain_sort_key)
+    # A file that states no opening balance, as a broker's list of holdings can be, anchors nothing.
+    approved_rows = sorted(
+        (row for row in approved_rows if row.effective_opening_balance() is not None), key=StatementSummary.chain_sort_key
+    )
 
     resolved_base_currency = await resolve_statement_base_currency(
         db, user_id, base_currency=base_currency, dependencies=dependencies

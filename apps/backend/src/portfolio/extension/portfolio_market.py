@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import Currency, Money, to_money
-from src.audit.quantity import Quantity, Unit
+from src.audit.quantity import Unit
 from src.audit.unit_price import UnitPrice
 from src.ledger import (
     NON_CASH_ASSET_CODES,
@@ -104,9 +104,8 @@ async def portfolio_basis_for_positions(
 ) -> dict[UUID, dict[str, Any]]:
     """Value the held ``positions`` on ``eval_date`` and total them by broker account.
 
-    A securities account has nothing but holdings booked on it, and its value takes the place of that balance. An
-    account with a list of a file states what is held on the date of the list: it is worth the list, plus what
-    was traded since, which the books hold at cost.
+    A securities account whose holdings all come from the lists of files is worth its list, plus what was traded
+    since, which the books hold at cost. Every other account replaces only what was paid for its holdings.
     """
     if not positions:
         return {}
@@ -126,9 +125,11 @@ async def portfolio_basis_for_positions(
         for account_id, account in account_by_id.items()
         if (account.code or "").strip().upper() in NON_CASH_ASSET_CODES
     }
+    # An account that also has a typed trade, or a holding that no list states, is not only its lists.
+    typed = {i.position.account_id for i in resolved_facts if i.snapshot is None or i.recorded_summary is not None}
     listed_on: dict[UUID, date] = {}
     for item in resolved_facts:
-        if item.snapshot is not None and item.position.account_id in securities:
+        if item.snapshot is not None and item.position.account_id in securities - typed:
             day = item.snapshot.snapshot_date
             listed_on[item.position.account_id] = max(day, listed_on.get(item.position.account_id, day))
     unvalued: set[UUID] = set()
@@ -150,13 +151,7 @@ async def portfolio_basis_for_positions(
     for item in resolved_facts:
         position = item.position
         account = account_by_id.get(position.account_id)
-        quantity = item.quantity
-        if position.account_id in listed_on:
-            # A trade after the list is on the account at cost. Only the listed quantity is valued.
-            if item.snapshot is None:
-                continue
-            quantity = Quantity(item.snapshot.quantity, Unit.of(_PORTFOLIO_QUANTITY_UNIT)).quantize()
-        if account is None or quantity.is_zero():
+        if account is None or item.quantity.is_zero():
             continue
         source_currency = position.currency.upper()
         try:
@@ -199,7 +194,7 @@ async def portfolio_basis_for_positions(
             )
             continue
 
-        position_quantity = quantity
+        position_quantity = item.quantity
         market_value = (
             UnitPrice(
                 latest_price,
@@ -251,10 +246,7 @@ async def portfolio_basis_for_positions(
         # A list that holds nothing more is worth 0, and still takes the place of the balance.
         total_of(account_by_id[account_id])
     booked = await account_balances_up_to(db, user_id, listed_on)
-    for account_id in (securities & basis_by_account.keys()) - unvalued:
-        if account_id not in listed_on:
-            basis_by_account[account_id]["securities_only"] = True
-            continue
+    for account_id in listed_on.keys() - unvalued:
         total = Decimal("0")
         for currency, amount in booked.get(account_id, {}).items():
             money = Money(amount, Currency.of(currency))
@@ -321,8 +313,6 @@ def portfolio_market_adjustment_lines_from_basis(
         cost_basis = Decimal(str(basis["cost_basis"]))
         if "booked_on_list_date" in basis:
             replaced = basis["booked_on_list_date"]
-        elif basis.get("securities_only"):
-            replaced = ledger_value
         else:
             # An account that holds cash too: only what was paid for the holdings is replaced (#3400).
             replaced = min(max(ledger_value, Decimal("0")), cost_basis)
