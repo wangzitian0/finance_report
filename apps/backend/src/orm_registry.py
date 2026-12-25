@@ -28,6 +28,7 @@ from __future__ import annotations
 # other domain's ORM all moved out of the former src/models/).
 import src.advisor
 import src.audit
+import src.book
 import src.counter
 import src.extraction
 import src.identity
@@ -48,6 +49,7 @@ for _pkg in (
     src.pricing,
     src.extraction,
     src.reconciliation,
+    src.book,
     src.portfolio,
     src.reporting,
     src.advisor,

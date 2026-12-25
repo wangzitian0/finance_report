@@ -114,6 +114,7 @@ _SOURCE_TYPE_TIERS: dict[str, ConfidenceTier] = {
     "bank_statement": "LOW",
     "system": "LOW",
     "fx_revaluation": "LOW",
+    "book": "HIGH",
 }
 
 

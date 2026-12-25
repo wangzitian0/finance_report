@@ -30,6 +30,8 @@ class JournalEntrySourceType(str, enum.Enum):
     # emits it. ``normalize_source_type`` rejects it with ValueError.
     SYSTEM = "system"
     FX_REVALUATION = "fx_revaluation"
+    # Worked out from the rows of the statements. Replaced as a whole, so never edited or voided.
+    BOOK = "book"
 
 
 class SourceTypedEntry(Protocol):

@@ -418,7 +418,8 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
-        IF OLD.status::text IN ('posted', 'reconciled', 'void') THEN
+        -- An entry of the book follows from the statement rows. The rows are what never changes.
+        IF OLD.source_type::text <> 'book' AND OLD.status::text IN ('posted', 'reconciled', 'void') THEN
             RAISE EXCEPTION 'cannot delete immutable journal entry % with status %', OLD.id, OLD.status
                 USING ERRCODE = '23514', CONSTRAINT = 'ck_journal_entries_immutable_delete';
         END IF;

@@ -134,6 +134,8 @@ def _server_environment(database_url: str, model_url: str) -> dict[str, str]:
         "API_RATE_LIMIT_REQUESTS": "1000000",
         "REGISTER_RATE_LIMIT_REQUESTS": "10000",
         "NO_PROXY": "127.0.0.1,localhost",
+        # Which way the entries are made, until only one is left.
+        "BOOK_FROM_ROWS": os.environ.get("BOOK_FROM_ROWS", "false"),
     }
 
 

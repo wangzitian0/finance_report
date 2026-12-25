@@ -85,6 +85,16 @@ _FAILURES = {
 }
 
 
+async def judge_new_payers(
+    session_maker: async_sessionmaker[AsyncSession], user_id: UUID, dependencies: StatementPostingDependencies
+) -> None:
+    """Ask what the payers are that nobody judged yet, and work the books out again with the answers."""
+    if await dependencies.ask_payers(session_maker, user_id):
+        async with session_maker() as session:
+            await dependencies.rebuild_book(session, user_id)
+            await session.commit()
+
+
 async def execute_classify_run(
     session_maker: async_sessionmaker[AsyncSession],
     *,
@@ -119,6 +129,12 @@ async def execute_classify_run(
 
     posted = 0
     phase_deadline_at = time.monotonic() + deadline_seconds
+    if posting_dependencies.rebuild_book is not None:
+        await judge_new_payers(session_maker, user_id, posting_dependencies)
+        if candidate:
+            return await _approve_and_finish(session_maker, run_id, statement_id, user_id, {}, posting_dependencies)
+        await _finish(session_maker, run_id, {})
+        return 0
     try:
         hints = RunHints.model_validate(run.hints)  # after the claim committed; the run row is immutable
 

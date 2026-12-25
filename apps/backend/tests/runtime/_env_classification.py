@@ -22,7 +22,7 @@ NON_DEPENDENCY_ENV_FIELDS: dict[str, str] = {
         (
             "feature",
             "enable_ai_reconciliation enable_ai_classification auto_accept_ai_suggestions "
-            "market_data_lazy_fetch_enabled statement_disposition_mode",
+            "market_data_lazy_fetch_enabled statement_disposition_mode book_from_rows",
         ),
         (
             "tuning",

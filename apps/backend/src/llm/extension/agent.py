@@ -74,6 +74,7 @@ class CallSite(StrEnum):
     CLASSIFICATION_PROPOSE = "extraction.classification"
     CSV_COLUMN_MAPPING = "extraction.csv_mapping"
     ACCOUNT_NATURE = "ledger.account_nature"
+    BOOK_PAYERS = "book.payers"
 
 
 def _file_part(part: Mapping[str, Any]) -> BinaryContent:
