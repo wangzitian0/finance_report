@@ -231,8 +231,8 @@ async def test_compute_personal_data_quality_ledger_entries_without_statements_i
             ),
             73,
             Decimal("4"),
-            "reconcile_unmatched_transactions",
-            "/reconciliation?tab=unmatched",
+            "confirm_transactions",
+            "/audit",
             None,
         ),
         (

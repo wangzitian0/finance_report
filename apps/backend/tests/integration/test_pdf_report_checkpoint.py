@@ -18,6 +18,7 @@ from moto import mock_aws
 from pydantic_ai import BinaryContent, ImageUrl
 from sqlalchemy import select
 
+from src.audit import JournalEntrySourceType
 from src.audit.orm.trace_record import TraceRecordRow
 from src.config import settings
 from src.extraction import wait_for_parse_tasks
@@ -26,6 +27,7 @@ from src.reconciliation.extension import transaction_classification
 from src.reconciliation.extension.transaction_classification import CategoryProposal
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
+from src.extraction.orm.source_row import SourceRow
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity import create_access_token
 from src.ledger.orm.journal import JournalEntry
@@ -71,11 +73,12 @@ async def test_pdf_checkpoint_source_lineage_and_reports(uploaded_pdf: PdfCheckp
         .scalars()
         .all()
     )
+    lines_of_the_file = set(await db.scalars(select(SourceRow.id).where(SourceRow.statement_id == statement_id)))
     posted = (
         (
             await db.execute(
                 select(JournalEntry).where(
-                    JournalEntry.user_id == user_id, JournalEntry.source_id.in_([r.id for r in rows])
+                    JournalEntry.user_id == user_id, JournalEntry.source_id.in_(lines_of_the_file)
                 )
             )
         )
@@ -93,9 +96,8 @@ async def test_pdf_checkpoint_source_lineage_and_reports(uploaded_pdf: PdfCheckp
         {r.currency for r in rows},
         {(r.description, r.amount, r.direction.value) for r in rows},
     ) == ({user_id}, {"SGD"}, {("Salary", Decimal("500"), "IN"), ("Grocery purchase", Decimal("100"), "OUT")})
-    assert {e.source_id for e in posted} == {r.id for r in rows} and all(
-        e.decision_anchor_id is not None for e in posted
-    )
+    assert (len(lines_of_the_file), sorted(e.source_id for e in posted)) == (2, sorted(lines_of_the_file))
+    assert {e.source_type for e in posted} == {JournalEntrySourceType.BOOK}
     assert (
         await client.post("/statements", files={"file": ("renamed.pdf", content, "application/pdf")})
     ).status_code == 409
@@ -124,11 +126,8 @@ async def test_pdf_checkpoint_source_lineage_and_reports(uploaded_pdf: PdfCheckp
         }
         if (journal := await db.get(JournalEntry, UUID(line["journal_entry_id"]))).source_id:
             reached.add(journal.source_id)
-    assert (
-        reached
-        == set((await db.scalars(select(AtomicTransaction.id).where(AtomicTransaction.user_id == user_id))).all())
-        and len(reached) == 2
-    )
+    # Both rows, and the statement itself for the balance that it prints before them.
+    assert reached == lines_of_the_file | {statement_id}
 
     other = await UserFactory.create_async(db, email="other-checkpoint@example.invalid")
     await db.commit()

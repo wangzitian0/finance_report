@@ -133,7 +133,10 @@ async def execute_classify_run(
     posted = 0
     phase_deadline_at = time.monotonic() + deadline_seconds
     if posting_dependencies.rebuild_book is not None:
-        await judge_new_payers(session_maker, user_id, posting_dependencies)
+        try:
+            await asyncio.wait_for(judge_new_payers(session_maker, user_id, posting_dependencies), deadline_seconds)
+        except Exception as exc:  # noqa: BLE001 - what was not asked stays to confirm, and the run still ends
+            logger.warning("statement.classification.payers_failed", run_id=str(run_id), error_type=type(exc).__name__)
         if candidate:
             return await _approve_and_finish(session_maker, run_id, statement_id, user_id, {}, posting_dependencies)
         await _finish(session_maker, run_id, {})

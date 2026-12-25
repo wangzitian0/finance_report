@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import date
 from decimal import Decimal
@@ -9,6 +10,7 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 
+from src import reconciliation
 from src.book.extension import payers
 from src.config import settings
 from src.pricing.orm.market_data import FxRate
@@ -278,3 +280,30 @@ async def test_a_payment_that_a_person_splits_by_hand_counts_once(client: AsyncC
     assert voided.status_code == 200, voided.text
     assert await _flows(client) == _money("0.00", "70.00", "-70.00")
     assert (await _balances(client))["DBS Savings"] == Decimal("1310.00")
+
+
+@pytest.mark.parametrize("fault", ["error", "no_answer"])
+async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    """The model call ends in an error that nobody expects, or in no answer in time."""
+
+    async def broken(*_args, **_options) -> str:
+        if fault == "no_answer":
+            await asyncio.sleep(60)
+        raise RuntimeError("the model is gone")
+
+    monkeypatch.setattr(payers, "complete_text", broken)
+    monkeypatch.setattr(settings, "enable_ai_classification", True)
+    monkeypatch.setattr(reconciliation, "CLASSIFICATION_PHASE_DEADLINE_SECONDS", 0.5)
+
+    statement = await _upload(client, "january.csv", FILES["january"][1], "DBS")
+
+    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    assert [run["state"] for run in (await _get(client, f"/statements/{statement}/runs"))["items"]] == [
+        "succeeded",
+        "succeeded",
+    ]
+    # 500.00 in and 150.00 out, and nobody knows yet what for.
+    assert await _flows(client) == _money("500.00", "150.00", "350.00")
+    assert (await _get(client, "/book/payers?to_confirm=true"))["items"]
