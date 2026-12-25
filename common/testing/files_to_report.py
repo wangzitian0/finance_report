@@ -17,6 +17,10 @@ wrong, or money between two own accounts is booked as income and spending. No me
 
 Right totals alone prove little: they follow from the balances that the bank prints. So the page also says how
 much of the money has a real category.
+
+A guess is a real category too. Where the owner's books give totals by category, a case lists them as
+``by_category``, and the page says how much of that money the income statement has in the owner's category, how
+much in another one, and how much is still to confirm. It changes no exit code.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ import fitz
 import httpx
 import yaml
 from infra2_sdk.llm import LlmReplayServer
+from src.book import CATEGORIES
 
 from common.testing import household_client as product
 from common.testing.pinned_file import CACHE, fetch
@@ -359,6 +364,45 @@ def run(case: dict[str, Any], client: httpx.Client) -> Result:
     return result
 
 
+def in_the_owners_category(
+    case: dict[str, Any], lines: Sequence[tuple[str, str, Decimal]]
+) -> list[str]:
+    """How much of the owner's money the income statement has in the owner's category.
+
+    Two errors that cancel in one category are not seen, nor a wrong one where the owner's money is not there yet.
+    """
+    if "by_category" not in case:
+        return ["The owner's books give no totals by category."]
+    table = [
+        "| category | owner's | the same | another | to confirm |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for side, groups in case["by_category"].items():
+        held: Counter[str] = Counter()
+        for of, name, amount in lines:
+            if of == side and not NO_CATEGORY.search(name):
+                held[name] += amount
+        real, matched, owned = sum(held.values()), Decimal("0"), Decimal("0")
+        # The narrowest first, so that a wide line does not take what only a narrow one can.
+        for stated, categories in sorted(groups, key=lambda group: len(group[1])):
+            left = Decimal(stated)
+            for name in (CATEGORIES[category].account for category in categories):
+                take = min(left, held[name])
+                held[name] -= take
+                left -= take
+            owned += Decimal(stated)
+            matched += Decimal(stated) - left
+        # Money that the owner does not name may be in any category: only what is surely right counts.
+        unnamed = Decimal(case["report"][side]) - owned
+        same, another = max(Decimal("0"), matched - unnamed), real - matched
+        cells = " | ".join(
+            f"{value:,.2f} ({100 * value / owned:.0f} %)"
+            for value in (same, another, owned - same - another)
+        )
+        table.append(f"| {side} | {owned:,.2f} | {cells} |")
+    return table
+
+
 def render(result: Result) -> str:
     """The owner's report beside the product's."""
     case, held = (
@@ -390,6 +434,8 @@ def render(result: Result) -> str:
         f"Own transfers booked as income and spending: {result.moved:,.2f}.",
         f"With a real category: {result.with_a_category('income')} of the income, "
         f"{result.with_a_category('expenses')} of the spending.",
+        "",
+        *in_the_owners_category(case, result.lines),
         "",
         "Pressed: "
         + (
