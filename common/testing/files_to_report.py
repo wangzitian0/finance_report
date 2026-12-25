@@ -119,18 +119,13 @@ def moved_between_own_accounts(
     kind = {account["id"]: account["type"].upper() for account in accounts}
     out, back = [], []
     for entry in entries:
-        if entry["status"] not in ("posted", "reconciled"):
+        if entry["status"] not in ("posted", "reconciled") or entry.get("is_reversal"):
             continue
-        own = [
-            x
-            for x in entry["lines"]
-            if kind.get(x["account_id"]) in ("ASSET", "LIABILITY")
-        ]
-        other = {kind.get(x["account_id"]) for x in entry["lines"]} & {
-            "INCOME",
-            "EXPENSE",
-        }
-        if len(own) != 1 or not other:
+        sides: dict[str | None, list[dict[str, Any]]] = {}
+        for line in entry["lines"]:
+            sides.setdefault(kind.get(line["account_id"]), []).append(line)
+        own = [*sides.get("ASSET", []), *sides.get("LIABILITY", [])]
+        if len(own) != 1:
             continue
         [line] = own
         leg = (
@@ -138,7 +133,9 @@ def moved_between_own_accounts(
             line["account_id"],
             (line["currency"], Decimal(str(line["amount"]))),
         )
-        (back if line["direction"].upper() == "DEBIT" else out).append(leg)
+        came = line["direction"].upper() == "DEBIT"
+        if ("INCOME" if came else "EXPENSE") in sides:
+            (back if came else out).append(leg)
     moved = Decimal("0")
     for day, account, amount in sorted(out):
         match = next(

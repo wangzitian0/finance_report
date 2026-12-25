@@ -1627,8 +1627,8 @@ def _pytest_arguments(job: str, root_argument: str) -> list[str]:
     return words[words.index("pytest") + 1 :]
 
 
-def test_every_backend_test_is_selected_by_a_ci_job() -> None:
-    """A test no job selects passes by not running: pin the two commands and the marks."""
+def test_the_two_backend_jobs_select_by_one_mark() -> None:
+    """A test no job selects passes by not running: pin the two commands and the default marks."""
     assert _pytest_arguments("backend", "tests") == [
         "tests",
         "-n",

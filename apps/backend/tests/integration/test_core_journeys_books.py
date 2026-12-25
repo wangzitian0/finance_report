@@ -1,7 +1,7 @@
 """The journeys a user relies on most, through the public API, with the books worked out by hand.
 
 A journey marked ``xfail(strict=True)`` is one where the product books wrongly today. Its reason says what a user sees.
-The test board shows that user case as red. The change that fixes it removes the mark, and the case turns green.
+The change that fixes it removes the mark.
 Every journey also gets the books check of ``conftest.py``.
 """
 

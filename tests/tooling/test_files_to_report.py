@@ -166,6 +166,8 @@ def test_money_between_own_accounts_is_no_income_and_a_general_line_is_no_catego
         entry("2026-05-13", "b", "in", "500.01"),
         entry("2026-05-13", "b", "in", "500.00", "void"),
         entry("2026-05-13", "b", "a", "500.00"),
+        entry("2026-05-13", "b", "out", "500.00"),
+        entry("2026-05-13", "b", "in", "500.00") | {"is_reversal": True},
     ):
         assert run.moved_between_own_accounts([left, unlike], accounts) == 0
 

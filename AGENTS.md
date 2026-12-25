@@ -26,7 +26,7 @@ The pipeline runs one way, in four steps. A step reads the step before it and wr
 3. **Accounts.** An event gets a category. A payer is judged once, not once per row, and a person's answer wins. What a row does not say is marked `to confirm`.
 4. **Reports.** They add up the events. They guess nothing.
 
-**Four numbers** say whether a pipeline change is good. The PR states them before and after, measured on real files with `python -m common.testing.files_to_report`:
+**Four numbers** say whether a pipeline change is good. The PR states them before and after. The first three come from real files, with `python -m common.testing.files_to_report`:
 
 - difference between the reports and the owner's own;
 - own transfers booked as income or spending;
