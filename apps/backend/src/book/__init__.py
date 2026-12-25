@@ -1,6 +1,7 @@
 """``book`` — from the rows of all statements to the entries that the reports add up."""
 
 from src.book.base.categories import CATEGORIES, Category
+from src.book.base.resolution import payer
 from src.book.extension.accounts import settle_accounts
 from src.book.extension.payers import ask_payers
 from src.book.extension.rebuild import rebuild
@@ -12,6 +13,7 @@ __all__ = [
     "Category",
     "PayerTotal",
     "ask_payers",
+    "payer",
     "read_book_rows",
     "read_payers",
     "rebuild",
