@@ -59,7 +59,8 @@ async def test_upload_parses_through_real_storage_round_trip(real_s3, client: As
     db.expire_all()
     statement = await db.get(StatementSummary, result["id"])
     assert statement is not None
-    assert statement.status == BankStatementStatus.PARSED, statement.validation_error
+    # The file proves itself, so it is in the books without a click.
+    assert statement.status == BankStatementStatus.APPROVED, statement.validation_error
     key = f"statements/{result['id']}/{statement.file_hash[:16]}.csv"
     stored = StorageService().get_object(key)
     assert stored == CSV_FIXTURE.read_bytes()
@@ -72,6 +73,10 @@ async def test_upload_parses_through_real_storage_round_trip(real_s3, client: As
 async def test_retry_loads_source_back_through_real_storage(real_s3, client: AsyncClient, db, test_user):
     user_id = test_user.id
     result = await _upload_csv(client)
+    await statement_pipeline.wait_for_parse_tasks()
+    # A statement in the books is read again only after a person takes it out. It then waits for them.
+    rejected = await client.post(f"/statements/{result['id']}/rejections", json={})
+    assert rejected.status_code == 200, rejected.text
     await statement_pipeline.wait_for_parse_tasks()
     earlier_runs = await list_runs(db, result["id"], user_id)
     retry_resp = await client.post(f"/statements/{result['id']}/runs", json={})
@@ -92,7 +97,9 @@ async def test_retry_loads_source_back_through_real_storage(real_s3, client: Asy
         and retried["parent_run_id"] == str(earlier_runs[-1].id)
         and retried["seq"] == earlier_runs[-1].seq + 1
     )
-    assert statement.status == BankStatementStatus.PARSED, statement.validation_error
+    assert statement.status == BankStatementStatus.APPROVED, statement.validation_error
+    assert (await client.post(f"/statements/{result['id']}/rejections", json={})).status_code == 200
+    await statement_pipeline.wait_for_parse_tasks()
     key = f"statements/{result['id']}/{statement.file_hash[:16]}.csv"
     StorageService().delete_object(key)
     err_resp = await client.post(f"/statements/{result['id']}/runs", json={})

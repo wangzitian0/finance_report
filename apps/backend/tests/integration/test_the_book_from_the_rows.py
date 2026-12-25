@@ -422,3 +422,28 @@ async def test_the_money_that_no_file_shows_is_marked_again_when_its_file_is_rem
     entries = (await _get(client, "/journal-entries"))["items"]
     assert [entry["memo"] for entry in entries if entry["status"] != "void"].count(memo) == 1
     assert (await _balances(client))["DBS Savings"] == Decimal("50.00")
+
+
+@pytest.mark.uc("UC-19")
+async def test_a_proven_statement_is_booked_with_the_answers_of_the_model_without_a_click(
+    client: AsyncClient, asked: list[str]
+) -> None:
+    """With the model off, the money is booked all the same, and waits for the person as To Confirm."""
+    bank = await _account(client, "DBS Savings", "ASSET")
+    paid = [("2026-01-05", "PAY ACME", "", "500.00"), ("2026-01-09", "GROCER", "30.00", "")]
+    first = _bank_csv("2026-01-01", "2026-01-31", "100.00", "570.00", paid)
+    statement = await _upload(client, "01.csv", first, "DBS", account_id=bank)
+
+    assert (await _get(client, f"/statements/{statement}/review"))["status"] == "approved"
+    balances = await _balances(client)
+    assert (balances["Income - Salary"], balances["Expense - Groceries"]) == (Decimal("500.00"), Decimal("30.00"))
+
+    off = await client.patch("/users/me/settings", json={"enable_ai_classification": False})
+    assert off.status_code == 200, off.text
+    asked.clear()
+    second = _bank_csv("2026-02-01", "2026-02-28", "570.00", "510.00", [("2026-02-09", "SHOES", "60.00", "")])
+    await _upload(client, "02.csv", second, "DBS", account_id=bank)
+
+    assert asked == []
+    balances = await _balances(client)
+    assert (balances["DBS Savings"], balances["Expense - To Confirm"]) == (Decimal("510.00"), Decimal("60.00"))
