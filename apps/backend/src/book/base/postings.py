@@ -229,8 +229,14 @@ def _left_open(
     return to_money(balance.closing - balance.opening - moved)
 
 
-def booked_by_hand(events: Iterable[Event], hand: Iterable[HandLine], near_days: int = 3) -> dict[UUID, Decimal]:
-    """The events that a person already booked by hand, with the typed amount. They are not booked again."""
+def booked_by_hand(
+    events: Iterable[Event], hand: Iterable[HandLine], printed: Sequence[PrintedBalance], near_days: int = 3
+) -> dict[UUID, Decimal]:
+    """The events that a person already booked by hand, with the typed amount. They are not booked again.
+
+    A line and a row of one account and about one day are one event when their amounts are equal. They are one event
+    too when the difference is exactly what a file leaves open between its balances: the row was read wrong.
+    """
     events = sorted(events, key=lambda event: (event.first.on, str(event.id)))
     free = list(hand)
     typed: dict[UUID, Decimal] = {}
@@ -248,4 +254,14 @@ def booked_by_hand(events: Iterable[Event], hand: Iterable[HandLine], near_days:
 
     for event in events:
         take(event, signed(event))
+    for balance in sorted(printed, key=lambda balance: (balance.end, balance.start)):
+        if not free or not (left_open := _left_open(balance, printed, events, typed)):
+            continue
+        for event in events:
+            if event.id in typed or event.first.account_id != balance.account_id:
+                continue
+            if any(row.statement_id == balance.statement_id for row in event.rows):
+                take(event, signed(event) + left_open)
+                if event.id in typed:
+                    break
     return typed

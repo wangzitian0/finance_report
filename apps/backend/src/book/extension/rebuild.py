@@ -167,7 +167,7 @@ async def rebuild(db: AsyncSession, user_id: UUID, securities: Mapping[str, UUID
     await settle_accounts(db, user_id)
     rows, printed = await read_statement_rows(db, user_id)
     events = events_of(rows)
-    hand = await lines_by_hand(db, user_id, {balance.account_id for balance in printed})
+    hand = await lines_by_hand(db, user_id, {of.account_id for of in (*rows, *printed)})
     base = await get_effective_base_currency(db, user_id=user_id)
     days = _days(events)
     for balance in printed:
@@ -176,7 +176,7 @@ async def rebuild(db: AsyncSession, user_id: UUID, securities: Mapping[str, UUID
     book = Book(base, lambda currency, on: rates[(currency, on)])
 
     judge(events, *await _judgements(db, user_id))
-    typed = booked_by_hand(events, hand)
+    typed = booked_by_hand(events, hand, printed)
     pair_transfers([event for event in events if event.id not in typed], book.value)
 
     await db.execute(delete(Resolution).where(Resolution.user_id == user_id))
