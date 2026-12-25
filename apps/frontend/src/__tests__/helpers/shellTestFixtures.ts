@@ -142,8 +142,8 @@ export const OPS = {
   CURR: "get_available_currencies_reports_currencies_get", BASE_CURR: "get_base_currency_users_me_settings_base_currency_get",
   PUT_BASE_CURR: "update_base_currency_users_me_settings_base_currency_put", WF: "get_workflow_status_endpoint_workflow_status_get",
   STMT_LIST: "list_statements_statements_get", STMT_REV: "get_statement_for_review_statements__statement_id__review_get",
-  REC_STATS: "reconciliation_stats_reconciliation_stats_get", REC_PEND: "list_processing_pending_reconciliation_transfers_pending_get",
-  REC_UNM: "list_unmatched_reconciliation_unmatched_get", SUG: "suggestions_chat_suggestions_get",
+  REC_STATS: "reconciliation_stats_reconciliation_stats_get",
+  SUG: "suggestions_chat_suggestions_get",
   CHAT_HIST: "chat_history_chat_history_get", CHAT_DEL: "delete_session_chat_sessions__session_id__delete", CHAT_POST: "chat_message_chat_post",
   AI_GET: "get_current_user_settings_users_me_settings_get", AI_PATCH: "patch_current_user_settings_users_me_settings_patch",
   LOGOUT: "logout_auth_logout_post", LOGIN: "login_auth_login_post", REG: "register_auth_register_post",
@@ -184,7 +184,6 @@ export const OPENING_VALIDATION_CASES = [
   ["", "", "100", "Enter the as-of date for these opening balances."],
   ["", "2026-01-01", "1.234", "Balances must be positive amounts with at most two decimal places."],
 ] as const;
-export const AI_NOTE_CASES = [[true, true, false, true], [true, false, false, false], [false, true, false, false], [true, true, true, false]] as const;
 export const API_STATUS_CASES = [
   [401, JSON.stringify({ detail: "Not authenticated" }), "Authentication required", "/login"],
   [500, JSON.stringify({ detail: "Internal error" }), "Internal error", ""],
@@ -246,8 +245,6 @@ export function mockAccountsNudgeRoutes(api: ApiMockFn) {
 }
 
 const OB_INVALIDATION_KEYS = [["accounts"], ["report", "balance-sheet"], ["dashboard"]] as const;
-const AI_S1 = { enable_ai_reconciliation: false, enable_ai_classification: true, auto_accept_ai_suggestions: true, auto_accept_ai_suggestions_active: true };
-const AI_S2 = { enable_ai_reconciliation: false, enable_ai_classification: false, auto_accept_ai_suggestions: true, auto_accept_ai_suggestions_active: false };
 export const journalSampleRes = () => ({ items: [makeJournalEntry("d1", "draft", "Draft Entry", 120, "bank_statement"), makeJournalEntry("p1", "posted", "Posted Entry", 300)] });
 const API_422_TEXT = JSON.stringify({ detail: [{ msg: "Field required" }], error_id: "validation_error", request_id: "req-v1" });
 
@@ -409,19 +406,13 @@ export async function runChatErrorStates(renderChat: () => { unmount: () => void
 }
 export async function runAiSettingsSaveFlow(api: ApiMockFn, showToast: ReturnType<typeof vi.fn>) {
   await screen.findByText("AI Settings");
-  chkLnk(/Review AI suggestions/i, "/audit?tab=needs-you#ai-suggestions");
-  expect(screen.getByLabelText("Auto-accept AI suggestions")).toBeDisabled();
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
   expect(btn(/Save changes/i)).toBeDisabled();
   clkLbl("Enable AI classification"); expect(screen.queryByRole("note")).toBeNull();
   clkBtn(/Reset/i); expect(screen.getByLabelText("Enable AI classification")).not.toBeChecked();
   clkLbl("Enable AI classification"); clkBtn(/Save changes/i);
   await waitOp(api, OPS.AI_PATCH, { body: { enable_ai_classification: true } });
   await waitFor(() => expect(showToast).toHaveBeenCalledWith("AI settings saved", "success"));
-}
-export function checkChangedChoicesFn(changedChoices: (s: typeof AI_S1 | null, d: typeof AI_S1) => Record<string, unknown>) {
-  expect(changedChoices(AI_S1, { ...AI_S1, auto_accept_ai_suggestions: false })).toEqual({ auto_accept_ai_suggestions: false });
-  expect(changedChoices(AI_S1, { ...AI_S1, auto_accept_ai_suggestions_active: false })).toEqual({});
-  expect(changedChoices(null, AI_S1)).toEqual({ enable_ai_reconciliation: false, enable_ai_classification: true, auto_accept_ai_suggestions: true });
 }
 export async function runJournalEmptyAndDetails(api: ApiMockFn, renderPage: () => { unmount: () => void }) {
   api.mockRejectedValueOnce(new Error("journal failed")).mockResolvedValue({ items: [] });
@@ -486,19 +477,7 @@ export async function runApiFnWrappersCheck(
   vi.stubGlobal("fetch", makeFetchMock(200, csv, { "content-disposition": 'attachment; filename="cash-flow.csv"' }));
   expect(await callDownload(OPS.EXP as never, { query: {} } as never)).toMatchObject({ blob: csv, filename: "cash-flow.csv" });
 }
-export async function runAiToggleAndErrorFlows(api: ApiMockFn, renderPanel: () => { unmount: () => void }) {
-  for (const [getVal, patchVal, label, body, expectAutoAccept] of [
-    [AI_S1, { ...AI_S1, auto_accept_ai_suggestions: false, auto_accept_ai_suggestions_active: false }, "Auto-accept AI suggestions", { auto_accept_ai_suggestions: false }, true],
-    [AI_S2, { ...AI_S2, enable_ai_reconciliation: true }, "Enable AI reconciliation", { enable_ai_reconciliation: true }, false],
-  ] as const) {
-    mockAiSettingsRoutes(api, getVal, patchVal);
-    const v = renderPanel();
-    await screen.findByText("AI Settings");
-    await waitFor(() => (expectAutoAccept ? expect(screen.getByLabelText("Auto-accept AI suggestions")).toBeChecked() : expect(screen.getByLabelText("Auto-accept AI suggestions")).not.toBeChecked()));
-    clkLbl(label); clkBtn(/Save changes/i);
-    await waitOp(api, OPS.AI_PATCH, { body });
-    v.unmount();
-  }
+export async function runAiSettingsErrorFlows(api: ApiMockFn, renderPanel: () => { unmount: () => void }) {
   mockAiSettingsRoutes(api, AI_SETTINGS_DEFAULT, () => { throw new Error("Save failed"); });
   const v3 = renderPanel();
   await screen.findByText("AI Settings"); clkLbl("Enable AI classification"); clkBtn(/Save changes/i);
@@ -578,6 +557,6 @@ const OTEL_ENV = { NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: OTEL_CFG.endpoint, N
 export const CHAT_GROUNDED_HEADERS = {
   "X-Advisor-Metadata": JSON.stringify({
     citations: [{ label: "Balance Sheet", source_ref: "balance_sheet.total_equity", confidence_tier: "TRUSTED", href: "/reports?tab=balance-sheet" }],
-    actions: [{ kind: "reconciliation_review", label: "Review 2", href: "/reconciliation?tab=review-queue", count: 2 }],
+    actions: [{ kind: "confirm_transactions", label: "Review 2", href: "/audit?tab=needs-you", count: 2 }],
   }),
 };

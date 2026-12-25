@@ -15,7 +15,7 @@ import { formatCurrencyLocale, sumAmounts } from "@/lib/audit/money";
 import { formatDateDisplay } from "@/lib/date";
 import { JournalEntry, JournalLine } from "@/lib/types";
 
-const STATUS_FILTERS = ["All", "draft", "posted", "reconciled", "void"] as const;
+const STATUS_FILTERS = ["All", "draft", "posted", "void"] as const;
 
 export default function JournalPage() {
   const { showToast } = useToast();
@@ -89,9 +89,6 @@ export default function JournalPage() {
       throw err;
     }
   });
-
-  // Voiding a reconciled entry also releases the match the user accepted, so the dialog says so.
-  const voidsReconciled = entries.find((entry) => entry.id === voidDialog.id)?.status === "reconciled";
 
   return (
     <div className="p-6">
@@ -206,7 +203,7 @@ export default function JournalPage() {
         onCancel={voidDialog.cancel}
         onConfirm={(reason) => voidDialog.confirm(reason!)}
         title="Void Journal Entry"
-        message={`Are you sure you want to void this journal entry? A reversal entry will be created automatically.${voidsReconciled ? " This entry is reconciled, so any bank transaction matched to it will go back to unmatched." : ""}`}
+        message="Are you sure you want to void this journal entry? A reversal entry will be created automatically."
         confirmLabel="Void Entry"
         confirmVariant="danger"
         input={{ label: "Void Reason", placeholder: "Enter reason for voiding this entry...", required: true }}

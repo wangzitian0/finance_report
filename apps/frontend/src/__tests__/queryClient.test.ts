@@ -53,7 +53,6 @@ describe("app query client (#2583 S4)", () => {
         "reports-net-worth-allocation",
         "workflow",
         "chat",
-        "ai",
         "statement-review",
         "pending-statements",
         "statement-conflicts",

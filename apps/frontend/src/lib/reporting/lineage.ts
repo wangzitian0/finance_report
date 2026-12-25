@@ -134,12 +134,6 @@ export function nodeSourceHref(node: {
   ) {
     return "/journal";
   }
-  if (
-    node.node_kind === "atomic_fact" ||
-    node.entity_type === "atomic_transaction"
-  ) {
-    return "/reconciliation";
-  }
   return null;
 }
 

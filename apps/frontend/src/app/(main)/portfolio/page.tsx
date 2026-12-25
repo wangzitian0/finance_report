@@ -387,7 +387,7 @@ export default function PortfolioPage() {
       ) : (
         <div className="card p-8 text-center">
           <p className="text-muted mb-4">No holdings found</p>
-          <p className="text-sm text-muted mb-6">Upload brokerage statements and reconcile to see your portfolio here.</p>
+          <p className="text-sm text-muted mb-6">Upload brokerage statements to see your portfolio here.</p>
         </div>
       )}
       <AccountLineageDrawer target={lineageTarget} onClose={() => setLineageTarget(null)} />

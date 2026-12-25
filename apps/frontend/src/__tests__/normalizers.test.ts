@@ -24,9 +24,7 @@ it("normalizers", () => {
   E(toTransactionViewModel(raw)).toMatchObject({
     ...raw,
     balance_after: null,
-    status: undefined,
     confidence_tier: null,
-    confidence: undefined,
   });
   const sum: Schemas["BankTransactionSummary"] = {
     id: "t2",
@@ -41,8 +39,6 @@ it("normalizers", () => {
   };
   const ov = {
     balance_after: "500.00",
-    status: "matched" as const,
-    confidence: "high" as const,
     confidence_tier: "HIGH" as const,
     confidence_reason: "K",
     raw_text: "S",

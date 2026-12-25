@@ -4,7 +4,6 @@ import {
     FileText,
     Home,
     Landmark,
-    Link2,
     MessageSquare,
     MoreHorizontal,
     Plus,
@@ -39,10 +38,6 @@ export const APP_ROUTES = {
     PORTFOLIO_EVIDENCE: "/portfolio?panel=evidence",
     PORTFOLIO_PRICES: "/portfolio?panel=prices",
     PORTFOLIO_TRADE: "/portfolio?panel=trade",
-    RECONCILIATION: "/reconciliation",
-    RECONCILIATION_MATCHES: "/reconciliation?tab=matches",
-    RECONCILIATION_UNMATCHED: "/reconciliation?tab=unmatched",
-    RECONCILIATION_REVIEW_QUEUE: "/reconciliation?tab=review-queue",
     REPORTS: "/reports",
     SETTINGS: "/settings",
 } as const;
@@ -69,7 +64,6 @@ export const ADD_ACTION = { icon: Plus, label: "Add" } as const;
 // `/audit` hub cards — verify-on-demand machinery folded out of navigation.
 // Each deep-links to an existing page (which back-links to `/audit`).
 export const auditHubItems: NavItem[] = [
-    { icon: Link2, label: "Reconciliation", href: APP_ROUTES.RECONCILIATION, protected: true },
     { icon: BookOpen, label: "Journal", href: APP_ROUTES.JOURNAL, protected: true },
     { icon: UploadCloud, label: "Statements", href: APP_ROUTES.UPLOAD, protected: true },
 ];
@@ -97,7 +91,6 @@ export const ROUTE_CONFIG: Record<string, RouteConfig> = {
     // A dynamic target page of route-map.json: `[id]` matches one path segment (see getRouteConfig).
     "/statements/[id]": { label: "Statement", Icon: UploadCloud },
     "/reports": { label: "Reports", Icon: BarChart3 },
-    "/reconciliation": { label: "Reconciliation", Icon: Link2 },
     "/chat": { label: "Chat", Icon: MessageSquare },
     "/settings": { label: "Settings", Icon: SlidersHorizontal },
     "/login": { label: "Login", Icon: Landmark },

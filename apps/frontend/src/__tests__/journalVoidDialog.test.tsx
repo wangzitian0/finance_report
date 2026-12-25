@@ -20,17 +20,14 @@ const entry = (status: string) => ({
 });
 
 describe("JournalPage void dialog", () => {
-  it.each([
-    ["reconciled", true],
-    ["posted", false],
-  ])("for a %s entry tells that a matched transaction goes back to unmatched: %s", async (status, warns) => {
+  it.each(["reconciled", "posted"])("voids a %s entry by a reversal, and says nothing about matching", async (status) => {
     vi.mocked(apiOperation).mockResolvedValue({ items: [entry(status)] });
     render(<JournalPage />);
     await screen.findByText("Card spend");
     fireEvent.click(screen.getByRole("button", { name: "Void" }));
 
     expect(screen.getByRole("dialog")).toHaveTextContent("A reversal entry will be created automatically.");
-    expect(screen.queryByText(/go back to unmatched/) !== null).toBe(warns);
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/unmatched/);
   });
 
   it("offers no Void on a reversal entry", async () => {

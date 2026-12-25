@@ -19,7 +19,6 @@ export const LEDGER_DERIVED_QUERY_KEYS: readonly QueryKey[] = [
   ["report-package"],
   ["reports-net-worth-allocation"],
   ["workflow"],
-  ["ai", "suggestions"],
   ["statement-review"],
   ["pending-statements"],
   ["statement-conflicts"],

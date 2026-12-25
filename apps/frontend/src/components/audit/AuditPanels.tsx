@@ -1,8 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
 import {
   AlertCircle,
   AlertOctagon,
@@ -25,19 +23,12 @@ import {
 
 import { Badge, EmptyState, LoadingState, type BadgeVariant } from "@/components/ui";
 import { InfoHint, type GlossaryTerm } from "@/components/ui/InfoHint";
-import { BackLink } from "@/components/ui/SmartBackLink";
 import { humanizeWorkflowText } from "@/components/workflow/workflowFormat";
-import { useApiQuery } from "@/hooks/useApiQuery";
 import { useAttentionQueue } from "@/hooks/useAttentionQueue";
 import { getGradeColor, getGradeLabel } from "@/hooks/useDataQualityHealth";
-import { ApiError, apiOperation } from "@/lib/api";
 import { type AttentionKind } from "@/lib/workflow/attention";
 import { withAttentionSource } from "@/lib/workflow/attentionNavigation";
-import { getCategoriesForDirection } from "@/lib/extraction/categories";
-import { summarizeReplay } from "@/lib/extraction/confidence";
 import type {
-  AiSuggestion,
-  CorrectionLoopReplayResponse,
   InvariantStatus,
   MonthContinuityBucket,
   QualityActionItem,
@@ -52,7 +43,7 @@ interface TrustScoreHeroProps {
   isRefreshing?: boolean;
   onRefresh?: () => void;
   /**
-   * Why the books are not ready yet: a blocker or an unmatched row (#2646). While it is set, the
+   * Why the books are not ready yet: a blocker or a row without a category (#2646). While it is set, the
    * hero shows no audit-ready grade: the score checks the invariants, not the open items.
    */
   heldReason?: string | null;
@@ -183,7 +174,7 @@ export function ActionChecklist({
         <div>
           <p className="text-base font-bold text-[var(--success)]">All Book Checks Pass · Audit Ready</p>
           <p className="mt-0.5 text-sm text-muted">
-            All accounting balance checks, monthly statement continuity, and reconciliation checks pass. No actions required.
+            All accounting balance checks and monthly statement continuity checks pass. No actions required.
           </p>
         </div>
       </div>
@@ -276,7 +267,7 @@ export function InvariantChecksGrid({
   const cards = [
     { invariant: equationInvariant, icon: Scale, fallbackName: "Accounting Equation Balance", proofFormula: "Assets = Liabilities + Equity (Δ = 0.00)" },
     { invariant: temporalInvariant, icon: History, fallbackName: "Temporal Continuity & Rollforward", proofFormula: "Statement Anchors + 3198 Gap Calibration" },
-    { invariant: reconciliationInvariant, icon: CreditCard, fallbackName: "Reconciliation & Debt Clearance", proofFormula: "Liability Settlement Check (0 Unmatched Transfers)" },
+    { invariant: reconciliationInvariant, icon: CreditCard, fallbackName: "Reconciliation & Debt Clearance", proofFormula: "Liability Settlement Check (0 Rows To Confirm)" },
     { invariant: lineageInvariant, icon: Link2, fallbackName: "Evidence Lineage & Traceability Anchors", proofFormula: "Immutable Source Document Anchoring" },
   ];
 
@@ -417,7 +408,7 @@ const confidenceVariant = (c: number): BadgeVariant => (c < 40 ? "error" : c < 7
 
 /**
  * The one queue of items the user must confirm. Each row has the lowest
- * confidence first and links in one step to the statement or the entries.
+ * confidence first and links in one step to what resolves it.
  * The rows of every source that loaded show, even when another source failed.
  */
 export function NeedsConfirmationQueue() {
@@ -459,225 +450,5 @@ export function NeedsConfirmationQueue() {
         </>
       )}
     </section>
-  );
-}
-
-type FeedbackAction = "accept" | "reject" | "edit_accept";
-
-const EFFECT_LABEL: Record<string, string> = {
-  accepted: "Accepted. The one-click approval of the statement posts it.",
-  rejected: "Rejected. The approval uses the default category.",
-  corrected: "Corrected. The one-click approval posts your category.",
-  recorded: "Feedback saved. It did not change the suggestion.",
-};
-
-/**
- * The pending AI suggestions, optionally of one statement. The `/audit` tab label counts them
- * and the queue lists them through this one cache entry. Each mount reads the list again: a
- * decision does not remove a suggestion from the cached list.
- */
-export function useAiSuggestions(statementId?: string) {
-  return useApiQuery(
-    ["ai", "suggestions", statementId ?? null],
-    "list_classification_suggestions_statements_classification_suggestions_get",
-    statementId ? { query: { statement_id: statementId } } : {},
-    { staleTime: 0 },
-  );
-}
-
-/** Pending AI suggestions that the user accepts, rejects or corrects. */
-export function AiSuggestionsQueue() {
-  const searchParams = useSearchParams();
-  const statementId = searchParams?.get("statement_id")?.trim() || undefined;
-  const returnTo = searchParams?.get("return_to")?.trim() || undefined;
-  const suggestionsQuery = useAiSuggestions(statementId);
-  const suggestions: AiSuggestion[] = suggestionsQuery.data?.items ?? [];
-  const loading = suggestionsQuery.isPending;
-  const error = suggestionsQuery.isError ? suggestionsQuery.error.message || "Failed to load AI suggestions" : null;
-  const [correctedValues, setCorrectedValues] = useState<Record<string, string>>({});
-  const [decisions, setDecisions] = useState<Record<string, string>>({});
-  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
-  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
-  const [saving, setSaving] = useState<Record<string, boolean>>({});
-
-  const submitFeedback = async (suggestion: AiSuggestion, action: FeedbackAction) => {
-    const id = suggestion.suggestion_id;
-    const corrected = correctedValues[id]?.trim();
-    setSaving((c) => ({ ...c, [id]: true }));
-    try {
-      const saved = await apiOperation("create_classification_feedback_statements_classification_feedback_post", {
-        body: { suggestion_id: id, action, ...(action === "edit_accept" && corrected ? { corrected_value: { value: corrected } } : {}) },
-      });
-      setConflictNotice(null);
-      setRowErrors(({ [id]: _cleared, ...rest }) => rest);
-      setDecisions((c) => ({ ...c, [id]: EFFECT_LABEL[saved?.effect ?? "recorded"] ?? EFFECT_LABEL.recorded }));
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        const message = err.message || "This suggestion was superseded. Refreshing the review queue.";
-        setDecisions(({ [id]: _stale, ...rest }) => rest);
-        setConflictNotice(message);
-        setRowErrors((c) => ({
-          ...c,
-          [id]: message,
-        }));
-        void suggestionsQuery.refetch();
-        return;
-      }
-      setRowErrors((c) => ({ ...c, [id]: err instanceof Error ? err.message : "Failed to save your decision" }));
-    } finally {
-      setSaving(({ [id]: _done, ...rest }) => rest);
-    }
-  };
-
-  const renderCorrectionInput = (suggestion: AiSuggestion, surface: "mobile" | "table") => {
-    const inputId = `corrected-${surface}-${suggestion.suggestion_id}`;
-    const options = getCategoriesForDirection(suggestion.direction);
-    return (
-      <>
-        <label className="sr-only" htmlFor={inputId}>Corrected value</label>
-        <select
-          id={inputId}
-          aria-label="Corrected value"
-          className="input py-2 text-sm"
-          value={correctedValues[suggestion.suggestion_id] ?? ""}
-          onChange={(e) => setCorrectedValues((c) => ({ ...c, [suggestion.suggestion_id]: e.target.value }))}
-        >
-          <option value="">Select category...</option>
-          {options.map((opt) => (<option key={opt.value} value={opt.value}>{opt.label}</option>))}
-        </select>
-      </>
-    );
-  };
-
-  const renderActionButtons = (suggestion: AiSuggestion, className = "") => (
-    <div className={`grid grid-cols-2 gap-2 sm:flex sm:justify-end ${className}`}>
-      <button type="button" className="btn-primary text-xs whitespace-nowrap" disabled={saving[suggestion.suggestion_id]} onClick={() => submitFeedback(suggestion, "accept")}>Accept</button>
-      <button type="button" className="btn-secondary text-xs whitespace-nowrap" disabled={saving[suggestion.suggestion_id]} onClick={() => submitFeedback(suggestion, "reject")}>Reject</button>
-      <button type="button" className="btn-secondary col-span-2 text-xs whitespace-nowrap" disabled={saving[suggestion.suggestion_id]} onClick={() => submitFeedback(suggestion, "edit_accept")}>Edit-then-Accept</button>
-    </div>
-  );
-
-  const renderOutcome = (suggestion: AiSuggestion) => (
-    <div className="mt-1 min-h-[1rem] text-xs sm:text-right">
-      <p role="status" aria-live="polite" className="text-muted">{saving[suggestion.suggestion_id] ? "Saving..." : (decisions[suggestion.suggestion_id] ?? "")}</p>
-      {rowErrors[suggestion.suggestion_id] && <p role="alert" className="text-[var(--error)]">{rowErrors[suggestion.suggestion_id]}</p>}
-    </div>
-  );
-
-  if (loading) {
-    return <section id="ai-suggestions"><div className="card p-6 text-center text-muted md:p-8">Loading AI suggestions...</div></section>;
-  }
-
-  return (
-    <section id="ai-suggestions" className="space-y-3">
-      {returnTo && <div><BackLink href="/audit">Back</BackLink></div>}
-      <div>
-        <h2 className="text-sm font-semibold">Suggestions to review</h2>
-        <p className="text-xs text-muted">Approve or correct the AI&apos;s suggested categories and matches that need a human eye.</p>
-      </div>
-      {error && <div className="alert-error">{error}</div>}
-      {conflictNotice && <div role="alert" className="alert-error">{conflictNotice}</div>}
-      <div className="card overflow-hidden">
-        {suggestions.length === 0 ? (
-          <div className="p-8 text-center text-muted">No pending AI suggestions</div>
-        ) : (
-          <>
-            <div data-testid="ai-suggestions-mobile-list" className="divide-y divide-[var(--border)] md:hidden">
-              {suggestions.map((suggestion) => (
-                <article key={suggestion.suggestion_id} data-testid={`ai-suggestion-mobile-card-${suggestion.suggestion_id}`} className="space-y-4 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0"><p className="text-xs font-medium uppercase text-muted">Transaction</p><p className="mt-1 break-words font-medium">{suggestion.transaction}</p></div>
-                    <div className="flex-shrink-0 rounded-md bg-[var(--warning-muted)] px-2.5 py-1 text-sm font-semibold text-[var(--warning)]">{suggestion.ai_score}</div>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 text-sm">
-                    <div><p className="text-xs font-medium uppercase text-muted">Suggestion</p><p className="mt-1 break-words">{suggestion.suggested_category_or_match}</p></div>
-                    <div><p className="text-xs font-medium uppercase text-muted">Reasoning</p><p className="mt-1 break-words text-muted">{suggestion.ai_reasoning}</p></div>
-                  </div>
-                  <div className="space-y-3">{renderCorrectionInput(suggestion, "mobile")}{renderActionButtons(suggestion)}{renderOutcome(suggestion)}</div>
-                </article>
-              ))}
-            </div>
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[760px] text-sm">
-                <thead className="bg-[var(--background-muted)]/50 border-b border-[var(--border)]">
-                  <tr>
-                    <th className="text-left px-4 py-3">Transaction</th>
-                    <th className="text-left px-4 py-3">Suggestion</th>
-                    <th className="text-left px-4 py-3">AI Score</th>
-                    <th className="text-left px-4 py-3">AI Reasoning</th>
-                    <th className="text-left px-4 py-3">Corrected value</th>
-                    <th className="text-right px-4 py-3">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {suggestions.map((suggestion) => (
-                    <tr key={suggestion.suggestion_id}>
-                      <td className="px-4 py-3 font-medium">{suggestion.transaction}</td>
-                      <td className="px-4 py-3">{suggestion.suggested_category_or_match}</td>
-                      <td className="px-4 py-3 text-[var(--warning)] font-semibold">{suggestion.ai_score}</td>
-                      <td className="px-4 py-3 text-muted">{suggestion.ai_reasoning}</td>
-                      <td className="px-4 py-3 min-w-[220px]">{renderCorrectionInput(suggestion, "table")}</td>
-                      <td className="px-4 py-3 min-w-[240px]">{renderActionButtons(suggestion)}{renderOutcome(suggestion)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </div>
-    </section>
-  );
-}
-
-/** Shows how past confirmations reduce extraction errors on new statements. */
-export function CorrectionLoopProof() {
-  const [replay, setReplay] = useState<CorrectionLoopReplayResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    setReplay(null);
-    setError(null);
-    void (async () => {
-      try {
-        const result = await apiOperation("get_correction_loop_replay_statements_correction_loop_replay_get");
-        if (active) setReplay(result);
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : "Failed to load correction-loop proof");
-      }
-    })();
-    return () => { active = false; };
-  }, [attempt]);
-
-  const summary = replay ? summarizeReplay(replay) : null;
-
-  return (
-    <div className="space-y-3">
-      <div>
-        <h2 className="text-sm font-semibold">Correction Loop Proof</h2>
-        <p className="text-xs text-muted">See how your past reviews improve automatic statement reading.</p>
-      </div>
-      {replay === null && !error && <LoadingState label="Loading correction-loop proof" />}
-      {error && <EmptyState role="alert" title="Couldn't load correction-loop proof" description={error} action={<button onClick={() => setAttempt((v) => v + 1)} className="btn-secondary text-sm">Retry</button>} />}
-      {summary && !error && (
-        <section className="card p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="font-semibold">Accuracy on Past Edits</h3>
-            {summary.hasHoldout && <Badge variant={summary.reduced ? "success" : "muted"}>{summary.reduced ? "Improves extraction" : "No measurable improvement"}</Badge>}
-          </div>
-          <p className="mt-1 text-sm text-muted">Shows how past review corrections reduce extraction errors on new statements.</p>
-          {summary.hasHoldout ? (
-            <div className="mt-4 grid grid-cols-1 gap-3 text-center sm:grid-cols-2">
-              <div className="rounded-md bg-[var(--background-muted)] p-3"><p className="text-2xl font-semibold tabular-nums">{summary.before}</p><p className="mt-1 text-xs text-muted">Before correction reuse</p></div>
-              <div className="rounded-md bg-[var(--background-muted)] p-3"><p className="text-2xl font-semibold tabular-nums">{summary.after}</p><p className="mt-1 text-xs text-muted">After correction reuse</p></div>
-            </div>
-          ) : (
-            <EmptyState framed={false} className="mt-4" title="Not enough correction history yet" description="An accuracy check appears after enough recurring corrections exist." />
-          )}
-        </section>
-      )}
-    </div>
   );
 }

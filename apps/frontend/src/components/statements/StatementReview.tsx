@@ -1,6 +1,6 @@
 "use client";
 
-import { ConfidenceBadge, StatusBadge } from "@/components/ui";
+import { StatusBadge } from "@/components/ui";
 import type {
   BankStatementTransaction,
   BankStatement,
@@ -17,29 +17,19 @@ import { formatCategoryLabel, getCategoriesForDirection } from "@/lib/extraction
 import { confidenceLabel, institutionLabel, statementDisplayTitle } from "@/lib/statusLabels";
 import { DetailDialog } from "@/components/ui/Overlay";
 import { useRouter } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { MessageSquareText, Check } from "lucide-react";
 import { apiOperation, apiOperationDownload } from "@/lib/api";
 import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
 import { useToast } from "@/components/ui/Toast";
 import { PENDING_CHAT_PROMPT_KEY } from "@/lib/advisor/chatStorage";
 
-/**
- * The confidence badge of one statement row, in the statement table and in the low-confidence
- * review modal (#2647). The tier wins over the coarse confidence. A row with neither is "Not
- * rated": it is not shown as low.
- */
-export function RowConfidenceBadge({ txn }: { txn: Pick<BankStatementTransaction, "confidence_tier" | "confidence" | "to_confirm"> }) {
-  if (txn.to_confirm) return <span className="badge badge-warning" title="In the reports as general income or spending until you name it">To confirm</span>;
-  if (txn.confidence_tier) return <ConfidenceBadge tier={txn.confidence_tier} />;
-  if (txn.confidence) {
-    const variant = txn.confidence === "high" ? "badge-success" : txn.confidence === "medium" ? "badge-warning" : "badge-error";
-    return <span className={`badge ${variant}`}>{txn.confidence}</span>;
-  }
-  return <span className="badge badge-muted">Not rated</span>;
-}
-
 export type Transaction = BankStatementTransaction;
+
+/** A row whose money nobody knows the purpose of. */
+function ToConfirmBadge() {
+  return <span className="badge badge-warning" title="In the reports as general income or spending until you name it">To confirm</span>;
+}
 
 export interface EnvelopeDraft {
   /** The reviewer states it when the source misses the institution (#3167). */
@@ -349,48 +339,28 @@ export function SourceEnvelopeConfirmation({ requiresEnvelopeConfirmation, requi
   );
 }
 
-const CONFIDENCE_TIER_RANK: Record<string, number> = { LOW: 0, MEDIUM: 1, HIGH: 2, TRUSTED: 3, DETERMINISTIC: 3 };
-const CONFIDENCE_RANK: Record<string, number> = { low: 0, medium: 1, high: 2 };
-
-/**
- * The confidence rank of a row: 0 is low. The tier wins over the coarse confidence, as the badge
- * shows. Null is a row with no known tier and no confidence: it is not rated, not low.
- */
-export function confidenceRank(txn: Pick<Transaction, "confidence_tier" | "confidence">): number | null {
-  if (txn.confidence_tier && txn.confidence_tier in CONFIDENCE_TIER_RANK) return CONFIDENCE_TIER_RANK[txn.confidence_tier];
-  if (txn.confidence && txn.confidence in CONFIDENCE_RANK) return CONFIDENCE_RANK[txn.confidence];
-  return null;
-}
-
 /**
  * A row of the statement table with its 1-based position in the source document (#2679).
  */
 export interface OrderedStatementRow<T> {
   txn: T;
   sourceRow: number;
-  /** True for a row to confirm and for a low-confidence row: it is above the other rows. */
+  /** True for a row to confirm: it is above the other rows. */
   pinned: boolean;
 }
 
 /**
- * The rows to confirm and the low-confidence rows on top, in source-row order, then every other row in source-row
- * order (#2647, #2679). No other row moves. An unrated row is not low.
+ * The rows to confirm on top, in source-row order, then every other row in source-row order (#2647, #2679).
+ * No other row moves.
  */
-export function pinLowConfidenceRows<
-  T extends Pick<Transaction, "confidence_tier" | "confidence"> & { to_confirm?: boolean; source_row?: number | null },
->(
+function pinRowsToConfirm<T extends { to_confirm?: boolean; source_row?: number | null }>(
   rows: readonly T[],
 ): OrderedStatementRow<T>[] {
   const numbered = rows
     .map((txn, index) => {
       const sourceRow =
         typeof txn.source_row === "number" && txn.source_row >= 1 ? txn.source_row : index + 1;
-      return {
-        txn,
-        sourceRow,
-        pinned: txn.to_confirm === true || confidenceRank(txn) === 0,
-        originalIndex: index,
-      };
+      return { txn, sourceRow, pinned: txn.to_confirm === true, originalIndex: index };
     })
     .sort((a, b) => a.sourceRow - b.sourceRow || a.originalIndex - b.originalIndex)
     .map(({ originalIndex: _originalIndex, ...row }) => {
@@ -408,19 +378,15 @@ function DateRowNumber({ row, total }: { row: OrderedStatementRow<Transaction>; 
   return <span data-testid="date-row-number" className="text-xs text-muted">{`Row ${row.sourceRow} of ${total}`}</span>;
 }
 
-export function TransactionTable({ transactions, currency, onSelectTransaction, statementStatus }: { transactions: Transaction[]; currency: string; onSelectTransaction?: (txn: Transaction) => void; statementStatus?: string }) {
-  const rows = pinLowConfidenceRows(transactions ?? []);
-  const toConfirmCount = rows.filter(({ txn }) => txn.to_confirm).length;
-  const lowCount = rows.filter(({ txn, pinned }) => pinned && !txn.to_confirm).length;
-  const renderStatus = (txn: Transaction) => <StatusBadge status={statementStatus === "approved" ? "matched" : (txn.status ?? "pending")} variants={{ pending: "warning", matched: "success", unmatched: "error" }} />;
-  const renderConf = (txn: Transaction) => <RowConfidenceBadge txn={txn} />;
+export function TransactionTable({ transactions, currency, onSelectTransaction }: { transactions: Transaction[]; currency: string; onSelectTransaction?: (txn: Transaction) => void }) {
+  const rows = pinRowsToConfirm(transactions ?? []);
+  const toConfirmCount = rows.filter(({ pinned }) => pinned).length;
   return (
     <div className="card flex h-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden">
       <div className="card-header flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h3 className="text-sm font-medium">Transactions</h3>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {toConfirmCount > 0 && <span data-testid="to-confirm-count" className="badge badge-warning">{`${toConfirmCount} to confirm · shown first`}</span>}
-          {lowCount > 0 && <span data-testid="low-confidence-count" className="badge badge-error">{`${lowCount} low confidence · shown first`}</span>}
           {/* The other rows keep the source-document order (#2679). */}
           <span className="text-muted">{rows.length > 0 ? `${rows.length} total · in statement order` : "0 total"}</span>
         </div>
@@ -434,7 +400,7 @@ export function TransactionTable({ transactions, currency, onSelectTransaction, 
             <article key={txn.id} data-testid={`stage1-mobile-transaction-card-${txn.id}`} className="min-w-0 space-y-4 p-4">
               <div className="flex min-w-0 items-start justify-between gap-3">
                 <div className="min-w-0 flex-1"><p className="text-xs font-medium uppercase text-muted">Transaction</p><p className="mt-1 break-words font-medium">{txn.description}</p>{cat && <span className="mt-1 inline-block rounded-full bg-[var(--background-muted)] px-2 py-0.5 text-xs font-medium text-[var(--foreground)]">{cat}</span>}<div><DateRowNumber row={row} total={rows.length} /></div></div>
-                <div className="flex-shrink-0">{renderConf(txn)}</div>
+                {txn.to_confirm && <div className="flex-shrink-0"><ToConfirmBadge /></div>}
               </div>
               <div className="grid grid-cols-1 gap-3 text-sm">
                 <div><span className="block text-xs font-medium uppercase text-muted">Date</span><p>{txn.txn_date}</p></div>
@@ -448,7 +414,7 @@ export function TransactionTable({ transactions, currency, onSelectTransaction, 
       </div>
       <div data-testid="stage1-desktop-transaction-region" className="hidden min-h-0 flex-1 overflow-y-auto overflow-x-hidden md:block">
         <table className="table-fixed border-collapse text-sm" style={{ width: onSelectTransaction ? "calc(100% - 16px)" : "calc(100% - 4px)" }}>
-          <thead className="sticky top-0 bg-[var(--background)]"><tr className="border-b border-[var(--border)]"><th className="text-left px-4 py-2 font-medium w-24">Date</th><th className="text-left px-4 py-2 font-medium">Description</th><th className="text-right px-4 py-2 font-medium w-32">Amount</th><th className="text-center px-4 py-2 font-medium w-24">Confidence</th>{onSelectTransaction && <th className="text-right px-2 py-2 font-medium w-16">Action</th>}</tr></thead>
+          <thead className="sticky top-0 bg-[var(--background)]"><tr className="border-b border-[var(--border)]"><th className="text-left px-4 py-2 font-medium w-24">Date</th><th className="text-left px-4 py-2 font-medium">Description</th><th className="text-right px-4 py-2 font-medium w-32">Amount</th>{onSelectTransaction && <th className="text-right px-2 py-2 font-medium w-16">Action</th>}</tr></thead>
           <tbody className="divide-y divide-[var(--border)]">
             {rows.map((row) => {
               const { txn } = row;
@@ -456,9 +422,8 @@ export function TransactionTable({ transactions, currency, onSelectTransaction, 
               return (
                 <tr key={txn.id} className="hover:bg-[var(--background-muted)]/50 group">
                   <td className="px-4 py-2 whitespace-nowrap">{txn.txn_date}</td>
-                  <td className="px-4 py-2"><div className="break-words" title={txn.description}>{txn.description}</div><div className="mt-0.5 flex flex-wrap items-center gap-1">{cat && <span className="inline-block rounded-full bg-[var(--background-muted)] px-2 py-0.5 text-xs font-medium text-[var(--foreground)]">{cat}</span>}{statementStatus && renderStatus(txn)}<DateRowNumber row={row} total={rows.length} /></div></td>
+                  <td className="px-4 py-2"><div className="break-words" title={txn.description}>{txn.description}</div><div className="mt-0.5 flex flex-wrap items-center gap-1">{cat && <span className="inline-block rounded-full bg-[var(--background-muted)] px-2 py-0.5 text-xs font-medium text-[var(--foreground)]">{cat}</span>}{txn.to_confirm && <ToConfirmBadge />}<DateRowNumber row={row} total={rows.length} /></div></td>
                   <td className={`px-4 py-2 text-right font-medium whitespace-nowrap ${txn.direction === "IN" ? "text-[var(--success)]" : "text-[var(--error)]"}`}>{txn.direction === "IN" ? "+" : "-"}{formatCurrencyLocale(txn.amount, txn.currency || currency)}</td>
-                  <td className="px-4 py-2 text-center">{renderConf(txn)}</td>
                   {onSelectTransaction && <td className="px-2 py-2 text-right whitespace-nowrap"><button type="button" onClick={() => onSelectTransaction(txn)} className="rounded px-2 py-1 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent)]/10">Review</button></td>}
                 </tr>
               );
@@ -507,13 +472,7 @@ export function BrokerageImportResultBanner({ importResult }: { importResult: Br
   );
 }
 
-/** The categories that pay a debt, and the intent that books such a row on the account that a person names. */
-const DEBT_INTENTS: Partial<Record<string, "card_repayment" | "loan_principal">> = {
-  CARD_REPAYMENT: "card_repayment",
-  LOAN_PRINCIPAL: "loan_principal",
-};
-
-export interface LowConfidenceReviewModalProps {
+export interface RowCategoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   transaction: BankStatementTransaction | null;
@@ -521,25 +480,14 @@ export interface LowConfidenceReviewModalProps {
   onSuccess?: () => void;
 }
 
-export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currency = "SGD", onSuccess }: LowConfidenceReviewModalProps) {
+export function RowCategoryModal({ isOpen, onClose, transaction, currency = "SGD", onSuccess }: RowCategoryModalProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [category, setCategory] = useState("");
-  const [debtAccountId, setDebtAccountId] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const categorySelectRef = useRef<HTMLSelectElement>(null);
-  const rowCurrency = transaction?.currency || currency;
-  const debtIntent = DEBT_INTENTS[category];
-  const { data: debtAccounts = [] } = useQuery({
-    queryKey: ["accounts", "debts", rowCurrency],
-    queryFn: async () => {
-      const { items } = await apiOperation("list_accounts_accounts_get", { query: { is_active: true, account_type: "LIABILITY", limit: 500 } });
-      return items.filter((account) => account.currency === rowCurrency);
-    },
-    enabled: isOpen && debtIntent !== undefined,
-  });
 
   useEffect(() => {
     if (isOpen && transaction) {
@@ -547,7 +495,6 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
       const available = getCategoriesForDirection(transaction.direction);
       const matched = available.find((opt) => opt.value === initialCat.toUpperCase() || opt.label.toLowerCase() === initialCat.toLowerCase());
       setCategory(matched ? matched.value : initialCat);
-      setDebtAccountId("");
       setError(null);
       setSaving(false);
       setTimeout(() => categorySelectRef.current?.focus(), 50);
@@ -558,7 +505,7 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
 
   const availableCategories = getCategoriesForDirection(transaction.direction);
   const isPositive = transaction.direction === "IN";
-  const displayCurrency = rowCurrency;
+  const displayCurrency = transaction.currency || currency;
   const chatPrompt = `Please analyze this transaction: '${transaction.description}', amount: ${transaction.amount} ${displayCurrency} (${isPositive ? "Income" : "Expense"}) on ${transaction.txn_date}. What is the recommended accounting category and should it be considered a personal or business expense?`;
 
   const handleSave = async (e?: React.FormEvent | React.MouseEvent) => {
@@ -569,14 +516,7 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
     setSaving(true);
     setError(null);
     try {
-      if (debtIntent && debtAccountId) {
-        await apiOperation("submit_unmatched_reviewed_disposition_reconciliation_unmatched__txn_id__reviewed_dispositions_post", {
-          path: { txn_id: transaction.id },
-          body: { intent: debtIntent, counter_account_id: debtAccountId, rationale: "Statement review" },
-        });
-      } else {
-        await apiOperation("create_correction_statements_corrections_post", { body: { transaction_id: transaction.id, corrected_category: trimmed } });
-      }
+      await apiOperation("create_correction_statements_corrections_post", { body: { transaction_id: transaction.id, corrected_category: trimmed } });
       void invalidateLedgerDerivedQueries(queryClient);
       showToast(`Category updated to "${formatCategoryLabel(trimmed)}"`, "success");
       onSuccess?.();
@@ -599,17 +539,14 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
   };
 
   return (
-    <DetailDialog isOpen onClose={handleClose} title="Review Low-Confidence Transaction">
-      <p className="text-xs text-muted">Confirm or adjust the extracted economic classification</p>
+    <DetailDialog isOpen onClose={handleClose} title="Review Transaction">
+      <p className="text-xs text-muted">Say what this row was</p>
       <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--background-muted)]/40 p-3.5 space-y-2">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1"><p className="text-xs text-muted">Description</p><p className="font-medium text-sm break-words">{transaction.description}</p></div>
           <div className="text-right flex-shrink-0"><p className="text-xs text-muted">Amount</p><p className={`text-sm font-semibold tabular-nums ${isPositive ? "text-[var(--success)]" : "text-[var(--error)]"}`}>{isPositive ? "+" : "-"}{formatCurrencyLocale(transaction.amount, displayCurrency)}</p></div>
         </div>
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border)]/60 text-xs">
-          <span className="text-muted">Date: {transaction.txn_date}</span>
-          <div className="flex items-center gap-1.5"><span className="text-muted">Confidence:</span><RowConfidenceBadge txn={transaction} /></div>
-        </div>
+        <p className="pt-1 border-t border-[var(--border)]/60 text-xs text-muted">Date: {transaction.txn_date}</p>
       </div>
       <form onSubmit={handleSave} className="mt-4 space-y-4">
         <div>
@@ -620,15 +557,6 @@ export function LowConfidenceReviewModal({ isOpen, onClose, transaction, currenc
           </select>
           {error && <p role="alert" className="mt-1 text-xs text-[var(--error)]">{error}</p>}
         </div>
-        {debtIntent && debtAccounts.length > 0 && (
-          <div>
-            <label htmlFor="debt-account-input" className="block text-xs font-semibold uppercase text-muted mb-1.5">{debtIntent === "card_repayment" ? "Which card (optional)" : "Which loan (optional)"}</label>
-            <select id="debt-account-input" className="input w-full text-sm" value={debtAccountId} onChange={(e) => { setDebtAccountId(e.target.value); setError(null); }} disabled={saving}>
-              <option value="">Find it from my other statements</option>
-              {debtAccounts.map((account) => (<option key={account.id} value={account.id}>{account.name}</option>))}
-            </select>
-          </div>
-        )}
         <div>
           <p className="text-xs text-muted mb-1.5">Suggested categories:</p>
           <div className="flex flex-wrap gap-1.5">

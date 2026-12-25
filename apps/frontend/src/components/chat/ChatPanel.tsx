@@ -573,8 +573,7 @@ export default function ChatPanel({
         )}
         {!loadingHistory && messages.length === 0 && (
           <div className="p-8 rounded-md border border-dashed border-[var(--border)] text-center text-sm text-muted">
-            Ask a question about your reports, budgets, or reconciliation
-            health.
+            Ask a question about your reports or budgets.
           </div>
         )}
         {messages.map((m) => {
@@ -680,7 +679,7 @@ export default function ChatPanel({
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={2}
-          placeholder="Ask about spending trends, reports, or reconciliation..."
+          placeholder="Ask about spending trends or reports..."
           className="w-full resize-none bg-transparent px-1.5 py-1 text-sm outline-none placeholder:text-muted/70"
         />
         <div className="mt-1 flex items-center justify-between gap-3 px-1">

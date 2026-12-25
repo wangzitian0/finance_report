@@ -1,8 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import {
-  checkSeverityColor,
-  checkTypeLabel,
   confidenceLabel,
   countLabel,
   currencyCodeOrDash,
@@ -46,17 +44,6 @@ it("statusLabels (#1609 #1868 S5 #2728)", () => {
     ["", "Not recorded"],
   ] as const)
     expect(humanizeIdentifier(v)).toBe(e);
-  expect([
-    checkSeverityColor("high"),
-    checkSeverityColor("medium"),
-    checkSeverityColor("low"),
-  ]).toEqual(["text-[var(--error)]", "text-[var(--warning)]", "text-muted"]);
-  expect([
-    checkTypeLabel("duplicate"),
-    checkTypeLabel("transfer_pair"),
-    checkTypeLabel("anomaly"),
-    checkTypeLabel("manual_review"),
-  ]).toEqual(["Duplicate", "Transfer Pair", "Anomaly", "manual_review"]);
   for (const [s, v] of [
     ["ready", "success"],
     ["generated", "success"],

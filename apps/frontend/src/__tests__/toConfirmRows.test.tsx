@@ -18,13 +18,7 @@ const row = (id: string, description: string, to_confirm: boolean): BankStatemen
 
 describe("rows that nobody is sure of", () => {
   it("shows them first, marked, and counts them", () => {
-    render(
-      <TransactionTable
-        transactions={[row("a", "HAWKER", false), row("b", "XK-4471", true)]}
-        currency="SGD"
-        statementStatus="approved"
-      />,
-    );
+    render(<TransactionTable transactions={[row("a", "HAWKER", false), row("b", "XK-4471", true)]} currency="SGD" />);
 
     expect(screen.getByTestId("to-confirm-count")).toHaveTextContent("1 to confirm");
     const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
@@ -34,7 +28,7 @@ describe("rows that nobody is sure of", () => {
   });
 
   it("shows no count when every row is settled", () => {
-    render(<TransactionTable transactions={[row("a", "HAWKER", false)]} currency="SGD" statementStatus="approved" />);
+    render(<TransactionTable transactions={[row("a", "HAWKER", false)]} currency="SGD" />);
 
     expect(screen.queryByTestId("to-confirm-count")).toBeNull();
   });

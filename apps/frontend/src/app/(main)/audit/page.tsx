@@ -7,17 +7,13 @@ import { ChevronRight } from "lucide-react";
 
 import {
   ActionChecklist,
-  AiSuggestionsQueue,
-  CorrectionLoopProof,
   InvariantChecksGrid,
   NeedsConfirmationQueue,
   TemporalTimelineGrid,
   TrustScoreHero,
-  useAiSuggestions,
 } from "@/components/audit/AuditPanels";
 import { auditHubItems } from "@/components/navigation";
 import { PayersToConfirm } from "@/components/statements/BookRows";
-import { Stage2ReviewQueue } from "@/components/reconciliation/Stage2ReviewQueue";
 import { LoadingState, PageHeader } from "@/components/ui";
 import { useApiQuery } from "@/hooks/useApiQuery";
 import { useAttentionQueue } from "@/hooks/useAttentionQueue";
@@ -28,12 +24,11 @@ import { countLabel } from "@/lib/statusLabels";
 
 /**
  * `/audit`: three tabs, selected by `?tab=` (#2621 LE, #2646).
- *  - `needs-you`: the Needs Confirmation queue and the AI suggestions. `/attention`, `/confidence`
- *    and `/review/ai-suggestions` redirect here. A `run_id` adds the review of that run.
- *  - `health`: the trust score, the invariant checks, the 12-month timeline and the correction proof.
- *  - `books`: links to Reconciliation, Journal and Statements.
- * With no valid `tab`, the page opens on `needs-you` when an item needs the user or a `run_id` is
- * set, and on `health` when the queue and the suggestions are empty.
+ *  - `needs-you`: the payers to confirm and the Needs Confirmation queue.
+ *  - `health`: the trust score, the invariant checks and the 12-month timeline.
+ *  - `books`: links to Journal and Statements.
+ * With no valid `tab`, the page opens on `needs-you` when an item needs the user, and on `health`
+ * when the queue is empty.
  */
 const AUDIT_TABS = [
   { id: "needs-you", label: "Needs you" },
@@ -43,49 +38,29 @@ const AUDIT_TABS = [
 type AuditTab = (typeof AUDIT_TABS)[number]["id"];
 
 const BOOK_DESCRIPTIONS: Record<string, string> = {
-  "/reconciliation": "How well your statements reconcile, and anything still unmatched.",
   "/journal": "The double-entry ledger behind every figure in your reports.",
-  "/upload": "Uploaded bank, brokerage, and card statements with extraction status and transfers still in flight.",
+  "/upload": "Uploaded bank, brokerage, and card statements with extraction status.",
 };
 
 function isAuditTab(value: string | null | undefined): value is AuditTab {
   return AUDIT_TABS.some((tab) => tab.id === value);
 }
 
-/** The `/audit` URL of a tab. It keeps `run_id` and `statement_id`, so a tab switch keeps the review scope. */
-function auditTabHref(tab: AuditTab, searchParams: URLSearchParams): string {
-  const params = new URLSearchParams();
-  params.set("tab", tab);
-  for (const key of ["run_id", "statement_id"]) {
-    const value = searchParams.get(key);
-    if (value) params.set(key, value);
-  }
-  return `/audit?${params.toString()}`;
-}
-
 export default function AuditPage() {
   const searchParams = useSearchParams();
   const tabParam = searchParams?.get("tab");
-  const runId = searchParams?.get("run_id")?.trim() || null;
-  const statementId = searchParams?.get("statement_id")?.trim() || undefined;
   const queue = useAttentionQueue();
-  const suggestions = useAiSuggestions(statementId);
 
   // The badge counts the confidence queue, as the Home banner does: both read `useAttentionQueue`.
-  // The AI suggestions are not added: their list also holds the pending matches that the queue
-  // counts as one item. They still open this tab, by their `total` (the list is capped).
   const needsYouCount = queue.items?.length ?? 0;
-  const suggestionTotal = suggestions.data?.total ?? suggestions.data?.items?.length ?? 0;
-  const countsSettled = queue.items !== null && !suggestions.isPending;
+  const countsSettled = queue.items !== null;
   // A failed source opens `needs-you`: its error and its retry show there.
-  const failed = queue.failed || suggestions.isError;
   const settledDefault: AuditTab | null =
-    !countsSettled ? null : needsYouCount > 0 || suggestionTotal > 0 || failed ? "needs-you" : "health";
+    !countsSettled ? null : needsYouCount > 0 || queue.failed ? "needs-you" : "health";
   // The first settled default stays: a later count change or a retry of a failed source does not move the tab.
   const [defaultTab, setDefaultTab] = useState<AuditTab | null>(null);
   if (defaultTab === null && settledDefault !== null) setDefaultTab(settledDefault);
-  const activeTab: AuditTab | null = isAuditTab(tabParam) ? tabParam : runId ? "needs-you" : (defaultTab ?? settledDefault);
-  const params = new URLSearchParams(searchParams?.toString() ?? "");
+  const activeTab: AuditTab | null = isAuditTab(tabParam) ? tabParam : (defaultTab ?? settledDefault);
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-6">
@@ -95,7 +70,7 @@ export default function AuditPage() {
         {AUDIT_TABS.map((tab) => (
           <Link
             key={tab.id}
-            href={auditTabHref(tab.id, params)}
+            href={`/audit?tab=${tab.id}`}
             scroll={false}
             role="tab"
             aria-selected={activeTab === tab.id}
@@ -121,18 +96,6 @@ export default function AuditPage() {
           <div className="space-y-6">
             <PayersToConfirm />
             <NeedsConfirmationQueue />
-            {runId && (
-              <section aria-labelledby="run-review-heading" className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 id="run-review-heading" className="text-sm font-semibold">Review this reconciliation run</h2>
-                  <Link href={`/reconciliation?tab=review-queue&run_id=${encodeURIComponent(runId)}`} className="text-xs font-medium text-[var(--accent)] hover:underline">
-                    Open in Reconciliation Review queue
-                  </Link>
-                </div>
-                <Stage2ReviewQueue embedded runId={runId} />
-              </section>
-            )}
-            <AiSuggestionsQueue />
           </div>
         )}
         {activeTab === "health" && <HealthTab />}
@@ -205,7 +168,6 @@ function HealthTab() {
           <TemporalTimelineGrid timeline={data.timeline} />
         </>
       )}
-      <CorrectionLoopProof />
     </div>
   );
 }

@@ -44,7 +44,6 @@ const WORKFLOW_JARGON_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\binvariants\b/gi, "checks"],
   [/\binvariant\b/gi, "check"],
   [/\brollforward\b/gi, "continuity"],
-  [/\bleakage\b/gi, "unmatched transfers"],
 ];
 
 export function humanizeWorkflowText(value?: string | null): string {

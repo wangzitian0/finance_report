@@ -318,7 +318,7 @@ const WF_ST_EMPTY = mkWfSt({ primary_state: "empty", next_action: { type: "uploa
 export const WF_EVS: WorkflowEventListResponse = {
   total: 4, sessions: [WF_SESS as never],
   items: [
-    mkWfEv("e1", "blocked", "unread", "Reconciliation blocked", "reconciliation", "/reconciliation?tab=unmatched", "blocked") as never,
+    mkWfEv("e1", "blocked", "unread", "Payers to confirm", "journal", "/audit?tab=needs-you", "blocked") as never,
     mkWfEv("e2", "action_required", "unread", "Review required", "bank_statement", "/inbox", "blocked") as never,
     mkWfEv("e3", "success", "read", "Safe entries posted", "journal", "/journal", "ready") as never,
     mkWfEv("e4", "info", "read", "Statement uploaded", "bank_statement", "/statements/s4", "processing") as never,
@@ -544,7 +544,7 @@ const WF_HUMANIZE_CASES = [
 ] as const;
 const WF_ACTION_LINKS = [
   ["unknown", "Open workflow", "/inbox"], ["upload", "Upload statements", "/upload"], ["review_required", "Review required", "/inbox"],
-  ["resolve_blocker", "Resolve blocker", "/reconciliation?tab=unmatched"], ["open_report", "Open report package", "/reports/package"], ["wait", "View processing", "/inbox"],
+  ["resolve_blocker", "Resolve blocker", "/audit?tab=needs-you"], ["open_report", "Open report package", "/reports/package"], ["wait", "View processing", "/inbox"],
 ] as const;
 export const WF_POLL_CASES = [
   ["session", () => mkWfSt({ active_session: WF_SESS as never })], ["processing", () => mkWfSt({ primary_state: "processing" })],
@@ -558,7 +558,7 @@ export async function assertWfNotifCenter(
   await withMount(React.createElement(Comp), async () => {
     const b = await fBtn(/Workflow events/i); await waitFor(() => expect(b).toHaveTextContent("3")); expect(b).toHaveAccessibleName(/2 actions.*1 blocked/i);
     fireEvent.click(b); const d = await fDlg("Workflow events"); await fHdg("Upload-to-report session", undefined, d);
-    expect(within(d).getAllByRole("link", { name: "Open Reconciliation blocked" })[0]).toHaveAttribute("href", "/reconciliation?tab=unmatched");
+    expect(within(d).getAllByRole("link", { name: "Open Payers to confirm" })[0]).toHaveAttribute("href", "/audit?tab=needs-you");
     fireEvent.click(within(d).getAllByRole("button", { name: "Mark as read" })[0]); await wfCall(upd, "e1", "read");
     fireEvent.click(within(d).getAllByRole("button", { name: "Archive" })[1]); await wfCall(upd, "e2", "archived");
     const attn = lnk(/needs confirmation/i, d); expect(attn).toHaveAttribute("href", "/audit?tab=needs-you");

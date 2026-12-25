@@ -1,14 +1,13 @@
 {
   "version": 1,
-  "description": "Single source of truth for every live frontend route. State target: one of the 10 final pages. State shell: a page outside the 10 that the app shell needs.",
-  "target_page_count": 10,
+  "description": "Single source of truth for every live frontend route. State target: one of the 9 final pages. State shell: a page outside the 9 that the app shell needs.",
+  "target_page_count": 9,
   "routes": [
     { "path": "/", "state": "target" },
     { "path": "/reports", "state": "target" },
     { "path": "/upload", "state": "target" },
     { "path": "/statements/[id]", "state": "target" },
     { "path": "/audit", "state": "target" },
-    { "path": "/reconciliation", "state": "target" },
     { "path": "/journal", "state": "target" },
     { "path": "/chat", "state": "target" },
     { "path": "/portfolio", "state": "target" },

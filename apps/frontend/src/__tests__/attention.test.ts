@@ -23,28 +23,21 @@ const src: AttentionSources = {
     { id: "ap", original_filename: "a.pdf", status: "approved" },
   ],
   payers: payers("PayNow 4471", "CHEQUE 12", "WIRE"),
-  processing: [{ days_outstanding: 9 }, { days_outstanding: 2 }] as any,
 };
 it("attention", () => {
   const items = buildAttentionItems(src),
     byId = Object.fromEntries(items.map((i) => [i.id, i]));
   E(items.map((i) => i.id)).toEqual([
     "book:payers",
-    "processing:stalled",
     "statement:bad",
     "statement:ok",
   ]);
   E(items.map((i) => i.confidence)).toEqual(
     [...items.map((i) => i.confidence)].sort((a, b) => a - b),
   );
-  E([
-    byId["statement:bad"].href,
-    byId["book:payers"].href,
-    byId["processing:stalled"].href,
-  ]).toEqual([
+  E([byId["statement:bad"].href, byId["book:payers"].href]).toEqual([
     "/statements/bad",
     "/audit?tab=needs-you",
-    "/upload",
   ]);
   for (const i of items) E(i.reason.length).toBeGreaterThan(20);
   E(byId["statement:bad"].reason).toMatch(/balance/i);
@@ -63,7 +56,6 @@ it("attention", () => {
     buildAttentionItems({
       statements: [{ id: "a", original_filename: "a.pdf", status: "approved" }],
       payers: payers(),
-      processing: [],
     }),
   ).toEqual([]);
   const readinessItems = buildAttentionItems({
@@ -104,7 +96,7 @@ it("attention", () => {
           code: "unpaired_transfers_in_transit",
           label: "Unpaired transfers in transit",
           reason: "Pending transfers remain in Processing (1199).",
-          action_href: "/reconciliation?tab=matches",
+          action_href: "/audit?tab=needs-you",
         },
       ],
     },

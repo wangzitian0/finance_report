@@ -11,17 +11,16 @@ import { FlowStepBanner } from "@/components/workflow/WorkflowNotifications";
 import { ApiError, apiOperation } from "@/lib/api";
 import { apiOperationAllPages } from "@/lib/apiPages";
 import { track, ANALYTICS_EVENTS } from "@/lib/observability/analytics";
-import { ATTENTION_RETURN_HREF, ATTENTION_RETURN_LABEL, NEEDS_YOU_HREF, isAttentionOrigin, withAttentionSource } from "@/lib/workflow/attentionNavigation";
+import { ATTENTION_RETURN_HREF, ATTENTION_RETURN_LABEL, isAttentionOrigin, withAttentionSource } from "@/lib/workflow/attentionNavigation";
 import { BankStatement, BrokerageImportResponse, StatementRunHints, StatementRunKind, normalizeBankStatement } from "@/lib/types";
 import { PARSING_POLL_MS, canImportBrokerageStatement, currencyCodeOrDash } from "@/lib/statusLabels";
 import { formatPeriod } from "@/lib/date";
 import { invalidateLedgerDerivedQueries, invalidatePortfolioQueries } from "@/lib/queryClient";
-import { APP_ROUTES } from "@/components/navigation";
 import { INVALID_HINTS_MESSAGE, ParsingAttempts, RunAgainPanel, activeRunConflictMessage, isRunActive, noteProblem, normalizeNote } from "@/components/statements/StatementRuns";
 import {
   PdfPreviewPane,
   hasInlinePreview,
-  LowConfidenceReviewModal,
+  RowCategoryModal,
   BalanceIndicator,
   BrokerageImportResultBanner,
   ConflictResolutionDialog,
@@ -68,7 +67,6 @@ export default function StatementDetailPage() {
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
   const [conflictsResolved, setConflictsResolved] = useState(false);
-  const [economicReviewRequired, setEconomicReviewRequired] = useState(false);
   const [reviewingTxn, setReviewingTxn] = useState<Transaction | null>(null);
   const [envelopeDraft, setEnvelopeDraft] = useState<EnvelopeDraft>({
     accountId: "", currency: "", periodStart: "", periodEnd: "", openingBalance: "", closingBalance: "", rationale: "",
@@ -82,9 +80,6 @@ export default function StatementDetailPage() {
   const isParsed = statement?.status === "parsed";
   const isApproved = statement?.status === "approved";
   const bookRows = useBookRows(statementId, isApproved).data?.items ?? [];
-  // The backend holds an approval while a hand-typed journal entry may already be one of the rows.
-  const awaitsMatchDecision = Boolean(statement?.validation_error?.includes("match_pending"));
-  const awaitsOnlyMatchDecision = statement?.validation_error === "Economic review required: match_pending";
 
   const updatePolling = useCallback((enabled: boolean) => {
     pollingRef.current = enabled;
@@ -152,7 +147,6 @@ export default function StatementDetailPage() {
   useEffect(() => {
     mountedRef.current = true;
     setLoading(true);
-    setEconomicReviewRequired(false);
     setConflictsResolved(false);
     setReviewingTxn(null);
     setApprovedHere(false);
@@ -231,7 +225,7 @@ export default function StatementDetailPage() {
   });
   const runs = runsData?.items;
   const hasActiveRun = Boolean(runs?.some(isRunActive));
-  // The classify run writes the answers of the rows. The approve waits for its end (#2994).
+  // The classify run says what the payers are. The approve waits for its end (#2994).
   const classifyActive = Boolean(runs?.some((run) => run.kind === "classify" && isRunActive(run)));
   const extractActive = Boolean(runs?.some((run) => run.kind === "extract" && isRunActive(run)));
 
@@ -242,20 +236,6 @@ export default function StatementDetailPage() {
   const sourceEnvelopeReviewable = Boolean(review?.source_envelope_reviewable);
   const requiresEnvelopeConfirmation = isParsed && sourceEnvelopeReviewable && !review?.reviewed_envelope;
   const requiresOtherSourceReview = isParsed && !sourceEnvelopeReviewable && sourceMissingFacts.length > 0 && !review?.reviewed_envelope;
-  const hasUnclassifiedPendingTxns =
-    isParsed &&
-    !classifyActive &&
-    !requiresEnvelopeConfirmation &&
-    !requiresOtherSourceReview &&
-    (statement?.transactions ?? []).some(
-      (t) =>
-        (t.status ?? "pending") === "pending" &&
-        !t.category &&
-        !t.proposed_category &&
-        !t.confidence &&
-        !t.confidence_tier,
-    );
-
   const needsCustodyAccountSelection = isParsed && (requiresEnvelopeConfirmation || (review?.account_id === null && !requiresOtherSourceReview));
   const { data: custodyAccountsData } = useQuery({
     queryKey: ["statement-review-custody-accounts", statementId],
@@ -301,20 +281,19 @@ export default function StatementDetailPage() {
   };
 
   const approveMutation = useMutation({
-    mutationFn: (variables: { autoFill?: boolean } | void) => apiOperation(
+    mutationFn: () => apiOperation(
       "approve_statement_stage1_statements__statement_id__approvals_post",
       {
         path: { statement_id: statementId },
         body: {
           ...(envelopeDraft.accountId && !review?.account_id ? { account_id: envelopeDraft.accountId } : {}),
           create_account_if_missing: !review?.account_id && !envelopeDraft.accountId,
-          auto_fill_default_categories: Boolean(variables?.autoFill),
+          auto_fill_default_categories: false,
           ...(review?.source_result_digest ? { expected_source_result_digest: review.source_result_digest } : {}),
         },
       },
     ),
     onSuccess: () => {
-      setEconomicReviewRequired(false);
       track(ANALYTICS_EVENTS.REVIEW_APPROVED, { statement_id: statementId });
       showToast("Statement approved.", "success");
       setApproveDialogOpen(false);
@@ -324,18 +303,6 @@ export default function StatementDetailPage() {
     },
     onError: (err) => {
       refetchAfterConflict(err);
-      if (err instanceof ApiError && err.status === 409 && err.errorId === "economic_disposition_required") {
-        setEconomicReviewRequired(true);
-        setApproveDialogOpen(false);
-        showToast(
-          err.message.includes("match_pending")
-            ? "A suggested match needs your decision before entries can be posted."
-            : "Economic classification needs review before entries can be posted.",
-          "error",
-        );
-        void refetchReview();
-        return;
-      }
       showToast(err instanceof Error ? err.message : "Failed to approve", "error");
     },
   });
@@ -564,7 +531,6 @@ export default function StatementDetailPage() {
   const currentIndex = pendingStatements.findIndex((s) => s.id === statementId);
   const prevId = currentIndex > 0 ? pendingStatements[currentIndex - 1].id : null;
   const nextId = currentIndex >= 0 && currentIndex < pendingStatements.length - 1 ? pendingStatements[currentIndex + 1].id : null;
-  const returnTo = encodeURIComponent(`/statements/${statementId}`);
   // A CSV source has no preview panel, and the table takes the full width (#2647).
   const showPreview = hasInlinePreview(statement.original_filename || statement.file_path);
   const hasDocument = Boolean(statement.file_path) && statement.status !== "parsing";
@@ -648,26 +614,6 @@ export default function StatementDetailPage() {
           )}
           <ReviewActionBar onApprove={() => setApproveDialogOpen(true)} onReject={() => setRejectDialogOpen(true)} actionLoading={approveMutation.isPending || rejectMutation.isPending} balanceValid={balanceValid} statementStatus={statement.status} approvalBlockedReason={approvalBlockedReason} onResolveConflicts={hasUnresolvedConflicts ? () => setConflictDialogOpen(true) : undefined} onReparse={() => void runAgain("extract", { keywords: [], note: null })} reparsePending={runAgainMutation.isPending} />
         </div>
-      )}
-      {awaitsMatchDecision && isParsed && (
-        <section className="mb-4 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-4">
-          <h2 className="font-semibold text-[var(--foreground)]">A suggested match needs your decision</h2>
-          <p className="mt-1 text-sm text-muted">A journal entry that you typed in may be the same payment as a row of this statement, so the statement is not approved yet. Accept or reject the suggestion, or void your entry, then approve again.</p>
-          <div className="mt-3">
-            <Link href={APP_ROUTES.RECONCILIATION_MATCHES} className="btn-primary inline-flex">Review suggested matches</Link>
-          </div>
-        </section>
-      )}
-      {(economicReviewRequired || hasUnclassifiedPendingTxns || (statement.issue_codes ?? []).includes("ECONOMIC_DISPOSITION_REQUIRED")) && !awaitsOnlyMatchDecision && isParsed && (
-        <section className="mb-4 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning-muted)] p-4">
-          <h2 className="font-semibold text-[var(--foreground)]">Transaction classifications need review</h2>
-          <p className="mt-1 text-sm text-muted">These transactions need your confirmation before they can be posted into the journal. Auto-fill accepts the AI suggestion for each row and uses a general category for rows without one. A transfer or a card repayment is posted to the Processing account until the other side of the movement arrives. A loan payment goes to Loans Payable and a trade to Investments. A row in a foreign currency stays here for you. You can also review every row manually.</p>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => approveMutation.mutate({ autoFill: true })} disabled={approveMutation.isPending || hasActiveRun} className="btn-primary inline-flex items-center gap-2">{approveMutation.isPending ? "Approving..." : "Auto-Fill Default Categories & Approve"}</button>
-            <Link href={`${NEEDS_YOU_HREF}&statement_id=${encodeURIComponent(statementId)}&return_to=${returnTo}#ai-suggestions`} className="btn-secondary inline-flex">Review AI suggestions</Link>
-            <Link href={`/reconciliation?tab=unmatched&statement_id=${encodeURIComponent(statementId)}&return_to=${returnTo}`} className="btn-secondary inline-flex">Review transaction classifications</Link>
-          </div>
-        </section>
       )}
       {approvedNow && (
         <div className="mb-4 p-4 border border-[var(--success)]/30 bg-[var(--success-muted)] rounded-lg">
@@ -770,13 +716,13 @@ export default function StatementDetailPage() {
               </div>
             </div>
           ) : (
-            <TransactionTable transactions={statement.transactions} currency={statement.currency || "SGD"} onSelectTransaction={setReviewingTxn} statementStatus={statement.status} />
+            <TransactionTable transactions={statement.transactions} currency={statement.currency || "SGD"} onSelectTransaction={setReviewingTxn} />
           )}
         </div>
       </div>
-      <LowConfidenceReviewModal isOpen={reviewingTxn !== null} onClose={() => setReviewingTxn(null)} transaction={reviewingTxn} currency={reviewingTxn?.currency || statement.currency || "SGD"} onSuccess={() => { void refreshAfterReview(); }} />
+      <RowCategoryModal isOpen={reviewingTxn !== null} onClose={() => setReviewingTxn(null)} transaction={reviewingTxn} currency={reviewingTxn?.currency || statement.currency || "SGD"} onSuccess={() => { void refreshAfterReview(); }} />
       <ConflictResolutionDialog isOpen={conflictDialogOpen} onClose={() => setConflictDialogOpen(false)} otherStatementMatches={otherStatementMatches} onResolve={() => resolveConflictsMutation.mutate()} isResolving={resolveConflictsMutation.isPending} />
-      <ConfirmDialog isOpen={approveDialogOpen} onCancel={() => !approveMutation.isPending && setApproveDialogOpen(false)} onConfirm={() => approveMutation.mutate(hasUnclassifiedPendingTxns ? { autoFill: true } : undefined)} title="Approve Statement" message={(hasUnclassifiedPendingTxns ? "Transactions without a category will be filed under default categories. " : "") + (review?.account_id || envelopeDraft.accountId ? "This will approve the statement with balance validation. Proceed?" : "This will create and map an asset account for this statement, then approve it with balance validation. Proceed?")} confirmLabel="Approve" loading={approveMutation.isPending} />
+      <ConfirmDialog isOpen={approveDialogOpen} onCancel={() => !approveMutation.isPending && setApproveDialogOpen(false)} onConfirm={() => approveMutation.mutate()} title="Approve Statement" message={review?.account_id || envelopeDraft.accountId ? "This will approve the statement with balance validation. Proceed?" : "This will create and map an asset account for this statement, then approve it with balance validation. Proceed?"} confirmLabel="Approve" loading={approveMutation.isPending} />
       <ConfirmDialog isOpen={rejectDialogOpen} onCancel={() => !rejectMutation.isPending && setRejectDialogOpen(false)} onConfirm={handleReject} title="Reject Statement" message="Parsed transactions can't be edited. To fix a mis-parse, reject this statement with a reason. The reason guides the next parse, or run it again with hints on this page. This will mark the statement as rejected." confirmLabel="Reject" confirmVariant="danger" input={{ label: "Rejection Reason (optional)", placeholder: "Enter reason for rejection...", maxLength: 500 }} loading={rejectMutation.isPending} />
       <ConfirmDialog isOpen={deleteDialogOpen} title="Delete Statement" message="Are you sure you want to delete this statement? This action cannot be undone and will remove all associated parsed transactions and errors." confirmLabel="Delete" confirmVariant="danger" loading={deleteLoading} onConfirm={handleDeleteStatement} onCancel={() => setDeleteDialogOpen(false)} />
     </div>

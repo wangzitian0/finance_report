@@ -1,7 +1,7 @@
 /**
  * Query keys that several routes share (#2583 S4).
  *
- * Home, /audit, /upload, the `/reports` tabs and the reconciliation Workbench read the same
+ * Home, /audit, /upload and the `/reports` tabs read the same
  * endpoints with the same parameters. One key per endpoint-and-parameters pair lets react-query
  * serve a second reader from the cache and merge two readers that mount together into one request.
  * A route must build these keys here. It must not write its own key for the same request.
@@ -23,8 +23,6 @@ export const STATEMENT_COVERAGE_QUERY_KEY = ["statements", "coverage"] as const;
 export const REPORT_COVERAGE_QUERY_KEY = ["report", "coverage"] as const;
 /** `GET /reconciliation/stats`. */
 export const RECONCILIATION_STATS_QUERY_KEY = ["reconciliation", "stats"] as const;
-/** `GET /reconciliation/transfers/pending`. */
-export const PROCESSING_PENDING_QUERY_KEY = ["reconciliation", "transfers", "pending"] as const;
 /** `GET /book/payers?to_confirm=true`: the payers that a person has to name, most money first. */
 export const PAYERS_TO_CONFIRM_QUERY_KEY = ["book", "payers"] as const;
 /** The request of `PAYERS_TO_CONFIRM_QUERY_KEY`. */

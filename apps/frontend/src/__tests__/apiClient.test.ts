@@ -171,8 +171,8 @@ describe("apiErrorStructured", () => {
       stubStructuredFetch(status, body);
       let caught: unknown;
       try {
-        await apiOperation("batch_update_matches_reconciliation_matches_post", {
-          body: { action: "accept", match_ids: [] },
+        await apiOperation("create_correction_statements_corrections_post", {
+          body: { transaction_id: "t1", corrected_category: "DINING" },
         });
       } catch (e) {
         caught = e;
@@ -265,7 +265,6 @@ describe("apiOperationAllPages (#3156)", () => {
       "/statements",
       "/statements/pending-review",
       "/statements/{statement_id}/runs",
-      "/reconciliation/transfers/pending",
     ];
     const maxima = paths.map(
       (path) =>
