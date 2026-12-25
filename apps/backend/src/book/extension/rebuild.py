@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.book.base.categories import CATEGORIES, Category
 from src.book.base.postings import Book, Entry, Line, Side, without_hand_entries
-from src.book.base.resolution import events_of, judge, pair_transfers
+from src.book.base.resolution import LATEST, Event, events_of, judge, pair_transfers
 from src.book.orm.tables import Judgement, Resolution
 from src.extraction import read_statement_rows
 from src.identity import get_effective_base_currency
@@ -51,6 +51,19 @@ def _event_type(entry: Entry) -> str | None:
     if Side.IN_TRANSIT in sides:
         return "transfer_in" if entry.lines[0].direction is Direction.DEBIT else "transfer_out"
     return next((name for side, name in _BALANCES.items() if side in sides), None)
+
+
+def _days(events: list[Event]) -> dict[str, set[date]]:
+    """The days on which each currency needs a rate: its own, and those of an exchange that it may be a side of."""
+    moved: dict[str, set[date]] = defaultdict(set)
+    for event in events:
+        moved[event.first.currency].add(event.first.on)
+    every = set[date]().union(*moved.values())
+    near = {
+        currency: {on + timedelta(days=n) for on in own for n in range(-LATEST, LATEST + 1)}
+        for currency, own in moved.items()
+    }
+    return defaultdict(set, {currency: every & near[currency] for currency in moved})
 
 
 async def _rates(db: AsyncSession, base: str, days: dict[str, set[date]]) -> dict[tuple[str, date], Decimal]:
@@ -136,9 +149,7 @@ async def rebuild(db: AsyncSession, user_id: UUID) -> None:
     events = events_of(rows)
     hand = await lines_by_hand(db, user_id, {balance.account_id for balance in printed})
     base = await get_effective_base_currency(db, user_id=user_id)
-    days: dict[str, set[date]] = defaultdict(set)
-    for event in events:
-        days[event.first.currency].add(event.first.on)
+    days = _days(events)
     for balance in printed:
         days[balance.currency] |= {balance.start, balance.end}
     rates = await _rates(db, base, days)

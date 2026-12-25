@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -10,6 +11,7 @@ from httpx import AsyncClient
 
 from src.book.extension import payers
 from src.config import settings
+from src.pricing.orm.market_data import FxRate
 from tests.integration.test_core_journeys_books import _flows
 from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _upload
 
@@ -21,6 +23,8 @@ SAYS = {
     "CITI CARD PAYMENT": "CARD_REPAYMENT",
     "PAYMENT THANK YOU": "CARD_REPAYMENT",
     "SHOES": "SHOPPING",
+    "FX TO USD": "TRANSFER",
+    "FX FROM SGD": "TRANSFER",
 }
 # Name, account, and the file. The last day of January is on both bank files, and the bill is paid from the bank.
 FILES = {
@@ -109,3 +113,21 @@ async def test_the_reports_are_the_same_in_any_order_of_upload(client: AsyncClie
     assert gone.status_code == 204, gone.text
     assert await _flows(client) == _money("500.00", "90.00", "410.00")
     assert (await _balances(client))["DBS Savings"] == Decimal("1350.00")
+
+
+async def test_money_changed_into_another_currency_is_not_income(client: AsyncClient, db, asked: list[str]) -> None:
+    """The dollars arrive two days after the money left, on a day on which nothing left in dollars."""
+    db.add(
+        FxRate(base_currency="USD", quote_currency="SGD", rate_date=date(2026, 1, 1), rate=Decimal("1.25"), source="t")
+    )
+    await db.commit()
+    month = ("2026-01-01", "2026-01-31")
+    left = _bank_csv(*month, "1000.00", "750.00", [("2026-01-10", "FX TO USD", "250.00", "")])
+    came = _bank_csv(*month, "0.00", "200.00", [("2026-01-12", "FX FROM SGD", "", "200.00")])
+
+    await _upload(client, "sgd.csv", left, "DBS")
+    await _upload(client, "usd.csv", came.replace(b"SGD,2026", b"USD,2026"), "HSBC")
+
+    assert await _flows(client) == _money("0.00", "0.00", "0.00")
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-01-31")
+    assert Decimal(sheet["total_assets"]) == Decimal("1000.00")
