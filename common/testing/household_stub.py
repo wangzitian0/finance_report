@@ -29,6 +29,7 @@ from common.testing.household_ledger import PDF, Ledger, Statement
 
 STUB_CONFIDENCE = 95
 CLASSIFY_PROMPT = "Classify each personal-finance transaction"
+PAYERS_PROMPT = "These are the payers and payees on the bank and card statements"
 NATURE_PROMPT = "Say what each account of one person holds"
 PARSER_PROMPT = "financial statement parser"
 BROKERAGE_PROMPT = "securities statement parser"
@@ -263,6 +264,17 @@ class ModelStub:
                         }
                     )
             return json.dumps(proposals)
+        if PAYERS_PROMPT in prompt:
+            self.calls["payers"] += 1
+            said = {(key[4], key[1]): (key, category) for key, category in self.answers.items() if category}
+            judged = []
+            for row in rows:
+                key, category = said.get((row["text"], row["money"].upper()), (None, "TO_CONFIRM"))
+                self.answered |= {
+                    known for known in self.answers if known[4] == row["text"] and known[1] == row["money"].upper()
+                }
+                judged.append({"index": row["index"], "category": category, "why": "stated by the truth ledger"})
+            return json.dumps(judged)
         if NATURE_PROMPT in prompt:
             self.calls["account nature"] += 1
             return json.dumps([{"index": row["index"], "nature": None} for row in rows])

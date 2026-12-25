@@ -1,0 +1,183 @@
+"""Step 1 of the books: every line of every reading is a row, and the printed balances stand beside them."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from uuid import UUID, uuid5
+
+from sqlalchemy import exists, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.extraction.base.source_vocabulary import BankStatementStatus
+from src.extraction.extension.review_queue import resolve_secondary_currency_custody_account
+from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
+from src.extraction.orm.source_row import SourceRow
+from src.extraction.orm.statement_run import RunKind, RunState, StatementRun
+from src.extraction.orm.statement_summary import StatementSummary
+from src.ledger import AccountType, account_service
+
+#: The statements whose rows a person can see. Only the approved ones are in the reports.
+READ = (BankStatementStatus.PARSED, BankStatementStatus.APPROVED)
+
+
+@dataclass(frozen=True, slots=True)
+class StatementRow:
+    """One line of one file."""
+
+    id: UUID
+    statement_id: UUID
+    # None until the statement has an account.
+    account_id: UUID | None
+    # The account as the statement prints it.
+    account: str
+    is_card: bool
+    on: date
+    money_in: bool
+    amount: Decimal
+    currency: str
+    text: str
+    position: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class PrintedBalance:
+    """What a statement prints for one own account. An amount that is owed is below zero."""
+
+    statement_id: UUID
+    account_id: UUID
+    currency: str
+    start: date
+    end: date
+    opening: Decimal
+    closing: Decimal
+
+
+async def _keep_rows(db: AsyncSession, user_id: UUID) -> None:
+    """Add the rows of each reading that has none yet."""
+    readings = (
+        await db.execute(
+            select(StatementSummary.currency, StatementExtractionResultRecord)
+            .join(
+                StatementExtractionResultRecord,
+                StatementExtractionResultRecord.id == StatementSummary.current_extraction_result_id,
+            )
+            .where(
+                StatementSummary.user_id == user_id,
+                StatementSummary.status.in_(READ),
+                ~exists().where(SourceRow.result_id == StatementExtractionResultRecord.id),
+            )
+        )
+    ).all()
+    rows = [
+        {
+            "id": uuid5(reading.id, str(position)),
+            "user_id": user_id,
+            "statement_id": reading.statement_id,
+            "result_id": reading.id,
+            "position": position,
+            "row_date": date.fromisoformat(row["transaction_date"]),
+            "money_in": row["direction"] == "IN",
+            "amount": Decimal(row["amount"]),
+            "currency": row["currency"] or currency,
+            "text": row["description"],
+            "balance_after": Decimal(row["balance_after"]) if row.get("balance_after") is not None else None,
+        }
+        for currency, reading in readings
+        for position, row in enumerate(reading.payload["transactions"])
+    ]
+    for start in range(0, len(rows), 1000):
+        await db.execute(insert(SourceRow.__table__).values(rows[start : start + 1000]).on_conflict_do_nothing())
+
+
+def _balances(statement: StatementSummary) -> list[tuple[str, Decimal | None, Decimal | None]]:
+    each = [(b.currency.code, b.opening.amount, b.closing.amount) for b in statement.typed_currency_balances()]
+    if len(each) > 1:
+        return each
+    return [(statement.currency or "", statement.effective_opening_balance(), statement.closing_balance)]
+
+
+async def read_statement_rows(
+    db: AsyncSession, user_id: UUID, *, statuses: Collection[BankStatementStatus] = (BankStatementStatus.APPROVED,)
+) -> tuple[list[StatementRow], list[PrintedBalance]]:
+    """All rows of the statements of these states, and what those that have an account print as its balances."""
+    await _keep_rows(db, user_id)
+    statements = {
+        statement.id: statement
+        for statement in await db.scalars(
+            select(StatementSummary).where(StatementSummary.user_id == user_id, StatementSummary.status.in_(statuses))
+        )
+    }
+    results = [statement.current_extraction_result_id for statement in statements.values()]
+    stored = list(await db.scalars(select(SourceRow).where(SourceRow.result_id.in_(results), SourceRow.amount > 0)))
+    currencies: dict[UUID, set[str]] = defaultdict(set)
+    for row in stored:
+        currencies[row.statement_id].add(row.currency)
+
+    printed: list[PrintedBalance] = []
+    own: dict[tuple[UUID, str], UUID] = {}
+    cards: set[UUID] = set()
+    for statement in sorted(statements.values(), key=StatementSummary.chain_sort_key):
+        if statement.account_id is None:
+            continue
+        account = await account_service.get_account(db, user_id, statement.account_id)
+        if account.type is AccountType.LIABILITY:
+            cards.add(statement.id)
+        balances = _balances(statement)
+        for currency in sorted(currencies[statement.id] | {code for code, _, _ in balances}):
+            of = account
+            if currency != account.currency:
+                of = await resolve_secondary_currency_custody_account(
+                    db, statement=statement, user_id=user_id, currency=currency, account_type=account.type
+                )
+            own[(statement.id, currency)] = of.id
+        printed += [
+            PrintedBalance(
+                statement.id,
+                own[(statement.id, currency)],
+                currency,
+                statement.period_start,
+                statement.period_end,
+                opening,
+                closing,
+            )
+            for currency, opening, closing in balances
+            if None not in (opening, closing, statement.period_start, statement.period_end)
+        ]
+    rows = [
+        StatementRow(
+            id=row.id,
+            statement_id=row.statement_id,
+            account_id=own.get((row.statement_id, row.currency)),
+            account=" ".join(filter(None, (of.institution, of.account_last4))) or "account",
+            is_card=row.statement_id in cards,
+            on=row.on,
+            money_in=row.money_in,
+            amount=row.amount,
+            currency=row.currency,
+            text=row.text,
+            position=row.position,
+        )
+        for row in stored
+        for of in [statements[row.statement_id]]
+    ]
+    return rows, printed
+
+
+async def is_reading_statements(db: AsyncSession, user_id: UUID) -> bool:
+    """Whether another file of the user is still being read, so that its rows are not here yet."""
+    return bool(
+        await db.scalar(
+            select(
+                exists().where(
+                    StatementRun.user_id == user_id,
+                    StatementRun.kind == RunKind.EXTRACT,
+                    StatementRun.state.in_((RunState.REQUESTED, RunState.RUNNING)),
+                )
+            )
+        )
+    )

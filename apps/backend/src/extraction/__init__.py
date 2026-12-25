@@ -314,6 +314,12 @@ from src.extraction.extension.statement_validation import (
     resolve_statement_transactions,
     validate_balance_chain,
 )
+from src.extraction.extension.source_rows import (
+    PrintedBalance,
+    StatementRow,
+    is_reading_statements,
+    read_statement_rows,
+)
 from src.extraction.extension.source_document_links import (
     list_atomic_txn_source_document_ids,
     list_atomic_txn_source_document_ids_batch,
@@ -383,6 +389,10 @@ __all__ = [
     "IntentProposalOrigin",
     "JSON_MAX_TOKENS",
     "ParseJob",
+    "PrintedBalance",
+    "StatementRow",
+    "is_reading_statements",
+    "read_statement_rows",
     "RelationalLineageNode",
     "RetryableStatementIngestionError",
     "RetireStatementCommand",
@@ -633,6 +643,7 @@ def register_orm() -> None:
         layer2 as _layer2,
         retired_evidence_graph as _retired_evidence_graph,
         reviewed_statement_envelope as _reviewed_statement_envelope,
+        source_row as _source_row,
         statement_run as _statement_run,
         statement_summary as _statement_summary,
         tenant_scope_triggers as _tenant_scope_triggers,

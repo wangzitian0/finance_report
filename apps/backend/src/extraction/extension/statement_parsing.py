@@ -62,7 +62,11 @@ from src.extraction.extension.service import (
     ExtractionService,
 )
 from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError, parsing_heartbeat
-from src.extraction.extension.statement_classification_run import AUTO_APPROVE_CANDIDATE, execute_classify_run
+from src.extraction.extension.statement_classification_run import (
+    AUTO_APPROVE_CANDIDATE,
+    execute_classify_run,
+    judge_new_payers,
+)
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     is_high_confidence_auto_approve_candidate,
@@ -143,6 +147,7 @@ class StatementIngestionUseCase:
             except RetryableStatementIngestionError as error:
                 next_job = await self._end_failed_attempt(job, error, attempt=attempt)
                 if next_job is None:
+                    await self._ask_for_the_others(job.user_id)
                     raise
                 await self.sleep(PARSE_RETRY_DELAY_SECONDS)
                 job, attempt = next_job, attempt + 1
@@ -158,7 +163,14 @@ class StatementIngestionUseCase:
                     self.session_maker, run_id=classify_id, posting_dependencies=self.posting_dependencies
                 )
             outcome = replace(outcome, auto_posted_count=posted)
+        else:
+            await self._ask_for_the_others(job.user_id)
         return outcome
+
+    async def _ask_for_the_others(self, user_id: UUID) -> None:
+        """The last file of an upload asks for the payers of all of them, also when it could not be read itself."""
+        if self.posting_dependencies.rebuild_book is not None:
+            await judge_new_payers(self.session_maker, user_id, self.posting_dependencies)
 
     async def _attempt(self, job: ParseJob, content: bytes | None) -> StatementIngestionOutcome:
         return await _execute_statement_ingestion(

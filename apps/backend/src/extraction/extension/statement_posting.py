@@ -11,7 +11,7 @@ import re
 from uuid import UUID
 
 from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import (
     STATEMENT_BALANCE_TOLERANCE,
@@ -126,6 +126,9 @@ class StatementPostingDependencies:
     base_currency_resolver: BaseCurrencyResolver | None = None
     disposition_orchestrator: DispositionOrchestrator | None = None
     settle_transfers: TransferSettler | None = None
+    # Makes the entries follow from all rows. With it, nothing here posts, joins or settles.
+    rebuild_book: Callable[[AsyncSession, UUID], Awaitable[None]] | None = None
+    ask_payers: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[bool]] | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -271,6 +274,8 @@ async def settle_transfers_after_change(
     base_currency: str | None = None,
 ) -> None:
     """A statement came into the books or left them, so the other side of any transfer may have changed."""
+    if dependencies is not None and dependencies.rebuild_book is not None:
+        return await dependencies.rebuild_book(db, user_id)
     if dependencies is not None and dependencies.settle_transfers is not None:
         base = await resolve_statement_base_currency(
             db, user_id, base_currency=base_currency, dependencies=dependencies
@@ -293,6 +298,8 @@ async def auto_create_posted_entries_for_statement(
     base_currency: str | None = None,
 ) -> StatementPostingOutcome:
     """Delegate the economic disposition of an approved statement to the composed orchestrator."""
+    if dependencies.rebuild_book is not None:
+        return StatementPostingOutcome(status=StatementPostingStatus.POSTED, created_count=0)
     if transactions is None:
         transactions = await resolve_statement_transactions(db, statement)
     if not transactions:
@@ -1409,6 +1416,8 @@ async def try_auto_post_statement_opening_balance(
     dependencies: StatementPostingDependencies | None = None,
     base_currency: str | None = None,
 ) -> bool:
+    if dependencies is not None and dependencies.rebuild_book is not None:
+        return False
     if statement.effective_opening_balance() is None or statement.period_start is None or statement.account_id is None:
         raise ValidationFailedError("Statement opening balance, date, and account are required before posting")
     resolved_base = await resolve_statement_base_currency(

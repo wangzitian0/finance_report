@@ -252,17 +252,18 @@ async def approve_statement_stage1(
         preloaded_account = await _pkg.create_statement_account_from_confirmation(db, statement, user_id)
     elif not statement.account_id:
         preloaded_account = await _pkg.resolve_statement_posting_account(db, statement, user_id)
+    dependencies = _pkg.compose_statement_posting_dependencies()
     outcome = await _pkg.approve_statement_workflow(
         db,
         statement_id,
         user_id,
-        dependencies=_pkg.compose_statement_posting_dependencies(),
+        dependencies=dependencies,
         preloaded_bank_account=preloaded_account,
         base_currency=await ctx.get_base_currency(),
         expected_source_result_digest=request.expected_source_result_digest if request else None,
         fill_default_categories=(
             partial(_pkg.auto_fill_default_statement_dispositions, db, statement, user_id)
-            if request and request.auto_fill_default_categories
+            if request and request.auto_fill_default_categories and dependencies.rebuild_book is None
             else None
         ),
     )

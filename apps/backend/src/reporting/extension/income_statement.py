@@ -15,7 +15,6 @@ from src.ledger import (
     AccountNature,
     AccountLike,
     AccountType,
-    JournalEntryAuthorityState,
     JournalEntryView,
     JournalLineLike,
     JournalLineView,
@@ -38,6 +37,7 @@ from src.reporting.extension.reporting_calc import (
     _month_start,
     _normalize_currency,
     _provenance_from_source_type,
+    is_proven,
     _quantize_money,
     _signed_amount,
 )
@@ -184,12 +184,7 @@ async def generate_income_statement(
             signed_total = _signed_amount(account.type, line.direction, converted_total)
             balances[account.id] += signed_total
             if include_economic_categories:
-                category = (
-                    (line.tags or {}).get("economic_category")
-                    if entry.decision_authority_state == JournalEntryAuthorityState.ANCHORED
-                    and entry.decision_anchor_id is not None
-                    else None
-                )
+                category = (line.tags or {}).get("economic_category") if is_proven(entry) else None
                 report_line = economic_category_line(
                     category if isinstance(category, str) else None, account.type.value
                 )
