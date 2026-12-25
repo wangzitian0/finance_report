@@ -1058,73 +1058,6 @@ def compare_oracle_with_platform_reports(
 evaluate_three_statement_consistency = compare_oracle_with_platform_reports
 
 
-def _ordered_extracted_transactions(raw_rows: Any) -> list[Mapping[str, Any]]:
-    rows = [r for r in (raw_rows or ()) if isinstance(r, Mapping)]
-    if any(r.get("source_row") is not None for r in rows):
-        return [
-            r
-            for _, r in sorted(
-                enumerate(rows),
-                key=lambda item: (
-                    0 if item[1].get("source_row") is not None else 1,
-                    int(item[1]["source_row"])
-                    if item[1].get("source_row") is not None
-                    else item[0],
-                    item[0],
-                ),
-            )
-        ]
-    if len(rows) >= 2:
-        first_dt = str(rows[0].get("txn_date") or "")
-        last_dt = str(rows[-1].get("txn_date") or "")
-        if first_dt and last_dt and first_dt > last_dt:
-            return list(reversed(rows))
-    return rows
-
-
-def _parse_optional_dec(raw: Any) -> Decimal | None:
-    if raw is None or isinstance(raw, (bool, float)):
-        return None
-    if isinstance(raw, str) and not raw.strip():
-        return None
-    return _to_dec(raw)
-
-
-def build_review_envelope_payload(
-    rev: Mapping[str, Any], spec: Any, acc_id: str | None
-) -> dict[str, Any]:
-    """Build review envelope strictly from extracted values; never backfill missing facts from ground-truth specs."""
-    opening = rev.get("opening_balance")
-    closing = rev.get("closing_balance")
-    if opening is None or closing is None:
-        ordered_rows = _ordered_extracted_transactions(rev.get("transactions"))
-        if ordered_rows:
-            if opening is None:
-                first = ordered_rows[0]
-                bal = _parse_optional_dec(first.get("balance_after"))
-                amt = _parse_optional_dec(first.get("amount"))
-                direction = str(first.get("direction") or "").upper()
-                if bal is not None and amt is not None:
-                    if direction == "IN":
-                        opening = _q2(bal - amt)
-                    elif direction == "OUT":
-                        opening = _q2(bal + amt)
-            if closing is None:
-                last_bal = _parse_optional_dec(ordered_rows[-1].get("balance_after"))
-                if last_bal is not None:
-                    closing = last_bal
-    return {
-        "source_result_digest": rev.get("source_result_digest"),
-        "account_id": acc_id,
-        "currency": rev.get("currency"),
-        "period_start": rev.get("period_start"),
-        "period_end": rev.get("period_end"),
-        "opening_balance": str(opening) if opening is not None else None,
-        "closing_balance": str(closing) if closing is not None else None,
-        "rationale": f"Oracle confirmation for {getattr(spec, 'fixture_id', 'statement')}",
-    }
-
-
 def run_live_pdf_statement_verification(
     client: Any,
     spec: CorpusStatementSpec,
@@ -1150,14 +1083,14 @@ def run_live_pdf_statement_verification(
         deadline = time.monotonic() + int(poll_timeout_seconds)
         last_log = time.monotonic()
         last_status = "unknown"
-        rev: dict[str, Any] | None = None
+        read: dict[str, Any] | None = None
         while time.monotonic() < deadline:
-            r = client.get(f"/api/statements/{stmt_id}/review")
+            r = client.get(f"/api/statements/{stmt_id}")
             if r.status_code == 200:
                 d = r.json()
                 last_status = str(d.get("status") or "unknown")
                 if d.get("status") in ("parsed", "approved", "rejected"):
-                    rev = d
+                    read = d
                     break
             else:
                 last_status = f"http_{r.status_code}"
@@ -1168,7 +1101,7 @@ def run_live_pdf_statement_verification(
                 )
                 last_log = time.monotonic()
             time.sleep(int(poll_interval_seconds))
-        if rev is None:
+        if read is None:
             runs_summary = ""
             try:
                 runs_r = client.get(f"/api/statements/{stmt_id}/runs")
@@ -1179,31 +1112,28 @@ def run_live_pdf_statement_verification(
             raise TimeoutError(
                 f"Timed out waiting for {spec.fixture_id} ({stmt_id}, last_status={last_status}){runs_summary}"
             )
-        # The classify run follows the extract run: wait for it, then read the review that holds its answers.
+        # A file goes into the books while its run goes on, and the classify run follows: wait for both, then read.
         wait_for_statement_runs_sync(client, f"/api/statements/{stmt_id}/runs")
-        rev_resp = client.get(f"/api/statements/{stmt_id}/review")
-        if rev_resp.status_code != 200:
+        read_resp = client.get(f"/api/statements/{stmt_id}")
+        if read_resp.status_code != 200:
             raise RuntimeError(
-                f"Review fetch failed for {spec.fixture_id}: {rev_resp.status_code}"
+                f"Statement fetch failed for {spec.fixture_id}: {read_resp.status_code}"
             )
-        rev = rev_resp.json()
+        read = read_resp.json()
 
-        if rev.get("status") == "rejected":
+        if read.get("status") != "approved":
             del_resp = client.delete(f"/api/statements/{stmt_id}")
             deleted = True
-            issue_codes = [str(c) for c in (rev.get("issue_codes") or ()) if c]
-            meta = rev.get("extraction_metadata")
-            quarantined_rows = (
-                meta.get("quarantined_transactions")
-                if isinstance(meta, Mapping)
-                else ()
-            )
-            quarantined_count = (
-                len(quarantined_rows) if isinstance(quarantined_rows, Sequence) else 0
-            )
+            issue_codes = [str(c) for c in (read.get("issue_codes") or ()) if c]
+            quarantined_count = len(read.get("quarantined_transactions") or ())
             cleanup_ok = del_resp.status_code in (200, 204)
+            verdict = (
+                "STATEMENT_REJECTED"
+                if read.get("status") == "rejected"
+                else "NOT_IN_THE_BOOKS"
+            )
             failures = [
-                f"STATEMENT_REJECTED ({','.join(issue_codes) or 'quarantined'}, quarantined_rows={quarantined_count})"
+                f"{verdict} ({','.join(issue_codes) or read.get('validation_error')}, quarantined_rows={quarantined_count})"
             ]
             if not cleanup_ok:
                 failures.append(
@@ -1212,7 +1142,7 @@ def run_live_pdf_statement_verification(
             return {
                 "fixture_id": spec.fixture_id,
                 "statement_id": stmt_id,
-                "statement_status": "rejected",
+                "statement_status": read.get("status"),
                 "issue_codes": issue_codes,
                 "quarantined_row_count": quarantined_count,
                 "delete_status": del_resp.status_code,
@@ -1228,49 +1158,6 @@ def run_live_pdf_statement_verification(
                     "failures": failures,
                 },
             }
-
-        if rev.get("status") == "parsed":
-            acc_id = rev.get("account_id")
-            if rev.get("source_envelope_confirmation_required") or rev.get(
-                "source_envelope_reviewable"
-            ):
-                if not acc_id and hasattr(client, "post"):
-                    is_cc = spec.doc_type == "credit_card"
-                    ar = client.post(
-                        "/api/accounts",
-                        json={
-                            "name": f"{spec.institution} ({spec.currency})",
-                            "type": "LIABILITY" if is_cc else "ASSET",
-                            "currency": rev.get("currency") or spec.currency,
-                            "code": "2100" if is_cc else "1110",
-                        },
-                    )
-                    if ar.status_code in (200, 201) and isinstance(
-                        aj := ar.json(), Mapping
-                    ):
-                        acc_id = aj.get("id")
-                er = client.post(
-                    f"/api/statements/{stmt_id}/review-envelopes",
-                    json=build_review_envelope_payload(rev, spec, acc_id),
-                )
-                if er.status_code not in (200, 201):
-                    raise RuntimeError(
-                        f"Envelope confirmation failed for {spec.fixture_id}: {er.status_code} {er.text}"
-                    )
-            approval_body = {
-                "account_id": acc_id,
-                "create_account_if_missing": True,
-            }
-            review = client.get(f"/api/statements/{stmt_id}/review")
-            if review.status_code == 200 and review.json().get("source_result_digest"):
-                approval_body["expected_source_result_digest"] = review.json()[
-                    "source_result_digest"
-                ]
-            ap = client.post(f"/api/statements/{stmt_id}/approvals", json=approval_body)
-            if ap.status_code not in (200, 201):
-                raise RuntimeError(
-                    f"Approve failed for {spec.fixture_id}: {ap.status_code} {ap.text}"
-                )
 
         def _fetch_report_or_empty(
             path: str, *, params: Mapping[str, str]
@@ -1316,7 +1203,7 @@ def run_live_pdf_statement_verification(
             report_currency=spec.currency,
             treat_transfers_as_clearing_asset=True,
         )
-        extracted_txns = rev.get("transactions")
+        extracted_txns = read.get("transactions")
         extracted_txn_count = (
             len(extracted_txns) if isinstance(extracted_txns, Sequence) else None
         )
@@ -1345,8 +1232,8 @@ def run_live_pdf_statement_verification(
         return {
             "fixture_id": spec.fixture_id,
             "statement_id": stmt_id,
-            "statement_status": rev.get("status"),
-            "issue_codes": list(rev.get("issue_codes") or ()),
+            "statement_status": read.get("status"),
+            "issue_codes": list(read.get("issue_codes") or ()),
             "delete_status": del_resp.status_code,
             "comparison": comp.to_dict(),
         }
@@ -1564,7 +1451,9 @@ def _execute_fixtures(
     def _run_live(spec: CorpusStatementSpec) -> dict[str, Any]:
         nonlocal rate_limit_hits
         if abort_rate_limited.is_set():
-            return _rate_limited_result(spec, "Aborted after upstream provider_rate_limited (HTTP 429)")
+            return _rate_limited_result(
+                spec, "Aborted after upstream provider_rate_limited (HTTP 429)"
+            )
         res = _run_live_fixture(app_url, spec)  # type: ignore[arg-type]
         if _result_is_rate_limited(res):
             with rate_limit_lock:
@@ -1941,7 +1830,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         report_data["summary"]["error_code_counts"] = {error_code: 1}
         report_data["summary"]["fail_fast_reason"] = reason
         _save_oracle_outputs(
-            report_data, json_report=args.json_report, output_summary=args.output_summary
+            report_data,
+            json_report=args.json_report,
+            output_summary=args.output_summary,
         )
         return 1
 
