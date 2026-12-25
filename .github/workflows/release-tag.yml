@@ -1,20 +1,22 @@
-# Cut the release tag vX.Y.Z from the green Preview verdict of the infra2 ledger, and point the
-# backend and frontend images at the tag in the same run (finance_report#3470;
-# wangzitian0/infra2-sdk#423, T3a). The shared workflow reads the verdict, retags the images
+# Cut the release tag vX.Y.Z when the CI of a main commit is green, and point the backend and
+# frontend images at the tag in the same run (wangzitian0/infra2-sdk#462). The shared workflow picks
+# the newest main commit without a tag whose own push run of ci.yml passed, retags its images
 # (`imagetools create --prefer-index=false`), then creates the tag through the API.
-# A tag that a workflow creates with its own token starts no workflow that runs on a tag push, so
-# the shared workflow does the retag. `ci.yml` has no tag trigger and no retag job (T3b).
-# It runs every 15 minutes, and on dispatch; a run that finds no untagged commit with a passing
-# Preview record ends green and writes nothing.
+# The tag does not say that Preview passed: infra2 holds a tag out of Staging until its commit has a
+# passing Preview record (`check_app_preview_verified`).
+# It runs at the end of CI, while the commit is still the tip of main: the token of a run cannot tag
+# an older commit once a workflow file has changed after it (wangzitian0/infra2-sdk#445).
 name: Release tag
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       bump:
-        description: "Version part to raise: patch (default), minor or major; a Preview verdict is still required"
+        description: "Version part to raise: patch (default), minor or major; a green CI run is still required"
         type: choice
         options: [patch, minor, major]
         default: patch
@@ -29,13 +31,15 @@ permissions:
 jobs:
   tag:
     permissions:
+      actions: read
       contents: write
       packages: write
-    uses: wangzitian0/infra2-sdk/.github/workflows/app-release-tag.yml@2ee13a1b43ad812ec28b1445ddd8830ad12f0639 # v4.17.1
+    uses: wangzitian0/infra2-sdk/.github/workflows/app-release-tag.yml@fb644ca2390d43949fe02ee4218985b9aecb57a8 # v4.18.4
     with:
-      app: finance_report
       images: '["ghcr.io/wangzitian0/finance_report-backend","ghcr.io/wangzitian0/finance_report-frontend"]'
       source_tag_prefix: ""
-      # A scheduled run has no inputs: it raises the patch part and writes.
+      evidence: ci
+      ci_workflow: ci.yml
+      # A run after CI has no inputs: it raises the patch part and writes.
       bump: ${{ inputs.bump || 'patch' }}
       dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
