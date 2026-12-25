@@ -1,7 +1,7 @@
 """Take the sequences of ``data/household_book/card_cases.yaml``, each with a user of its own.
 
 The household uploads every statement once. These cases take the steps that change what an
-card repayment means: a refund of its amount, a statement deleted or rejected. The truth of each measurement is the arithmetic of the case file, never an answer of
+card repayment means: a refund of its amount, a statement deleted and given again. The truth of each measurement is the arithmetic of the case file, never an answer of
 the product.
 """
 
@@ -29,11 +29,9 @@ from common.testing.household_client import (
 
 CASES_PATH = truth.LEDGER_PATH.with_name("card_cases.yaml")
 
-UPLOAD, NAME_CARD, APPROVE, REJECT, DELETE, TURN_OFF, MEASURE = (
+UPLOAD, NAME_CARD, DELETE, TURN_OFF, MEASURE = (
     "upload",
     "name_the_card",
-    "approve",
-    "reject",
     "delete",
     "turn_off",
     "measure",
@@ -80,11 +78,11 @@ def _check(case: str, ledger: truth.Ledger, steps: tuple[tuple[str, str], ...]) 
     for kind, target in steps:
         if kind == NAME_CARD and target not in payments:
             raise truth.LedgerError(f"{case}: {target!r} is not a payment to a card")
-        if kind in (UPLOAD, APPROVE, REJECT, DELETE) and target not in statements:
+        if kind in (UPLOAD, DELETE) and target not in statements:
             raise truth.LedgerError(f"{case}: {target!r} is not a statement")
         if kind == TURN_OFF and target not in SETTINGS:
             raise truth.LedgerError(f"{case}: {target!r} is not a setting a case turns off")
-        if kind not in (UPLOAD, NAME_CARD, APPROVE, REJECT, DELETE, TURN_OFF, MEASURE):
+        if kind not in (UPLOAD, NAME_CARD, DELETE, TURN_OFF, MEASURE):
             raise truth.LedgerError(f"{case}: unknown step of the user: {kind}")
     if not steps or steps[-1][0] != MEASURE:
         raise truth.LedgerError(f"{case}: a case ends with a measurement")
@@ -160,7 +158,8 @@ class _CaseUser:
         parsed = self.household.settle(statement_id)
         if parsed["status"] == "rejected":
             return False, f"parse rejected: {parsed.get('validation_error')}"
-        return True, ""
+        problem = "" if parsed["status"] == "approved" else self.household.say_account(source, statement_id)
+        return not problem, problem
 
     def _name_the_card(self, event: str) -> tuple[bool, str]:
         """The user types the payment by hand, from the bank account to the card. It stands for the rows."""
@@ -184,32 +183,6 @@ class _CaseUser:
 
     def _turn_off(self, setting: str) -> tuple[bool, str]:
         return self._answer(self.client.patch("/users/me/settings", json={setting: False}))
-
-    def _approve(self, statement: str) -> tuple[bool, str]:
-        statement_id = self.household.uploads.get(statement)
-        if statement_id is None:
-            return False, "the statement was never uploaded"
-        self.given.add(statement)
-        if self.household.settle(statement_id)["status"] == "approved":
-            return True, "approved by itself"
-        problem = self.household.approve(self._source(statement), statement_id)
-        approved = self.household.settle(statement_id)["status"] == "approved"
-        return approved, problem or ("" if approved else "left in review")
-
-    def _reject(self, statement: str) -> tuple[bool, str]:
-        statement_id = self.household.uploads.get(statement)
-        if statement_id is None:
-            return False, "the statement was never uploaded"
-        status = self.household.settle(statement_id)["status"]
-        if status == "approved":
-            # It is in the books already. There the page offers Delete, and the file can be uploaded again.
-            deleted, problem = self._delete(statement)
-            return self._upload(statement) if deleted else (False, problem)
-        if status != "parsed":
-            return False, "the page offers Reject only while a statement is in review"
-        self.given.discard(statement)
-        response = self.client.post(f"/statements/{statement_id}/rejections", json={"notes": "The wrong file."})
-        return self._answer(response, statement_id)
 
     def _delete(self, statement: str) -> tuple[bool, str]:
         statement_id = self.household.uploads.get(statement)
