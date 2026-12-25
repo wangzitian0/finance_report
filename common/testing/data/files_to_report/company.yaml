@@ -20,3 +20,5 @@ report:
   assets: "699895.65"
   liabilities: "0.00"
   net_worth: "699895.65"
+# No totals by category: the company's profit and loss (page 5) is for another period and for one account more
+# than is uploaded, and its income is fees, not the deposits on these statements.
