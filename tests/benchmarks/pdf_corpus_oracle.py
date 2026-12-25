@@ -1538,10 +1538,8 @@ def _classify_oracle_error(result: Mapping[str, Any]) -> str:
         or "sha256" in combined
     ):
         return "MISSING_PDF_FIXTURE"
-    if "Envelope confirmation failed" in combined:
-        return "ENVELOPE_CONFIRMATION_FAILED"
-    if "Approve failed" in combined:
-        return "APPROVAL_BLOCKED"
+    if "NOT_IN_THE_BOOKS" in combined:
+        return "NOT_IN_THE_BOOKS"
     if "Upload failed" in combined:
         return "UPLOAD_FAILED"
     if result.get("comparison") is not None or failures_text:

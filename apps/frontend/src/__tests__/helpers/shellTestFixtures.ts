@@ -139,7 +139,7 @@ export const OPS = {
   LIN: "account_lineage_reports_account_lineage_get", NW_TS: "net_worth_timeseries_reports_net_worth_timeseries_get", COV: "report_coverage_reports_coverage_get",
   CURR: "get_available_currencies_reports_currencies_get", BASE_CURR: "get_base_currency_users_me_settings_base_currency_get",
   PUT_BASE_CURR: "update_base_currency_users_me_settings_base_currency_put", WF: "get_workflow_status_endpoint_workflow_status_get",
-  STMT_LIST: "list_statements_statements_get", STMT_REV: "get_statement_for_review_statements__statement_id__review_get",
+  STMT_LIST: "list_statements_statements_get",
   BOOK_STATS: "stats_book_stats_get",
   SUG: "suggestions_chat_suggestions_get",
   CHAT_HIST: "chat_history_chat_history_get", CHAT_DEL: "delete_session_chat_sessions__session_id__delete", CHAT_POST: "chat_message_chat_post",

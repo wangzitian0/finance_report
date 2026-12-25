@@ -13,34 +13,9 @@ export const MUTATION_INVALIDATION_MATRIX: readonly MutationInvalidationRule[] =
       invalidates: [["accounts"]],
     },
     {
-      flow: "statements.review.approve",
-      file: "app/(main)/statements/[id]/page.tsx",
-      invalidates: [["statement-review"], ["pending-statements"]],
-    },
-    {
-      flow: "statements.review.reject",
-      file: "app/(main)/statements/[id]/page.tsx",
-      invalidates: [["statement-review"], ["pending-statements"]],
-    },
-    {
-      flow: "statements.review.resolve-conflicts",
-      file: "app/(main)/statements/[id]/page.tsx",
-      invalidates: [["statement-conflicts"]],
-    },
-    {
-      flow: "statements.review.confirm-envelope",
-      file: "app/(main)/statements/[id]/page.tsx",
-      invalidates: [["statement-review"]],
-    },
-    {
-      flow: "statements.review.create-custody-account",
-      file: "app/(main)/statements/[id]/page.tsx",
-      invalidates: [["statement-review-custody-accounts"]],
-    },
-    {
       flow: "statements.runs.run-again",
       file: "app/(main)/statements/[id]/page.tsx",
-      invalidates: [["statement-runs"], ["statement-review"]],
+      invalidates: [["statement-runs"]],
     },
     {
       flow: "portfolio.price-update",
