@@ -947,7 +947,6 @@ async def test_get_financial_context_counts_only_the_matches_of_the_user(db: Asy
     ) == ("SGD 500.00", "SGD 200.00", "0", "1", "50.0%")
 
 
-
 async def test_get_financial_context_shows_a_historical_month_and_the_rollforward(db: AsyncSession) -> None:
     today = date.today()
     u_hist, u_roll = (await UserFactory.create_async(db)).id, (await UserFactory.create_async(db)).id
