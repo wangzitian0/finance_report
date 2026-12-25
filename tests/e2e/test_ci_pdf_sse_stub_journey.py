@@ -48,8 +48,11 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     parsed = await poll_statement_via_page(
         page, statement_id, timeout_ms=60000, poll_ms=1000
     )
-    assert parsed["status"] in ("parsed", "approved"), parsed.get("validation_error")
+    # The file proves itself, so it is in the books without a click.
+    assert parsed["status"] == "approved", parsed.get("validation_error")
     assert_statement_rows_equal(parsed["transactions"], expected["events"])
+
+    await _take_out_of_the_books(page, statement_id)
 
     await page.goto(
         get_url(f"/statements/{statement_id}"), wait_until="domcontentloaded"
@@ -154,6 +157,17 @@ async def test_ci_pdf_sse_stub_preview_mismatch_reject_and_post(
     assert Decimal(str(inc["net_income"])) == expected_income - expected_expense
 
 
+async def _take_out_of_the_books(page: Page, statement_id: str) -> None:
+    """A person rejects a statement. It is read once more, and then it waits for them."""
+    taken_out = await page.request.post(
+        get_url(f"/api/statements/{statement_id}/rejections"), data={}
+    )
+    assert taken_out.status == 200, await taken_out.text()
+    await poll_statement_via_page(
+        page, statement_id, timeout_ms=60000, poll_ms=1000, target_statuses=("parsed",)
+    )
+
+
 async def _upload_gxs_pdf(page: Page, tmp_path: Path, name: str) -> tuple[str, Path]:
     """Upload a fresh copy of the committed GXS fixture through the upload page and wait for its rows."""
     pdf = tmp_path / name
@@ -165,7 +179,7 @@ async def _upload_gxs_pdf(page: Page, tmp_path: Path, name: str) -> tuple[str, P
     parsed = await poll_statement_via_page(
         page, statement_id, timeout_ms=60000, poll_ms=1000
     )
-    assert parsed["status"] == "parsed", parsed.get("validation_error")
+    assert parsed["status"] == "approved", parsed.get("validation_error")
     return statement_id, pdf
 
 
@@ -178,23 +192,6 @@ async def test_balance_sheet_amount_leads_by_clicks_to_the_pdf_it_came_from(
     page = authenticated_page_unique
     await assert_pinned_via_page(page, record_property)
     statement_id, pdf = await _upload_gxs_pdf(page, tmp_path, "gxs-provenance.pdf")
-
-    await page.goto(
-        get_url(f"/statements/{statement_id}"), wait_until="domcontentloaded"
-    )
-    approve = page.get_by_role("button", name="Approve", exact=True)
-    await expect(approve).to_be_enabled(timeout=30000)
-    async with page.expect_response(
-        lambda r: f"/api/statements/{statement_id}/approvals" in r.url
-        and r.request.method == "POST"
-    ) as approval:
-        await approve.click()
-        await (
-            page.locator('[role="dialog"]')
-            .get_by_role("button", name="Approve", exact=True)
-            .click()
-        )
-    assert (await approval.value).status == 200
 
     expected = json.loads(EXPECTED_PATH.read_text())["statement"]
     cutoff = expected["period_end"]
@@ -238,7 +235,7 @@ async def test_balance_sheet_amount_leads_by_clicks_to_the_pdf_it_came_from(
 @pytest.mark.uc("UC-17")
 @pytest.mark.e2e
 @pytest.mark.no_ledger_journey(
-    reason="Asks the assistant about a statement row under review; nothing is approved"
+    reason="Asks the assistant about a statement row under review; nothing stays in the books"
 )
 async def test_question_about_a_statement_row_survives_a_broken_assistant_stream(
     authenticated_page_unique: Page, tmp_path: Path, record_property
@@ -247,6 +244,8 @@ async def test_question_about_a_statement_row_survives_a_broken_assistant_stream
     page = authenticated_page_unique
     await assert_pinned_via_page(page, record_property)
     statement_id, _ = await _upload_gxs_pdf(page, tmp_path, "gxs-assistant.pdf")
+    # A row is asked about from the review table, which a statement has while it waits.
+    await _take_out_of_the_books(page, statement_id)
     # The facts of the row as the fixture PDF prints them.
     question = (
         "Please analyze this transaction: 'PayNow to MERCHANT HAWKER', amount: 45.60 SGD (Expense) on 2025-03-14. "
