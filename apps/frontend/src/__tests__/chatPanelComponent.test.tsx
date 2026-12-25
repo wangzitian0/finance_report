@@ -96,7 +96,7 @@ describe("ChatPanel", () => {
     let drop: (reason: Error) => void = () => {};
     stream.mockReturnValueOnce(new Promise((_, reject) => { drop = reject; }));
     R(<ChatPanel initialPrompt="First question" autoSendInitialPrompt={false} />);
-    await W(() => X.noTxt(/Loading chat history/i));
+    await W(() => E(S.getByRole("textbox")).toHaveValue("First question"));
     X.clkBtn("Send");
     fireEvent.change(S.getByRole("textbox"), { target: { value: "Second question" } });
     drop(new TypeError("Failed to fetch"));

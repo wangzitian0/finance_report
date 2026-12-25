@@ -12,7 +12,6 @@ Money is never a `float` (the #1 red line). This package makes correct money the
 ## Governance
 Cross-end vector conformance is verified against `conformance/vectors.json` by `apps/frontend/src/lib/audit/money/*.conformance.test.ts` (backend unit tests live in `apps/backend/tests/audit/money/`).
 ## Money value types (narrow waist)
-> Internalized here from the retired `docs/ssot/accounting.md#money-type` per the > package-migration standard > ([`../../meta/migration-standard.md`](../../meta/migration-standard.md), step 3 "SSOT > internalized"). This is the registered owner of the `money_value_type` concept.
 <a id="money-type"></a>
 - **Rule A3 — Money value types (narrow waist)**: The application-layer money primitives live in **`common/audit/money/`** (the shared waist). They sit *above* the DB double-entry invariant floor (`fr_validate_journal_entry_invariants`, [schema.md](../../../common/meta/schema.md)) and make bad money states unrepresentable rather than merely tested-against (#1167). Dependency-light (stdlib + `Decimal`
   only) so backend, e2e, frontend helpers and tooling can share one definition. The backend ships its own self-contained copy at **`apps/backend/src/audit/money/`** (the backend's "end"; `common/` is not shipped into the image), kept in lockstep with the reference impl by the shared conformance vectors (#1171). Backend call-sites import `src.audit.money` directly (the former `src/utils/money.py`
