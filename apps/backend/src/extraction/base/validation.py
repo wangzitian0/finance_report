@@ -291,6 +291,8 @@ def validate_balance_per_currency(
     """Validate opening + IN - OUT == closing independently per currency."""
     try:
         buckets = _currency_buckets(extracted)
+        if not buckets:
+            raise ValueError("Printed opening and closing balances are required")
         single_bucket_ccy = buckets[0]["currency"] if len(buckets) == 1 else None
         nets: dict[str, Decimal] = {b["currency"]: Decimal("0") for b in buckets}
         for txn in extracted.get("transactions", []):

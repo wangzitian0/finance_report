@@ -303,3 +303,16 @@ async def test_a_file_that_waited_for_an_approval_is_booked_at_the_start(client,
 
     assert (await _page(client, statement))[0] == "approved"
     assert await _lines(client) == {"Income - Salary": "500.00", "Expense - Dining": "100.00"}
+
+
+async def test_a_file_is_removed_while_an_earlier_one_that_does_not_add_up_opens_at_zero(client):
+    bank = await _account(client, "DBS Savings", "ASSET")
+    march = _bank_csv("2026-03-01", "2026-03-31", "0.00", "400.00", [("2026-03-05", "Salary", "", "500.00")])
+    await _upload(client, "march.csv", march, "DBS", account_id=bank)
+    april = _bank_csv("2026-04-01", "2026-04-30", "400.00", "450.00", [("2026-04-05", "Gift", "", "50.00")])
+    second = await _upload(client, "april.csv", april, "DBS", account_id=bank)
+
+    removed = await client.delete(f"/statements/{second}")
+
+    assert removed.status_code == 204, removed.text
+    assert (await _balances(client))["DBS Savings"] == Decimal("400.00")

@@ -855,6 +855,15 @@ async def reconcile_account_statement_chain(
             )
             changed = True
 
+    source_decision_id = None
+    if need_opening_post and earliest.current_extraction_result_id is not None:
+        contribution = await resolve_statement_contribution(db, user_id=user_id, statement_id=earliest.id)
+        if contribution.state != "authoritative" or contribution.decision is None:
+            # The reading is not proven. The book states this opening from the rows; the chain adds none.
+            need_opening_post = False
+        else:
+            source_decision_id = contribution.decision.decision_id
+
     if need_opening_post:
         remaining_plugs: list[JournalLineEntryPairView] = []
         for pair in existing_plugs:
@@ -870,12 +879,6 @@ async def reconcile_account_statement_chain(
             else:
                 remaining_plugs.append(pair)
         existing_plugs = remaining_plugs
-        source_decision_id = None
-        if earliest.current_extraction_result_id is not None:
-            contribution = await resolve_statement_contribution(db, user_id=user_id, statement_id=earliest.id)
-            if contribution.state != "authoritative" or contribution.decision is None:
-                raise ValidationFailedError("Statement opening balance requires current source authority")
-            source_decision_id = contribution.decision.decision_id
         fx_rates: dict[str, Decimal] = {}
         if currency != base_currency and earliest_opening != 0:
             fx_rates[currency] = await _lookup_fx_rate(
@@ -1126,12 +1129,13 @@ async def book_read_statement(
     result = await get_current_statement_extraction_result(
         db, user_id=user_id, statement_id=statement.id, statement=statement
     )
-    if not holds_something(result):
-        return
-    _take_what_is_known(
-        statement, result, await resolve_statement_base_currency(db, user_id, dependencies=dependencies)
-    )
-    await db.flush()
+    # A statement from before the readings were kept has none. Its stored rows decide.
+    if statement.current_extraction_result_id is not None:
+        if not holds_something(result):
+            return
+        base = await resolve_statement_base_currency(db, user_id, dependencies=dependencies)
+        _take_what_is_known(statement, result, base)
+        await db.flush()
 
     try:
         async with db.begin_nested():

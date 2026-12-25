@@ -679,7 +679,10 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                 else None
             )
             # A currency, a period and balances that a file does not print have their own sentence on the page.
-            unsaid = [gap for gap in source_fact_gaps if gap not in ("statement_currency", "period", "balances")]
+            said = {"period", "balances", "statement_currency"}
+            if "statement_currency" in source_fact_gaps:
+                said.add("transaction_currency")  # The base currency is the rows' currency too.
+            unsaid = [gap for gap in source_fact_gaps if gap not in said]
             to_say = (
                 f"Source is missing required facts: {', '.join(StatementExtractionResult.required_fact_labels(tuple(unsaid)))}"
                 if unsaid
