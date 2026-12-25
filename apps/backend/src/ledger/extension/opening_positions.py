@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -32,7 +32,7 @@ from src.audit import (
 )
 from src.audit.extension.trace_repository import SqlTraceRecordRepository
 from src.ledger.base.opening import OpeningPosition
-from src.ledger.orm.account import Account, AccountType
+from src.ledger.orm.account import AccountType
 from src.ledger.orm.journal import (
     Direction,
     JournalEntry,
@@ -187,23 +187,30 @@ _SYSTEM_OPENING_TARGET_PREFIX = "ledger-system:opening-balance:"
 
 
 def _historical_opening_entries(*, user_id: UUID, as_of: date, excluded_entry_ids: set[UUID]) -> Select:
-    """Select the anchored entries whose decision is a system opening-balance journal command.
+    """Select the opening entries of the book, and those whose decision is a system opening-balance journal command.
 
     The decision must still be current: the caller keeps only entries whose anchor is in the
-    current-authority read.
+    current-authority read. An entry of the book follows from the statement rows and names no decision.
     """
     decisions = trace_decision_projection(TraceScope.tenant(user_id)).subquery("opening_command_decisions")
-    query = (
-        select(JournalEntry)
+    anchored = (
+        select(JournalEntry.id)
         .join(decisions, decisions.c.decision_id == JournalEntry.decision_anchor_id)
         .where(JournalEntry.user_id == user_id)
         .where(JournalEntry.decision_authority_state == JournalEntryAuthorityState.ANCHORED)
         .where(decisions.c.assertion_kind == "ledger_system_command")
         .where(decisions.c.target_id.startswith(_SYSTEM_OPENING_TARGET_PREFIX, autoescape=True))
-        .where(
-            JournalEntry.entry_date <= as_of,
-            JournalEntry.status.in_([JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED]),
-        )
+    )
+    of_book = (
+        select(JournalEntry.id)
+        .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+        .where(JournalEntry.user_id == user_id, JournalEntry.source_type == JournalEntrySourceType.BOOK)
+        .where(JournalLine.event_type == "opening_balance")
+    )
+    query = select(JournalEntry).where(
+        JournalEntry.id.in_(union_all(anchored, of_book)),
+        JournalEntry.entry_date <= as_of,
+        JournalEntry.status.in_([JournalEntryStatus.POSTED, JournalEntryStatus.RECONCILED]),
     )
     if excluded_entry_ids:
         query = query.where(JournalEntry.id.not_in(excluded_entry_ids))
@@ -348,7 +355,25 @@ async def list_opening_positions(db: AsyncSession, *, user_id: UUID, as_of: date
             )
         )
     for historical_entry in entries:
-        if historical_entry.id in entry_ids or historical_entry.decision_anchor_id is None:
+        if historical_entry.id in entry_ids:
+            continue
+        if historical_entry.source_type is JournalEntrySourceType.BOOK:
+            positions += [
+                OpeningPosition(
+                    line.account_id,
+                    historical_entry.entry_date,
+                    line.amount if (line.direction is Direction.DEBIT) == (kind is AccountType.ASSET) else -line.amount,
+                    line.currency,
+                    line.fx_rate,
+                    historical_entry.id,
+                    None,
+                )
+                for line in historical_entry.lines
+                for kind in [line.account.type]
+                if kind in (AccountType.ASSET, AccountType.LIABILITY)
+            ]
+            continue
+        if historical_entry.decision_anchor_id is None:
             continue
         # The query selected system opening-balance decisions; only a current one gives a position.
         evidence = authorities.get(historical_entry.decision_anchor_id)
@@ -377,25 +402,6 @@ async def list_opening_positions(db: AsyncSession, *, user_id: UUID, as_of: date
                 )
             )
             seen.add(acct.id)
-    of_book = await db.execute(
-        select(JournalLine, JournalEntry.entry_date, Account.type)
-        .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
-        .join(Account, Account.id == JournalLine.account_id)
-        .where(
-            JournalEntry.user_id == user_id,
-            JournalEntry.source_type == JournalEntrySourceType.BOOK,
-            JournalEntry.entry_date <= as_of,
-            JournalLine.event_type == "opening_balance",
-            Account.is_system.is_(False),
-            Account.type.in_((AccountType.ASSET, AccountType.LIABILITY)),
-        )
-    )
-    for line, on, account_type in of_book:
-        normal = Direction.DEBIT if account_type is AccountType.ASSET else Direction.CREDIT
-        amount = line.amount if line.direction is normal else -line.amount
-        positions.append(
-            OpeningPosition(line.account_id, on, amount, line.currency, line.fx_rate, line.journal_entry_id, None)
-        )
     return tuple(positions)
 
 

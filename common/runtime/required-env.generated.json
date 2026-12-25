@@ -572,6 +572,17 @@
       "sensitive": false
     },
     {
+      "description": "Work out the entries from the rows of all statements together (the package book) instead of posting row by row. Off until the old path is deleted.",
+      "empty_ok": false,
+      "env": "BOOK_FROM_ROWS",
+      "field": "book_from_rows",
+      "group": "Feature Flags",
+      "has_default": true,
+      "required": false,
+      "required_in": [],
+      "sensitive": false
+    },
+    {
       "description": "Grace period (hours) before an orphaned S3 object is eligible for the storage sweep. Objects younger than this are never deleted, to avoid racing with in-progress uploads (issue #356, default 24h).",
       "empty_ok": false,
       "env": "STORAGE_SWEEP_GRACE_PERIOD_HOURS",

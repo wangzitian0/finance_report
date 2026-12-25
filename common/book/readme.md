@@ -1,0 +1,14 @@
+# `book` — from statement rows to entries (domain package)
+
+> Backend implementation: [`apps/backend/src/book`](../../apps/backend/src/book). Off until `BOOK_FROM_ROWS` is on.
+
+A user uploads statements of several accounts. The book reads all rows of all accounts together and works out the entries that the reports add up. The same rows give the same entries in any order of upload.
+
+1. **Raw rows** (`source_rows`, kept by [`extraction`](../extraction/readme.md)). Every line of every file is one row with its own ID. A row is never merged and never edited.
+2. **Resolution** (`resolutions`, `base/resolution.py`). Says which rows are one event and which two events are one transfer between own accounts. It is worked out again from all rows each time, so nothing in it is ever repaired.
+3. **Accounts** (`judgements`, `extension/payers.py`). A payer is judged once, not once for each row. The model sees all payers of the owner together. The word of a person wins, for a payer or for one event. What no row says is `TO_CONFIRM`.
+4. **Entries** (`base/postings.py`, `extension/rebuild.py`). One entry for each event, one for the first balance of an account, and one for a printed balance that the rows do not reach. The ledger replaces the entries that changed and leaves the rest.
+
+`base/categories.py` is the one table of categories: what each one means for the model, and the account that an entry uses.
+
+An entry that a person typed stays, and the event that it already books is not booked again.

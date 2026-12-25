@@ -983,7 +983,7 @@ export interface components {
       void_reason?: string | null;
       void_reversal_entry_id?: string | null;
     };
-    JournalEntrySourceType: "manual" | "user_confirmed" | "auto_matched" | "auto_parsed" | "system" | "fx_revaluation";
+    JournalEntrySourceType: "manual" | "user_confirmed" | "auto_matched" | "auto_parsed" | "system" | "fx_revaluation" | "book";
     JournalEntryStatus: "draft" | "posted" | "reconciled" | "void";
     JournalEntrySummary: {
       confidence_tier?: string | null;

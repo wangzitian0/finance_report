@@ -21,6 +21,7 @@ from src.ledger import (
     AccountType,
     DerivedEntry,
     DerivedLine,
+    Direction,
     account_service,
     fit_journal_memo,
     get_or_create_processing_account,
@@ -42,6 +43,14 @@ _BALANCES = {
     Side.OPENING: "opening_balance",
     Side.UNEXPLAINED: account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE,
 }
+
+
+def _event_type(entry: Entry) -> str | None:
+    """What the reports call the lines of an entry that is not income or spending."""
+    sides = {line.account for line in entry.lines}
+    if Side.IN_TRANSIT in sides:
+        return "transfer_in" if entry.lines[0].direction is Direction.DEBIT else "transfer_out"
+    return next((name for side, name in _BALANCES.items() if side in sides), None)
 
 
 async def _rates(db: AsyncSession, base: str, days: dict[str, set[date]]) -> dict[tuple[str, date], Decimal]:
@@ -99,7 +108,7 @@ async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Ent
             entry.id,
             entry.on,
             fit_journal_memo(entry.memo),
-            tuple([await line(of, _BALANCES.get(entry.lines[-1].account)) for of in entry.lines]),
+            tuple([await line(of, _event_type(entry)) for of in entry.lines]),
         )
         for entry in entries
     ]
