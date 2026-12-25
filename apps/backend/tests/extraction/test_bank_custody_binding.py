@@ -232,6 +232,7 @@ async def test_historical_custody_rejects_invalid_evidence(db, test_user, failur
     await verify_invalid_custody_evidence_case(db, test_user, failure)
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(("active", "last4"), [(True, "9999"), (False, "8888")])
 async def test_parse_fallback_custody_when_last4_is_missing(db, test_user, active, last4):
     account = await make_account(db, test_user.id, name=f"Fallback {last4}")

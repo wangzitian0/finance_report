@@ -112,6 +112,7 @@ async def _seed_shared_pair(db: AsyncSession, user_id: UUID, *, duplicate_status
     return SharedRow(original_id=original.id, duplicate_id=duplicate.id, txn_id=txn.id, entry_id=entry_id)
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     ("action", "target", "duplicate_status", "expect_void"),
     [
@@ -169,6 +170,7 @@ async def test_extraction_2888_1_release_ownership_matrix(
         ) == (JournalEntryStatus.VOID, int(expect_void))
 
 
+@pytest.mark.old_path
 async def test_reject_pending_duplicate_and_unreadable_result(db: AsyncSession, test_user):
     uid, deps = test_user.id, posting_dependencies()
     cash, checking = (
@@ -266,6 +268,7 @@ async def test_reject_pending_duplicate_and_unreadable_result(db: AsyncSession, 
                 await retire_statement(db, cmd, dependencies=deps)
 
 
+@pytest.mark.old_path
 async def test_concurrent_retires_and_advisory_lock(db: AsyncSession, db_engine, test_user):
     shared, maker, deps = (
         await _seed_shared_pair(db, test_user.id, duplicate_status=BankStatementStatus.APPROVED),
@@ -354,6 +357,7 @@ async def _seed_matched_transfer(db: AsyncSession, user_id: UUID):
     return out_stmt_id, out_txn.id, in_txn.id, by_txn[out_txn.id], by_txn[in_txn.id]
 
 
+@pytest.mark.old_path
 async def test_extraction_2888_2_and_reconciliation_2888_1_retire_releases_leg_and_breaks_pair(
     db: AsyncSession, test_user
 ):

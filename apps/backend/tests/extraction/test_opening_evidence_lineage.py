@@ -102,6 +102,7 @@ async def _lineage(db, user_id, entity_type, entity_id):
     )
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("amount", [Decimal("1000"), Decimal("0")])
 async def test_sourced_opening_reaches_pdf(db, test_user, amount):
     account, document, _ = await _opening(db, test_user.id, amount)
@@ -142,6 +143,7 @@ async def test_sourced_opening_reaches_pdf(db, test_user, amount):
     )
 
 
+@pytest.mark.old_path
 async def test_cached_opening_lineage_rejects_retired_void_and_revoked_and_isolates_tenant(db, test_user):
     account, _, statement = await _opening(db, test_user.id, Decimal("1000"))
     await _lineage(db, test_user.id, "opening_position", account.id)
@@ -249,6 +251,7 @@ async def test_manual_opening_has_no_fabricated_pdf(db, test_user):
     )
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("amount", [Decimal("1000"), Decimal("0")])
 async def test_dormant_posted_source_reparse_requires_correction(db, test_user, amount):
     account, document, statement = await _opening(db, test_user.id, amount, dormant=True)

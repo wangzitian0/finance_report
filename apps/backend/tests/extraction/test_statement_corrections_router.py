@@ -76,6 +76,7 @@ async def test_create_correction_returns_404_when_transaction_is_missing(monkeyp
     assert (exc_info.value.status_code, exc_info.value.detail) == (404, "transaction not found")
 
 
+@pytest.mark.old_path
 async def test_post_correction_applies_classification_and_unblocks_stage1_approval(
     client: AsyncClient, db, test_user, monkeypatch
 ):
@@ -115,6 +116,7 @@ async def test_post_correction_applies_classification_and_unblocks_stage1_approv
     ) == (201, "DINING", 200, "DINING", 100, "HIGH", 200, 1)
 
 
+@pytest.mark.old_path
 async def test_post_correction_transfer_draft_is_posted_on_stage1_approval(
     client: AsyncClient, db, test_user, monkeypatch
 ):
@@ -138,6 +140,7 @@ async def test_post_correction_transfer_draft_is_posted_on_stage1_approval(
     assert (corr.status_code, approved.status_code, approved.json()["journal_entries_created"]) == (201, 200, 1)
 
 
+@pytest.mark.old_path
 async def test_post_correction_reclassifies_posted_entry_on_approved_statement(
     client: AsyncClient, db, test_user, monkeypatch
 ):

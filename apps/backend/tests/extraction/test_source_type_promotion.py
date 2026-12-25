@@ -31,6 +31,7 @@ from tests.factories import AtomicTransactionFactory, StatementSummaryFactory, U
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.mark.old_path
 async def test_stage1_approve_preserves_auto_parsed_provenance(db: AsyncSession, test_user: User) -> None:
     bank_account = await make_account(db, test_user.id, name=f"DBS Confirmed {uuid4()}")
     document = await UploadedDocumentFactory.create_async(db, test_user.id)
