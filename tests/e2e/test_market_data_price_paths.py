@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import uuid
 from datetime import date
 from decimal import Decimal
 
@@ -60,34 +59,29 @@ async def test_market_data_provider_sync_feeds_fx_and_stock_price_paths(
         symbol = _select_stale_or_first_symbol(
             await _market_data_status_by_scope(client, symbols=MARKET_DATA_E2E_SYMBOL_CANDIDATES)
         )
-        broker_name = f"Market Data User E2E {symbol}"
-        imp = await post_json(
+        await post_json(
             client,
-            "/portfolio/brokerage-imports",
+            "/portfolio/trades",
             json={
-                "filename": f"market-data-user-e2e-{symbol.lower()}.json",
-                "source_document_id": f"market-data-user-e2e-{shared_auth_state.user_id}-{uuid.uuid4()}",
-                "payload": {
-                    "institution": broker_name,
-                    "statement": {
-                        "period_end": MARKET_DATA_E2E_DATE.isoformat(),
-                        "currency": "USD",
-                    },
-                    "positions": [
-                        {
-                            "symbol": symbol,
-                            "broker": broker_name,
-                            "quantity": "2",
-                            "market_value": str(STALE_BROKERAGE_MARKET_VALUE),
-                            "currency": "USD",
-                        }
-                    ],
-                },
+                "side": "BUY",
+                "transaction_date": MARKET_DATA_E2E_DATE.isoformat(),
+                "asset_identifier": symbol,
+                "quantity": "2",
+                "unit_price": str(STALE_BROKERAGE_MARKET_VALUE / 2),
+                "currency": "USD",
             },
-            expected_status=(200,),
-            label="brokerage import",
+            expected_status=(201,),
+            label="typed trade",
         )
-        assert imp["parsed_positions"] == 1
+        window = {"start_date": MARKET_DATA_E2E_DATE.isoformat(), "end_date": MARKET_DATA_E2E_DATE.isoformat()}
+        for path, scope in (("stocks", {"symbols": [symbol]}), ("fx", {"pairs": ["USD/SGD"]})):
+            await post_json(
+                client,
+                f"/pricing/{path}/syncs",
+                json={**window, **scope},
+                expected_status=(200,),
+                label=f"{path} sync",
+            )
         report = await get_json(
             client,
             f"/reports/balance-sheet?as_of_date={MARKET_DATA_E2E_DATE.isoformat()}&currency=SGD",
@@ -115,6 +109,6 @@ async def test_market_data_provider_sync_feeds_fx_and_stock_price_paths(
             ln
             for ln in report.get("assets", [])
             if isinstance(ln, dict)
-            and broker_name.lower() in str(ln.get("name", "")).lower()
+            and "brokerage investments" in str(ln.get("name", "")).lower()
             and "market valuation adjustment" in str(ln.get("name", "")).lower()
         ]

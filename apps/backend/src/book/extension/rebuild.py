@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -108,10 +110,16 @@ async def _account(db: AsyncSession, user_id: UUID, base: str, of: Side | Catego
     return account.id
 
 
-async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Entry]) -> list[DerivedEntry]:
+async def _derived(
+    db: AsyncSession, user_id: UUID, base: str, entries: list[Entry], securities: dict[UUID, UUID]
+) -> list[DerivedEntry]:
     accounts: dict[tuple[Side | Category, str], UUID] = {}
 
-    async def line(of: Line, event_type: str | None, gap: tuple[str, str] | None) -> DerivedLine:
+    async def line(of: Line, source: UUID, event_type: str | None, gap: tuple[str, str] | None) -> DerivedLine:
+        if of.account is Category.INVESTMENT_TRADE and source in securities:
+            of = replace(of, account=securities[source])
+            category = Category.INVESTMENT_TRADE.value
+            return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, category, event_type, gap)
         if isinstance(of.account, UUID):
             return DerivedLine(of.account, of.direction, of.amount, of.currency, of.rate, None, event_type, gap)
         key = (of.account, of.currency)
@@ -123,7 +131,7 @@ async def _derived(db: AsyncSession, user_id: UUID, base: str, entries: list[Ent
     derived = []
     for entry in entries:
         gap = None if entry.gap is None else (entry.gap[0].isoformat(), entry.gap[1].isoformat())
-        lines = tuple([await line(of, _event_type(entry), gap) for of in entry.lines])
+        lines = tuple([await line(of, entry.source, _event_type(entry), gap) for of in entry.lines])
         derived.append(DerivedEntry(entry.id, entry.on, fit_journal_memo(entry.memo), lines, entry.source))
     return derived
 
@@ -147,8 +155,11 @@ async def lock_book(db: AsyncSession, user_id: UUID) -> None:
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"book:{user_id}", 0))))
 
 
-async def rebuild(db: AsyncSession, user_id: UUID) -> None:
-    """Make the entries of the user follow from the rows of the approved statements. The caller commits."""
+async def rebuild(db: AsyncSession, user_id: UUID, securities: Mapping[str, UUID]) -> None:
+    """Make the entries of the user follow from the rows of the approved statements. The caller commits.
+
+    ``securities`` is the account that holds the securities of each broker: a trade of the broker moves it.
+    """
     await lock_book(db, user_id)
     await db.flush()
     await settle_accounts(db, user_id)
@@ -181,5 +192,6 @@ async def rebuild(db: AsyncSession, user_id: UUID) -> None:
                 for row in event.rows
             ],
         )
-    entries = await _derived(db, user_id, base, book.entries(new, printed, hand))
+    of_rows = {row.id: securities[row.broker] for row in rows if row.broker in securities}
+    entries = await _derived(db, user_id, base, book.entries(new, printed, hand), of_rows)
     await replace_derived_entries(db, user_id, base, entries)

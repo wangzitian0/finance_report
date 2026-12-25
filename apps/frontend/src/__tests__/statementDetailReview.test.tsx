@@ -6,7 +6,6 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { ANALYTICS_EVENTS, track } from "@/lib/observability/analytics";
 import { ApiError, apiOperation } from "@/lib/api";
 import {
-  canImportBrokerageStatement,
   statementDisplayTitle,
 } from "@/lib/statusLabels";
 import * as F from "./helpers/statementTestFixtures";
@@ -278,13 +277,12 @@ describe("StatementReviewPage", () => {
     },
   );
 
-  it("hides Import & collapses preview", async () => {
-    F.revTitleOk(statementDisplayTitle, canImportBrokerageStatement);
+  it("names a file without a name and collapses the preview", async () => {
+    F.revTitleOk(statementDisplayTitle);
     void StatementHeader;
     renP("bank");
     const wb = await fTid(R.wb);
     E(await within(wb).findAllByText("Salary")).not.toHaveLength(0);
-    noBtn(/import brokerage/i);
     F.noTxt("pending");
     E(
       within(wb).getByRole("heading", { name: R.pdfH }).closest(".order-2"),
@@ -319,12 +317,11 @@ describe("StatementReviewPage", () => {
     await see("Quarantined draft fee");
   });
 
-  it("renders amber warning callout for validation_error on parsed statements", async () => {
-    const warningMsg =
-      "PDF text layer could not be read (RuntimeError); source review required before approval";
+  it.each(["parsed", "approved"])("shows what the reading left out on a file that is %s", async (status) => {
+    const warningMsg = "Holding 'QZFUND' was left out: The file gives no quantity or no market value.";
     const parsedWithWarning = {
       ...stmt,
-      status: "parsed",
+      status,
       validation_error: warningMsg,
     };
     renP({

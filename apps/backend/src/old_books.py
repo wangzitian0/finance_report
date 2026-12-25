@@ -13,9 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
-from src.book import BookRow, Category, lock_book, payer, read_book_rows, rebuild, say
+from src.book import BookRow, Category, lock_book, payer, read_book_rows, say
 from src.book.orm.tables import Resolution
-from src.composition import compose_statement_posting_dependencies
+from src.composition import compose_statement_posting_dependencies, rebuild_books
 from src.extraction import BankStatementStatus, TransactionDirection, judge_new_payers, read_statement_rows
 from src.extraction.orm.layer2 import AtomicTransaction
 from src.extraction.orm.statement_summary import StatementSummary
@@ -129,9 +129,9 @@ async def _convert(db: AsyncSession, user_id: UUID) -> bool:
     if voided is None:
         return False
     words = await _words_of_the_person(db, user_id)
-    await rebuild(db, user_id)
+    await rebuild_books(db, user_id)
     if await _say_again(db, user_id, words):
-        await rebuild(db, user_id)
+        await rebuild_books(db, user_id)
     await db.commit()
     logger.info("old_books.converted", user_id=str(user_id), voided=voided, words=len(words))
     return True

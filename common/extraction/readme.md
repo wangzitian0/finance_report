@@ -70,11 +70,11 @@
 | `POST`/`GET` | `/api/statements/{id}/runs` | Start or list `StatementRun` attempts (`extract` / `classify`) |
 | `GET` | `/api/statements/evidence-lineage` | Trace evidence lineage across source documents, statements, ledger, and reports |
 
-## Brokerage Position Import
+## Broker Files With Holdings
 
-- Broker documents (IBKR, Moomoo, Futu, Fidelity, Charles Schwab, Pershing, Vanguard, E\*TRADE, TD Ameritrade, Saxo, Tiger Brokers) route to `BROKERAGE_POSITIONS_PROMPT` before the model call (`extension/brokerage_positions.py`); `portfolio` owns the `AtomicPosition` + `ManagedPosition` DB import orchestrator (`BrokeragePositionImportService` in `portfolio/extension/brokerage_import.py`) via `POST /api/portfolio/brokerage-imports`.
+- Broker documents (IBKR, Moomoo, Futu, Fidelity, Charles Schwab, Pershing, Vanguard, E\*TRADE, TD Ameritrade, Saxo, Tiger Brokers) route to `BROKERAGE_POSITIONS_PROMPT` before the model call (`extension/brokerage_positions.py`).
 - Brokerage PDF parses extract vision-first via `BROKERAGE_POSITIONS_PROMPT`, and consolidated brokerage merges permit multiple subaccount suffixes (`allow_multiple_accounts=True`).
-- Import failures persist non-destructively in `extraction_metadata["brokerage_import_failure"]` (`record_brokerage_import_failure` / `clear_brokerage_import_failure`). Missing snapshot dates, zero extracted positions (`brokerage_positions_missing`), or out-of-range/non-ISO-4217 values return HTTP 422 (`brokerage_snapshot_date_missing`, `brokerage_positions_missing`, `brokerage_position_out_of_range`).
+- Holdings come from the printed list only, never from rows. A holding without a quantity or value, with a currency that is no ISO 4217 code, or out of range is named in `validation_error` and left out; so is a second currency of one asset. `portfolio` derives the holdings from the approved files ([portfolio](../portfolio/readme.md#holdings-of-broker-files)).
 
 ## Credit Card Liability Custody
 

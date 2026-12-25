@@ -352,7 +352,7 @@ async def route_brokerage_for_review_if_present(
         if parsed_positions == 0:
             summary.validation_error = _append_validation_note(
                 summary.validation_error,
-                "Brokerage import skipped: no positions detected in parsed brokerage payload",
+                "No holdings were read from this brokerage file",
             )
         if summary.status == BankStatementStatus.PARSED and summary.stage1_status != Stage1Status.APPROVED:
             summary.stage1_status = Stage1Status.PENDING_REVIEW

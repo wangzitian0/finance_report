@@ -490,14 +490,10 @@ async def test_get_portfolio_summary_cases(db, test_user, svc, account):
 async def test_get_latest_price_and_atomic_helpers(db, test_user, svc, active_position, account):
     with pytest.raises(AssetNotFoundError):
         await svc._get_latest_price(db, active_position, date.today(), test_user.id)
-    zero_pos = _pos(test_user.id, account.id, "ZERO_Q")
     await _flush(
         db,
-        zero_pos,
-        _atom(test_user.id, "ZERO_Q", "B", qty=Decimal("0"), mv=Decimal("999.00"), dedup_hash="zero_q_snap"),
         _atom(test_user.id, "AAPL", "B", qty=Decimal("100"), mv=Decimal("12000.00"), dedup_hash="aapl_normal"),
     )
-    zero_price = await svc._get_latest_price(db, zero_pos, date.today(), test_user.id)
     atomic_price = await svc._get_latest_price(db, active_position, date.today(), test_user.id)
     await _flush(
         db,
@@ -511,8 +507,7 @@ async def test_get_latest_price_and_atomic_helpers(db, test_user, svc, active_po
         ),
     )
     override_price = await svc._get_latest_price(db, active_position, date.today(), test_user.id)
-    assert (zero_price, atomic_price, override_price) == (
-        Decimal("999.00"),
+    assert (atomic_price, override_price) == (
         Decimal("120"),
         Decimal("200.00"),
     )

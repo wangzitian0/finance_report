@@ -112,19 +112,6 @@ export function statementDisplayTitle(statement: {
     return statement.original_filename || `${institutionLabel(statement.institution)} (${statement.period_start ?? ""} – ${statement.period_end ?? ""})`;
 }
 
-const BROKERAGE_ALIASES = ["interactive brokers", "ibkr", "ib llc", "moomoo", "futu sg", "futu", "富途"];
-
-/** True when the statement belongs to a brokerage positions source (#2729). */
-export function canImportBrokerageStatement(statement: {
-    institution?: string | null;
-    original_filename?: string | null;
-    brokerage_import_failed?: boolean | null;
-}): boolean {
-    if (statement.brokerage_import_failed) return true;
-    const haystack = `${statement.institution ?? ""} ${statement.original_filename ?? ""}`.toLowerCase();
-    return BROKERAGE_ALIASES.some((alias) => haystack.includes(alias));
-}
-
 /** Reader-facing label for a report account name: the Processing clearing account is shown as Transfers in transit (#2728). */
 export function reportAccountDisplayName(name: string): string {
     return name === "Processing" ? "Transfers in transit" : name;

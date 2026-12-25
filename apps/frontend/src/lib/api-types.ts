@@ -60,7 +60,6 @@ export interface paths {
   "/portfolio/allocation/asset-class": _P<{ get: _O["get_asset_class_allocation_portfolio_allocation_asset_class_get"] }>;
   "/portfolio/allocation/geography": _P<{ get: _O["get_geography_allocation_portfolio_allocation_geography_get"] }>;
   "/portfolio/allocation/sector": _P<{ get: _O["get_sector_allocation_portfolio_allocation_sector_get"] }>;
-  "/portfolio/brokerage-imports": _P<{ post: _O["import_brokerage_positions_portfolio_brokerage_imports_post"] }>;
   "/portfolio/holdings": _P<{ get: _O["get_holdings_portfolio_holdings_get"] }>;
   "/portfolio/performance/report-schedule": _P<{ get: _O["get_investment_performance_report_schedule_portfolio_performance_report_schedule_get"] }>;
   "/portfolio/summary": _P<{ get: _O["get_portfolio_summary_portfolio_summary_get"] }>;
@@ -337,8 +336,6 @@ export interface components {
       account_last4: string | null;
       active_run_kind?: string | null;
       balance_validated: boolean | null;
-      brokerage_import_failed: boolean;
-      brokerage_import_failure_reason?: string | null;
       closing_balance: string | null;
       confidence_score: number | null;
       created_at: string;
@@ -361,8 +358,6 @@ export interface components {
       account_last4: string | null;
       active_run_kind?: string | null;
       balance_validated: boolean | null;
-      brokerage_import_failed: boolean;
-      brokerage_import_failure_reason?: string | null;
       closing_balance: string | null;
       confidence_score: number | null;
       created_at: string;
@@ -417,25 +412,6 @@ export interface components {
     BookStatsResponse: {
       movements: number;
       to_confirm: number;
-    };
-    BrokerageImportRequest: {
-      filename?: string | null;
-      payload?: {
-        [key: string]: unknown;
-      } | null;
-      source_document_id?: string | null;
-      statement_id?: string | null;
-    };
-    BrokerageImportResponse: {
-      account_id?: string | null;
-      broker: string;
-      created_atomic_positions: number;
-      existing_atomic_positions: number;
-      parsed_positions: number;
-      reconcile_created: number;
-      reconcile_disposed: number;
-      reconcile_updated: number;
-      skipped: number;
     };
     CaliberCheckpointBreakResponse: {
       expected_delta?: string | null;
@@ -1600,8 +1576,6 @@ export interface components {
       active_run_kind?: string | null;
       balance_validated: boolean | null;
       balance_validation_result?: _S["BalanceValidationResult"] | null;
-      brokerage_import_failed: boolean;
-      brokerage_import_failure_reason?: string | null;
       caliber_observations?: _S["CaliberObservationResponse"][];
       caliber_reconciliation?: _S["CaliberReconciliationResponse"] | null;
       closing_balance: string | null;
@@ -1987,7 +1961,6 @@ export interface operations {
     requestBody?: never;
     responses: _R<_S["AllocationBreakdownResponse"][]>;
   };
-  import_brokerage_positions_portfolio_brokerage_imports_post: _Op<_S["BrokerageImportResponse"], _NP, _S["BrokerageImportRequest"]>;
   get_holdings_portfolio_holdings_get: {
     parameters: _QP<{
         as_of_date?: string | null;

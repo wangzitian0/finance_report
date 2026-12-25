@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from src.book import rebuild
+from src.composition import rebuild_books
 from src.deps import Ctx, ReadCtx
 from src.ledger import (
     JournalEntryStatus,
@@ -108,7 +108,7 @@ async def post_entry(
         ctx.user_id,
         base_currency=base_currency,
     )
-    await rebuild(ctx.db, ctx.user_id)
+    await rebuild_books(ctx.db, ctx.user_id)
     await ctx.db.flush()
     await ctx.db.refresh(entry, ["lines"])
     log_financial_mutation(
@@ -140,7 +140,7 @@ async def void_entry(
         base_currency=base_currency,
         allow_reconciled=True,
     )
-    await rebuild(ctx.db, ctx.user_id)
+    await rebuild_books(ctx.db, ctx.user_id)
     await ctx.db.flush()
     await ctx.db.refresh(reversal_entry, ["lines"])
     log_financial_mutation(

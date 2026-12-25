@@ -52,7 +52,6 @@ export const API_OPERATIONS = {
   "get_statement_statements__statement_id__get": { method: "GET", path: "/api/statements/{statement_id}" },
   "get_workflow_status_endpoint_workflow_status_get": { method: "GET", path: "/api/workflow/status" },
   "health_health_get": { method: "GET", path: "/api/health" },
-  "import_brokerage_positions_portfolio_brokerage_imports_post": { method: "POST", path: "/api/portfolio/brokerage-imports" },
   "income_statement_reports_income_statement_get": { method: "GET", path: "/api/reports/income-statement" },
   "list_accounts_accounts_get": { method: "GET", path: "/api/accounts" },
   "list_cash_flow_line_events_reports_cash_flow_line_events_get": { method: "GET", path: "/api/reports/cash-flow/line-events" },

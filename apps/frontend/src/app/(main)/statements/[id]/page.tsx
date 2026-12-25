@@ -12,17 +12,16 @@ import { ApiError, apiOperation } from "@/lib/api";
 import { apiOperationAllPages } from "@/lib/apiPages";
 import { track, ANALYTICS_EVENTS } from "@/lib/observability/analytics";
 import { ATTENTION_RETURN_HREF, ATTENTION_RETURN_LABEL, isAttentionOrigin, withAttentionSource } from "@/lib/workflow/attentionNavigation";
-import { BankStatement, BrokerageImportResponse, StatementRunHints, StatementRunKind, normalizeBankStatement } from "@/lib/types";
-import { PARSING_POLL_MS, canImportBrokerageStatement, currencyCodeOrDash } from "@/lib/statusLabels";
+import { BankStatement, StatementRunHints, StatementRunKind, normalizeBankStatement } from "@/lib/types";
+import { PARSING_POLL_MS, currencyCodeOrDash } from "@/lib/statusLabels";
 import { formatPeriod } from "@/lib/date";
-import { invalidateLedgerDerivedQueries, invalidatePortfolioQueries } from "@/lib/queryClient";
+import { invalidateLedgerDerivedQueries } from "@/lib/queryClient";
 import { INVALID_HINTS_MESSAGE, ParsingAttempts, RunAgainPanel, activeRunConflictMessage, isRunActive, noteProblem, normalizeNote } from "@/components/statements/StatementRuns";
 import {
   PdfPreviewPane,
   hasInlinePreview,
   RowCategoryModal,
   BalanceIndicator,
-  BrokerageImportResultBanner,
   ConflictResolutionDialog,
   MultiCaliberWorksheet,
   ReviewActionBar,
@@ -59,9 +58,6 @@ export default function StatementDetailPage() {
   const [polling, setPolling] = useState(false);
   const [pollingStoppedReason, setPollingStoppedReason] = useState<string | null>(null);
   const [parsingStartTime, setParsingStartTime] = useState<number | null>(null);
-  const [importResult, setImportResult] = useState<BrokerageImportResponse | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [importLoading, setImportLoading] = useState(false);
   const [approvedHere, setApprovedHere] = useState(false);
   const [approveDialogOpen, setApproveDialogOpen] = useState(false);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
@@ -466,26 +462,6 @@ export default function StatementDetailPage() {
     }
   };
 
-  const handleBrokerageImport = async () => {
-    setImportLoading(true);
-    setImportError(null);
-    setImportResult(null);
-    try {
-      const result = await apiOperation("import_brokerage_positions_portfolio_brokerage_imports_post", { body: { statement_id: statementId } });
-      setImportResult(result);
-      showToast("Brokerage positions imported successfully", "success");
-      // The import changed the holdings and cleared a recorded failure: those reads are stale (#2648).
-      void invalidatePortfolioQueries(queryClient);
-      void invalidateLedgerDerivedQueries(queryClient);
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : "Import failed";
-      setImportError(raw.replace(/https?:\/\/\S+/g, "[URL]").replace(/s3:\/\/\S+/g, "[URL]"));
-      showToast("Brokerage import failed", "error");
-    } finally {
-      setImportLoading(false);
-    }
-  };
-
   const handleDeleteStatement = async () => {
     setDeleteLoading(true);
     try {
@@ -519,9 +495,9 @@ export default function StatementDetailPage() {
   }
 
   const canRunAgain = statement.status === "parsed" || statement.status === "rejected" || (statement.status === "parsing" && Boolean(pollingStoppedReason));
-  const canImport = !importResult && (statement.status === "parsed" || statement.status === "approved") && canImportBrokerageStatement(statement);
   const validationResult = review?.balance_validation_result ?? null;
-  const balanceValid = Boolean(validationResult?.closing_match);
+  // A file that lists holdings has no balance check.
+  const balanceValid = Boolean(review && (!validationResult || validationResult.closing_match));
   const hasUnresolvedConflicts = !(conflictsResolved || conflicts?.resolved) && conflictCount > 0;
   const approvalBlockedReason = hasActiveRun ? "Wait for the active run to end before approving this statement."
     : requiresEnvelopeConfirmation ? "Confirm the source facts before approving this statement."
@@ -557,7 +533,7 @@ export default function StatementDetailPage() {
           <button onClick={resumePolling} className="btn-secondary text-sm">Resume Auto-Refresh</button>
         </div>
       )}
-      <StatementHeader statement={statement} canImport={canImport} canDelete={true} importLoading={importLoading} deleteLoading={deleteLoading} onBrokerageImport={handleBrokerageImport} onDelete={() => setDeleteDialogOpen(true)} formatCode={currencyCodeOrDash} formatPeriod={formatPeriod} />
+      <StatementHeader statement={statement} canDelete={true} deleteLoading={deleteLoading} onDelete={() => setDeleteDialogOpen(true)} formatCode={currencyCodeOrDash} formatPeriod={formatPeriod} />
       {isParsed && !review && reviewLoading && (
         <div role="status" className="mb-4 text-xs text-muted text-right">
           Loading balance verification...
@@ -620,14 +596,6 @@ export default function StatementDetailPage() {
           <div className="mt-2 flex items-center gap-2"><Link href="/journal" className="btn-secondary text-sm">View in Journal</Link><Link href="/reports" className="btn-secondary text-sm">Go to Reports</Link></div>
         </div>
       )}
-      {importResult && <BrokerageImportResultBanner importResult={importResult} />}
-      {importError && (
-        <div className="mb-4 p-4 border border-[var(--error)]/30 bg-[var(--error-muted)] rounded-lg" data-testid="import-error-banner">
-          <div className="font-medium text-[var(--error)] mb-1">Brokerage Import Failed</div>
-          <div className="text-sm text-[var(--foreground-muted)] mb-3">{importError}</div>
-          <button onClick={handleBrokerageImport} disabled={importLoading} className="btn-secondary text-sm">Retry Import</button>
-        </div>
-      )}
       {error && <div className="mb-4 alert-error">{error}</div>}
       {polling && (
         <div className="mb-4 card p-4"><div className="flex items-center gap-3" role="status" aria-live="polite" aria-busy="true"><div className="w-5 h-5 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" /><div className="flex-1"><div className="text-sm font-medium text-[var(--accent)]">Parsing in progress…</div><div className="text-xs text-muted mt-0.5">AI is extracting transaction data. This may take up to 3 minutes.</div></div></div></div>
@@ -638,7 +606,7 @@ export default function StatementDetailPage() {
           {statement.validation_error && <div className="text-sm text-[var(--foreground-muted)] break-words">{statement.validation_error}</div>}
         </div>
       )}
-      {statement.status === "parsed" && statement.validation_error && (
+      {(statement.status === "parsed" || statement.status === "approved") && statement.validation_error && (
         <div
           role="alert"
           data-testid="statement-validation-warning"

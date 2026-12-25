@@ -21,12 +21,10 @@ from src.extraction import (
 )
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension.brokerage_positions import (
-    _parse_structured_positions,
     brokerage_currency_balances,
     looks_like_brokerage_document,
     parse_brokerage_positions,
 )
-from src.portfolio import BrokeragePositionImportService
 from src.extraction.extension.prompts.statement import BROKERAGE_POSITIONS_PROMPT, SYSTEM_PROMPT, get_parsing_prompt
 from src.extraction.extension.result_contract import build_statement_extraction_result
 from src.extraction.extension.service import ExtractionService
@@ -138,8 +136,10 @@ def test_B2_positions_prompt_payload_and_ticker_preference():
         snapshots[0].market_value,
         snapshots[0].currency,
     ) == (1, "AAPL", Decimal("15"), Decimal("3186.00"), "USD")
-    preferred = _parse_structured_positions(
+    preferred = parse_brokerage_positions(
         {
+            "institution": "SynthBroker",
+            "snapshot_date": "2025-06-30",
             "currency": "USD",
             "positions": [
                 {
@@ -151,8 +151,7 @@ def test_B2_positions_prompt_payload_and_ticker_preference():
                 }
             ],
         },
-        broker="SynthBroker",
-        snapshot_date=date(2025, 6, 30),
+        filename="synthbroker.pdf",
     )
     assert (len(preferred), preferred[0].asset_identifier) == (1, "SYNC")
 
@@ -185,8 +184,17 @@ async def test_B5_zero_position_brokerage_doc_raises_visible_review_flag(db, tes
         refreshed is not None
         and refreshed.stage1_status == Stage1Status.PENDING_REVIEW
         and refreshed.validation_error
-        and "no positions detected" in refreshed.validation_error
+        and "No holdings were read" in refreshed.validation_error
     )
+
+
+async def _approve(client, statement_id) -> None:
+    review = (await client.get(f"/statements/{statement_id}/review")).json()
+    approved = await client.post(
+        f"/statements/{statement_id}/approvals",
+        json={"expected_source_result_digest": review["source_result_digest"], "create_account_if_missing": True},
+    )
+    assert approved.status_code == 200, approved.text
 
 
 async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, test_user, monkeypatch):
@@ -220,7 +228,8 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
             90,
             True,
         )
-        summary.currency_balances = [{"currency": "USD", "opening": "350.00", "closing": "350.00"}]
+        summary.opening_balance = summary.closing_balance = None
+        summary.period_start, summary.period_end = date(2026, 6, 1), date(2026, 6, 30)
         res = build_statement_extraction_result(
             source=source,
             file_type="pdf",
@@ -279,8 +288,7 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
         None,
     )
 
-    import_response = await client.post("/portfolio/brokerage-imports", json={"statement_id": str(statement_id)})
-    assert import_response.status_code == 200, import_response.text
+    await _approve(client, statement_id)
     db.expire_all()
     by_id = {
         row.asset_identifier: row
@@ -297,30 +305,7 @@ async def test_B4_B6_moomoo_positions_table_extracts_and_imports(client, db, tes
         )
 
 
-async def test_B6_positions_payload_imports_via_service(db, test_user):
-    fixture = _synthetic_moomoo_positions_payload()
-    res = await BrokeragePositionImportService().import_positions(
-        db,
-        user_id=test_user.id,
-        payload=fixture,
-        filename="moomoo-positions-2506.pdf",
-        source_document_id="doc-moomoo-positions",
-        reconcile=False,
-    )
-    await db.commit()
-    rows = (await db.execute(select(AtomicPosition).where(AtomicPosition.user_id == test_user.id))).scalars().all()
-    assert (res.broker, res.parsed_positions, res.created_atomic_positions, len(rows)) == (
-        "Moomoo",
-        len(fixture["positions"]),
-        len(fixture["positions"]),
-        len(fixture["positions"]),
-    )
-    assert sum((r.market_value for r in rows), Decimal("0")) == sum(
-        (Decimal(p["market_value"]) for p in fixture["positions"]), Decimal("0")
-    )
-
-
-async def test_B3_multicurrency_brokerage_and_nav_self_check(test_user, monkeypatch):
+async def test_B3_multicurrency_brokerage_nav_is_not_cash(test_user):
     payload = _synthetic_ibkr_multicurrency_payload()
     assert brokerage_currency_balances(payload, filename="ibkr-multicurrency-2506.pdf") == []
 
@@ -349,24 +334,14 @@ async def test_B3_multicurrency_brokerage_and_nav_self_check(test_user, monkeypa
         ],
     }
     service.extract_financial_data = AsyncMock(return_value=nav_payload)
-    monkeypatch.setattr(
-        "src.extraction.extension.service.validate_balance_per_currency",
-        lambda _e: {
-            "balance_valid": False,
-            "balance_computable": True,
-            "per_currency": [
-                {"currency": "USD", "balance_valid": False, "expected_closing": "4400.00", "actual_closing": "4000.00"},
-                {"currency": "HKD", "balance_valid": True},
-            ],
-        },
-    )
     nav_res = await service.parse_document(
         DocumentSource.resolve(path=Path("ibkr-multicurrency-2506.pdf"), content=b"%PDF-1.7"),
         institution="Interactive Brokers",
         user_id=test_user.id,
     )
-    assert (len(nav_res.balances), nav_res.balance_validated, bool(nav_res.review_reasons)) == (3, False, True)
-    assert "USD" in nav_res.review_reasons[0] and "self-check failed" in nav_res.review_reasons[0].lower()
+    # Each printed balance is the total of the holdings in its currency.
+    assert (nav_res.balances, nav_res.balance_validated) == ((), None)
+    assert "".join(nav_res.review_reasons).count("it is the total of the holdings") == 3
 
 
 @pytest.mark.parametrize(

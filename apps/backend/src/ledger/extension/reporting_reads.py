@@ -314,6 +314,22 @@ async def aggregate_account_balances_sql(
     ]
 
 
+async def account_balances_up_to(
+    db: AsyncSession, user_id: UUID, up_to: Mapping[UUID, date]
+) -> dict[UUID, dict[str, Decimal]]:
+    """Debit less credit of each account per currency, of the entries up to the date given for that account."""
+    if not up_to:
+        return {}
+    signed = case((JournalLine.direction == Direction.DEBIT, JournalLine.amount), else_=-JournalLine.amount)
+    stmt = _ledger_lines_query(
+        JournalLine.account_id, JournalLine.currency, func.sum(signed), user_id=user_id, join_account=False
+    ).where(or_(*((JournalLine.account_id == key) & (JournalEntry.entry_date <= day) for key, day in up_to.items())))
+    balances: dict[UUID, dict[str, Decimal]] = {}
+    for account_id, currency, total in await db.execute(stmt.group_by(JournalLine.account_id, JournalLine.currency)):
+        balances.setdefault(account_id, {})[currency] = _as_decimal(total)
+    return balances
+
+
 async def list_account_source_types(
     db: AsyncSession,
     user_id: UUID,
@@ -744,6 +760,7 @@ async def has_unbacked_asset_cash_lines(db: AsyncSession, user_id: UUID, *, end_
 
 
 __all__ = [
+    "account_balances_up_to",
     "aggregate_account_balances_sql",
     "aggregate_category_breakdown_buckets",
     "aggregate_net_income_buckets",

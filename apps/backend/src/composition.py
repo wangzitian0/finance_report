@@ -6,15 +6,13 @@ import asyncio
 from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
-from typing import Any
 from uuid import UUID
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import SqlTraceRecordRepository, TraceDecisionPolicyRegistry, TraceEmitter
-from src.book import ask_payers, rebuild, settle_accounts
-from src.config import settings
+from src.book import ask_payers, lock_book, rebuild, settle_accounts
 from src.database import async_session_maker, create_session_maker_from_db
 from src.extraction import (
     ParseJob,
@@ -34,10 +32,9 @@ from src.ledger import (
     ledger_trace_policy_registry,
     used_currencies,
 )
-from src.portfolio import active_stock_symbols, cleanup_positions_after_snapshot_release, position_currencies
+from src.portfolio import active_stock_symbols, position_currencies, rebuild_holdings
 from src.portfolio import known_user_asset_identifiers as known_user_asset_identifiers
-from src.pricing import MarketDataScopes, PricingError, fetch_planned_freshness, get_exchange_rate
-from src.pricing import refresh_market_data_for_scopes
+from src.pricing import MarketDataScopes, PricingError, get_exchange_rate
 from src.runtime import StorageService
 
 
@@ -107,16 +104,22 @@ async def post_guided_opening_balances(
     )
 
 
+async def rebuild_books(db: AsyncSession, user_id: UUID) -> None:
+    """Make the holdings and then the entries follow from the approved files.
+
+    The holdings come first: they make the securities account of a broker, which its trade rows are booked on.
+    """
+    await lock_book(db, user_id)
+    await rebuild(db, user_id, await rebuild_holdings(db, user_id, settle_accounts))
+
+
 def compose_statement_posting_dependencies() -> StatementPostingDependencies:
     return StatementPostingDependencies(
         fx_rate_provider=get_exchange_rate,
         fx_rate_error=PricingError,
         trace_emitter_factory=compose_financial_trace_emitter,
-        release_positions=lambda db, uid, affected: cleanup_positions_after_snapshot_release(
-            db, user_id=uid, affected_assets=affected
-        ),
         base_currency_resolver=lambda db, uid: get_effective_base_currency(db, user_id=uid),
-        rebuild_book=rebuild,
+        rebuild_book=rebuild_books,
         ask_payers=ask_payers,
         settle_accounts=settle_accounts,
     )
@@ -165,26 +168,3 @@ async def market_data_scopes(db: AsyncSession) -> MarketDataScopes:
     return MarketDataScopes(
         fx_pairs=await observed_fx_pairs(db, None), stock_symbols=await active_stock_symbols(db, None)
     )
-
-
-async def refresh_market_data_for_brokerage_import(
-    session_maker: async_sessionmaker[AsyncSession],
-    *,
-    user_id: UUID,
-    payload: Mapping[str, Any] | None = None,
-) -> None:
-    if settings.market_data_lazy_fetch_enabled:
-
-        async def _load_scopes(read_db: AsyncSession) -> tuple[list[str], list[str]]:
-            return (
-                await observed_fx_pairs(read_db, user_id),
-                await active_stock_symbols(read_db, user_id),
-            )
-
-        await refresh_market_data_for_scopes(
-            session_maker,
-            scope_loader=_load_scopes,
-            payload=payload,
-            user_id=user_id,
-            fetcher=fetch_planned_freshness,
-        )

@@ -19,7 +19,7 @@ export const OP = {
   RUN_POST: "create_statement_run_statements__statement_id__runs_post", APPROVE: "approve_statement_stage1_statements__statement_id__approvals_post",
   REJECT: "reject_statement_stage1_statements__statement_id__rejections_post", CONFIRM: "confirm_statement_review_envelope_statements__statement_id__review_envelopes_post",
   SAY: "put_judgement_book_judgements_put", DEL_STMT: "delete_statement_statements__statement_id__delete",
-  ACCTS: "list_accounts_accounts_get", ACCT_POST: "create_account_accounts_post", IMPORT: "import_brokerage_positions_portfolio_brokerage_imports_post",
+  ACCTS: "list_accounts_accounts_get", ACCT_POST: "create_account_accounts_post",
   STMTS: "list_statements_statements_get", WF_STAT: "get_workflow_status_endpoint_workflow_status_get", WF_EVT: "list_workflow_events_endpoint_workflow_events_get",
   COV: "list_statement_coverage_statements_coverage_get",
   VAL_LIST: "list_manual_valuations_pricing_manual_valuations_get", VAL_POST: "create_manual_valuation_pricing_manual_valuations_post",
@@ -128,7 +128,7 @@ const mkTxn = (o: Record<string, unknown> = {}): BankStatementTransaction => ({
 const mkStmt = (o: Record<string, unknown> = {}): BankStatement & Record<string, unknown> => ({
   id: "s1", user_id: "u1", account_id: null, account_last4: null, file_path: "/tmp/s1.pdf", original_filename: "statement-jan.pdf", institution: "DBS", currency: "SGD",
   period_start: "2026-01-01", period_end: "2026-01-31", opening_balance: "1000", closing_balance: "1500", status: "parsed", confidence_score: 92, balance_validated: true,
-  validation_error: null, brokerage_import_failed: false, parsing_progress: 100, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", transactions: [], ...o,
+  validation_error: null, parsing_progress: 100, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", transactions: [], ...o,
 }) as BankStatement & Record<string, unknown>;
 const mkRun = (o: Partial<StatementRun> = {}): StatementRun => ({
   id: `run-${o.seq ?? 1}`, seq: 1, kind: "extract", state: "succeeded", actor_kind: "system", trigger: "upload", parent_run_id: null, hints: { keywords: [], note: null },
@@ -379,9 +379,8 @@ const runRej422 = (ApiErr: new (m: string, s: number, k: string) => Error) => ({
 export const runCls409 = (ApiErr: new (m: string, s: number, k: string, r?: null, d?: never) => Error, reply: () => () => Promise<unknown>) => ({ status: "parsed", runs: () => [mkUserRun({ seq: 1 })], post: () => reply()() });
 export const err409 = (ApiErr: new (m: string, s: number, k: string, r?: null, d?: never) => Error, msg: string, d: Record<string, unknown>) => () => Promise.reject(new ApiErr(msg, 409, "conflict", null, d as never));
 export const err422 = (ApiErr: new (m: string, s: number, k: string, r?: null, d?: never) => Error, msg: string, d: Record<string, unknown>) => () => Promise.reject(new ApiErr(msg, 422, "validation_error", null, d as never));
-export const revTitleOk = (fn1: (s: Record<string, unknown>) => string, fn2: (s: { institution?: string; original_filename?: string; brokerage_import_failed?: boolean }) => boolean) => {
+export const revTitleOk = (fn1: (s: Record<string, unknown>) => string) => {
   expect(fn1({ original_filename: "", institution: "DBS", period_start: "2026-01-01", period_end: "2026-01-31" })).toBe("DBS (2026-01-01 – 2026-01-31)");
-  expect([fn2({ institution: "Straits Capital", original_filename: "bsb_001_straits_capital.pdf", brokerage_import_failed: false }), fn2({ institution: "Interactive Brokers", original_filename: "ibkr.pdf", brokerage_import_failed: false })]).toEqual([false, true]);
 };
 
 export async function runVerifyAttempts(api: ApiMock, ui: React.ReactElement) {

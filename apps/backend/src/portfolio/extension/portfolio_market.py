@@ -14,7 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit.money import Currency, Money, to_money
 from src.audit.quantity import Unit
 from src.audit.unit_price import UnitPrice
-from src.ledger import AccountLike, AccountType, list_accounts_by_ids
+from src.ledger import (
+    NON_CASH_ASSET_CODES,
+    AccountLike,
+    AccountType,
+    account_balances_up_to,
+    list_accounts_by_ids,
+)
 from src.observability import get_logger
 from src.portfolio.base.errors import AssetNotFoundError
 from src.portfolio.extension.holdings import PointInTimePositionFact, PortfolioService, resolve_point_in_time_positions
@@ -96,7 +102,11 @@ async def portfolio_basis_for_positions(
     target_currency: str,
     warnings: list[FxWarning] | None = None,
 ) -> dict[UUID, dict[str, Any]]:
-    """Value the held ``positions`` on ``eval_date`` and total them by broker account."""
+    """Value the held ``positions`` on ``eval_date`` and total them by broker account.
+
+    A securities account whose holdings all come from the lists of files is worth its list, plus what was traded
+    since, which the books hold at cost. Every other account replaces only what was paid for its holdings.
+    """
     if not positions:
         return {}
     portfolio_service = PortfolioService()
@@ -104,12 +114,39 @@ async def portfolio_basis_for_positions(
         db,
         user_id,
         as_of_date=eval_date,
-        include_disposed=False,
+        include_disposed=True,
         managed_positions=[position for position, _ in positions],
         account_names={position.account_id: account.name for position, account in positions},
     )
     account_by_id = {account.id: account for _, account in positions}
     basis_by_account: dict[UUID, dict[str, Any]] = {}
+    securities = {
+        account_id
+        for account_id, account in account_by_id.items()
+        if (account.code or "").strip().upper() in NON_CASH_ASSET_CODES
+    }
+    # An account that also has a typed trade, or a holding that no list states, is not only its lists.
+    typed = {i.position.account_id for i in resolved_facts if i.snapshot is None or i.recorded_summary is not None}
+    listed_on: dict[UUID, date] = {}
+    for item in resolved_facts:
+        if item.snapshot is not None and item.position.account_id in securities - typed:
+            day = item.snapshot.snapshot_date
+            listed_on[item.position.account_id] = max(day, listed_on.get(item.position.account_id, day))
+    unvalued: set[UUID] = set()
+
+    def total_of(account: AccountLike) -> dict[str, Any]:
+        return basis_by_account.setdefault(
+            account.id,
+            {
+                "account_name": account.name,
+                "account_parent_id": account.parent_id,
+                "market_value": Decimal("0"),
+                "cost_basis": Decimal("0"),
+                "source_currencies": set(),
+                # (identifier, asset type or None, market value, cost basis) of each holding, to present by type.
+                "holdings": [],
+            },
+        )
 
     for item in resolved_facts:
         position = item.position
@@ -120,6 +157,7 @@ async def portfolio_basis_for_positions(
         try:
             latest_price = await portfolio_service._get_latest_price(db, position, eval_date, user_id)
         except AssetNotFoundError:
+            unvalued.add(account.id)
             logger.debug(
                 "Skipping portfolio valuation without market price",
                 position_id=str(position.id),
@@ -143,6 +181,7 @@ async def portfolio_basis_for_positions(
         except PricingError as exc:
             if warnings is None:
                 raise
+            unvalued.add(account.id)
             warnings.append(
                 {
                     "type": "missing_fx_portfolio_rate",
@@ -181,6 +220,7 @@ async def portfolio_basis_for_positions(
             except PricingError as exc:
                 if warnings is None:
                     raise
+                unvalued.add(account.id)
                 warnings.append(
                     {
                         "type": "missing_fx_portfolio_rate",
@@ -195,23 +235,27 @@ async def portfolio_basis_for_positions(
                 )
                 continue
 
-        basis = basis_by_account.setdefault(
-            position.account_id,
-            {
-                "account_name": account.name,
-                "account_parent_id": account.parent_id,
-                "market_value": Decimal("0"),
-                "cost_basis": Decimal("0"),
-                "source_currencies": set(),
-                # (identifier, asset type or None, market value, cost basis) of each holding, to present by type.
-                "holdings": [],
-            },
-        )
+        basis = total_of(account)
         asset_type = item.snapshot.asset_type if item.snapshot else None
         basis["holdings"].append((position.asset_identifier, asset_type, market_value.amount, cost_basis.amount))
         basis["market_value"] = Decimal(str(basis["market_value"])) + market_value.amount
         basis["cost_basis"] = Decimal(str(basis["cost_basis"])) + cost_basis.amount
         basis["source_currencies"].add(source_currency)
+
+    for account_id in listed_on:
+        # A list that holds nothing more is worth 0, and still takes the place of the balance.
+        total_of(account_by_id[account_id])
+    booked = await account_balances_up_to(db, user_id, listed_on)
+    for account_id in listed_on.keys() - unvalued:
+        total = Decimal("0")
+        for currency, amount in booked.get(account_id, {}).items():
+            money = Money(amount, Currency.of(currency))
+            if currency != target_currency.upper():
+                money = await convert_money(
+                    db, money, target_currency, rate_date=eval_date, lazy_load=False, derive_stored=True
+                )
+            total += money.amount
+        basis_by_account[account_id]["booked_on_list_date"] = total
 
     return basis_by_account
 
@@ -267,8 +311,12 @@ def portfolio_market_adjustment_lines_from_basis(
         market_value = Decimal(str(basis["market_value"]))
         ledger_value = ledger_by_account.get(account_id, Decimal("0"))
         cost_basis = Decimal(str(basis["cost_basis"]))
-        ledger_cost_basis = min(max(ledger_value, Decimal("0")), cost_basis)
-        adjustment = to_money(market_value - ledger_cost_basis)
+        if "booked_on_list_date" in basis:
+            replaced = basis["booked_on_list_date"]
+        else:
+            # An account that holds cash too: only what was paid for the holdings is replaced (#3400).
+            replaced = min(max(ledger_value, Decimal("0")), cost_basis)
+        adjustment = to_money(market_value - replaced)
         if adjustment == Decimal("0.00"):
             continue
 

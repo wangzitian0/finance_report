@@ -78,9 +78,7 @@ class StatementSummary(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
             "account_id IS NOT NULL AND "
             "NULLIF(BTRIM(currency), '') IS NOT NULL AND "
             "period_start IS NOT NULL AND "
-            "period_end IS NOT NULL AND "
-            "opening_balance IS NOT NULL AND "
-            "closing_balance IS NOT NULL"
+            "period_end IS NOT NULL"
             ")",
             name="ck_statement_summaries_approved_complete",
         ),

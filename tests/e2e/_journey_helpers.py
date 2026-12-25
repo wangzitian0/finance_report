@@ -718,21 +718,24 @@ async def create_manual_valuation(
     )
 
 
-async def import_brokerage_and_holdings(
+async def approved_holdings(
     client: httpx.AsyncClient, statement_id: str, *, base_url: str = APP_URL
-) -> tuple[int, list[dict[str, Any]]]:
-    imp = await post_json(
-        client,
-        "/portfolio/brokerage-imports",
-        json={"statement_id": statement_id},
-        expected_status=(200,),
-        base_url=base_url,
-        label="brokerage import",
-    )
-    assert imp["parsed_positions"] > 0, f"no brokerage positions imported: {imp}"
+) -> list[dict[str, Any]]:
+    """The holdings once a broker's statement is approved: by itself, or here by the person."""
+    await wait_for_no_active_statement_runs(client, statement_id, base_url=base_url)
+    statement = await get_json(client, f"/statements/{statement_id}", base_url=base_url)
+    if statement["status"] != "approved":
+        await post_json(
+            client,
+            f"/statements/{statement_id}/approvals",
+            json={"create_account_if_missing": True},
+            expected_status=(200,),
+            base_url=base_url,
+            label="broker statement approval",
+        )
     holdings = (await get_json(client, "/portfolio/holdings", base_url=base_url))["items"]
-    assert len(holdings) >= imp["parsed_positions"], f"missing imported holdings: {holdings}"
-    return imp["parsed_positions"], holdings
+    assert holdings, f"no holdings after approval of {statement_id}"
+    return holdings
 
 
 def line_total(lines: list[dict[str, Any]], token: str | None = None) -> Decimal:

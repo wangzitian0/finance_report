@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import re
 from calendar import monthrange
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from src.audit.money import to_money
+from src.audit.money import Currency, InvalidCurrencyError, to_money
 from src.extraction.extension._base import _tolerant_parse_date
+from src.extraction.extension.read_ports import atomic_position_column_limits
 from src.extraction.orm.layer2 import AssetType
-from src.platform import BaseAppException
 
 
 @dataclass(frozen=True)
@@ -32,17 +32,6 @@ class BrokeragePositionSnapshot:
     unit_cost: Decimal | None = None
 
 
-BROKERAGE_POSITIONS_MISSING = "brokerage_positions_missing"
-BROKERAGE_POSITION_OUT_OF_RANGE = "brokerage_position_out_of_range"
-
-
-class BrokerageImportRejectedError(BaseAppException, ValueError):
-    """HTTP 422 rejection when parsed source positions fail validation (#2649)."""
-
-    def __init__(self, error_id: str, message: str) -> None:
-        super().__init__(error_id=error_id, message=message, status_code=422)
-
-
 _BROKER_ALIASES = (
     ("Interactive Brokers", ("interactive brokers", "ibkr", "ib llc")),
     ("Moomoo", ("moomoo", "futu sg")),
@@ -55,13 +44,6 @@ _BROKER_ALIASES = (
     ("TD Ameritrade", ("td ameritrade",)),
     ("Saxo", ("saxo bank", "saxo markets")),
     ("Tiger Brokers", ("tiger brokers", "tiger trade")),
-)
-
-_MOOMOO_SUBSCRIPTION_RE = re.compile(
-    r"Subscription\s+\S+\s+(?P<name>.+?)\s+(?P<currency>[A-Z]{3})\s+"
-    r"\d{4}/\d{2}/\d{2}\s+\S+\s+(?P<price>[\d,.]+)\s+"
-    r"(?P<quantity>[\d,.]+)\s+(?P<value>[\d,.]+)",
-    re.IGNORECASE,
 )
 
 
@@ -81,9 +63,7 @@ def _clean_decimal(value: Any, *, field: str = "amount", row: object | None = No
             return None
     if not parsed.is_finite():
         subject = f"Position {str(row).strip()[:40]!r}: the {field}" if row is not None else f"The {field}"
-        raise BrokerageImportRejectedError(
-            BROKERAGE_POSITION_OUT_OF_RANGE, f"{subject} {str(value)[:40]!r} is not a number."
-        )
+        raise ValueError(f"{subject} {str(value)[:40]!r} is not a number.")
     return parsed
 
 
@@ -92,9 +72,8 @@ def _position_money(identifier: object, value: Decimal) -> Decimal:
     try:
         return to_money(value)
     except InvalidOperation as exc:
-        raise BrokerageImportRejectedError(
-            BROKERAGE_POSITION_OUT_OF_RANGE,
-            f"Position {str(identifier).strip()[:40]!r}: the market value {value} is out of range.",
+        raise ValueError(
+            f"Position {str(identifier).strip()[:40]!r}: the market value {value} is out of range."
         ) from exc
 
 
@@ -169,6 +148,12 @@ def _asset_type(value: Any) -> AssetType | None:
         return None
 
 
+def broker_of(institution: str | None) -> str:
+    """The broker that holds what a file of ``institution`` lists."""
+    broker = detect_broker(filename=None, institution=institution, text=None)
+    return (institution or broker) if broker == "Unknown Broker" else broker
+
+
 def detect_broker(*, filename: str | None, institution: str | None, text: str | None) -> str:
     """Detect broker from filename, institution, or extracted text."""
     haystack = " ".join(part for part in (filename, institution, text) if part).lower()
@@ -229,212 +214,74 @@ def _first_present(item: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return None
 
 
-def _parse_structured_positions(
-    payload: dict[str, Any], broker: str, snapshot_date: date | None
-) -> list[BrokeragePositionSnapshot]:
-    snapshots: list[BrokeragePositionSnapshot] = []
-    default_currency = _payload_currency(payload)
-    for item in _iter_structured_positions(payload):
-        # Prefer ticker/symbol over free-text asset_identifier for market-data lookup (#1389).
-        identifier = item.get("symbol") or item.get("ticker") or item.get("asset_identifier") or item.get("isin")
-        if not identifier:
+def _structured_position(
+    item: dict[str, Any], identifier: object, broker: str, snapshot_date: date | None, default_currency: str
+) -> BrokeragePositionSnapshot:
+    """One listed holding, rounded to what ``AtomicPosition`` stores. ``ValueError`` says why it cannot be."""
+    quantity = _clean_decimal(
+        item.get("quantity") or item.get("qty") or item.get("position"), field="quantity", row=identifier
+    )
+    market_value = _clean_decimal(
+        item.get("market_value") or item.get("value") or item.get("marketValue"), field="market_value", row=identifier
+    )
+    if quantity is None or market_value is None:
+        raise ValueError("The file gives no quantity or no market value.")
+    cost_basis = _clean_decimal(
+        _first_present(item, ("cost_basis", "total_cost", "total_cost_basis", "book_value", "costBasis")),
+        field="cost_basis",
+        row=identifier,
+    )
+    unit_cost = _clean_decimal(
+        _first_present(
+            item, ("unit_cost", "average_cost", "avg_cost", "cost_price", "cost_per_share", "unitCost", "averageCost")
+        ),
+        field="unit_cost",
+        row=identifier,
+    )
+    snapshot = BrokeragePositionSnapshot(
+        snapshot_date=_parse_date(item.get("snapshot_date") or item.get("as_of_date")) or snapshot_date,
+        asset_identifier=str(identifier).strip(),
+        broker=str(item.get("broker") or broker),
+        quantity=quantity,
+        market_value=_position_money(identifier, market_value),
+        currency=str(item.get("currency") or default_currency).upper(),
+        asset_type=_asset_type(item.get("asset_type") or item.get("asset_class")),
+        sector=_optional_str(item.get("sector")),
+        geography=_optional_str(item.get("geography")),
+        cost_basis=_position_money(identifier, cost_basis) if cost_basis is not None else None,
+        unit_cost=unit_cost,
+    )
+    return _within_columns(snapshot)
+
+
+def _within_columns(snapshot: BrokeragePositionSnapshot) -> BrokeragePositionSnapshot:
+    """Round to the ``AtomicPosition`` column limits (#2649). ``ValueError`` says what does not fit."""
+    limits = atomic_position_column_limits()
+    for field in ("asset_identifier", "broker", "currency", "sector", "geography"):
+        text = getattr(snapshot, field)
+        limit = limits.str_lengths[field]
+        if text is not None and "\x00" in text:
+            raise ValueError(f"The {field} contains a NUL character.")
+        if text is not None and limit is not None and len(text) > limit:
+            raise ValueError(f"The {field} has {len(text)} characters. The limit is {limit}.")
+    try:
+        Currency(snapshot.currency)
+    except InvalidCurrencyError as exc:
+        raise ValueError(f"The currency {snapshot.currency!r} is not an ISO-4217 code.") from exc
+    rounded: dict[str, Decimal] = {}
+    for field in ("quantity", "market_value", "cost_basis", "unit_cost"):
+        amount = getattr(snapshot, field)
+        precision_scale = limits.numeric_precisions[field]
+        if amount is None or precision_scale is None:
             continue
-        quantity = _clean_decimal(
-            item.get("quantity") or item.get("qty") or item.get("position"), field="quantity", row=identifier
-        )
-        market_value = _clean_decimal(
-            item.get("market_value") or item.get("value") or item.get("marketValue"),
-            field="market_value",
-            row=identifier,
-        )
-        if quantity is None or market_value is None:
-            continue
-        raw_cost_basis = _clean_decimal(
-            _first_present(item, ("cost_basis", "total_cost", "total_cost_basis", "book_value", "costBasis")),
-            field="cost_basis",
-            row=identifier,
-        )
-        raw_unit_cost = _clean_decimal(
-            _first_present(
-                item,
-                ("unit_cost", "average_cost", "avg_cost", "cost_price", "cost_per_share", "unitCost", "averageCost"),
-            ),
-            field="unit_cost",
-            row=identifier,
-        )
-        snapshots.append(
-            BrokeragePositionSnapshot(
-                snapshot_date=_parse_date(item.get("snapshot_date") or item.get("as_of_date")) or snapshot_date,
-                asset_identifier=str(identifier).strip(),
-                broker=str(item.get("broker") or broker),
-                quantity=quantity,
-                market_value=_position_money(identifier, market_value),
-                currency=str(item.get("currency") or default_currency).upper(),
-                asset_type=_asset_type(item.get("asset_type") or item.get("asset_class")),
-                sector=_optional_str(item.get("sector")),
-                geography=_optional_str(item.get("geography")),
-                cost_basis=_position_money(identifier, raw_cost_basis) if raw_cost_basis is not None else None,
-                unit_cost=raw_unit_cost,
-            )
-        )
-    return snapshots
-
-
-def _parse_moomoo_subscription_positions(
-    payload: dict[str, Any], broker: str, snapshot_date: date | None
-) -> list[BrokeragePositionSnapshot]:
-    snapshots: list[BrokeragePositionSnapshot] = []
-    for event in payload.get("events") or payload.get("transactions") or []:
-        if not isinstance(event, dict):
-            continue
-        match = _MOOMOO_SUBSCRIPTION_RE.search(str(event.get("raw_text") or ""))
-        if not match:
-            if str(event.get("direction") or "").strip().upper() == "OUT":
-                continue
-            description = str(event.get("description") or "")
-            if "Money Market Fund" not in description or any(
-                token in description.lower() for token in _MOOMOO_NON_POSITION_EVENT_TOKENS
-            ):
-                continue
-            amount = _clean_decimal(event.get("amount"), field="market_value", row=description)
-            if amount is None or amount <= 0:
-                continue
-            snapshots.append(
-                BrokeragePositionSnapshot(
-                    snapshot_date=snapshot_date,
-                    asset_identifier=description.strip(),
-                    broker=broker,
-                    quantity=Decimal("1"),
-                    market_value=_position_money(description, amount),
-                    currency=_payload_currency(payload),
-                    asset_type=AssetType.MUTUAL_FUND,
-                )
-            )
-            continue
-
-        name = match.group("name")
-        quantity = _clean_decimal(match.group("quantity"), field="quantity", row=name)
-        market_value = _clean_decimal(match.group("value"), field="market_value", row=name)
-        if quantity is None or market_value is None or quantity <= 0 or market_value <= 0:
-            continue
-        snapshots.append(
-            BrokeragePositionSnapshot(
-                snapshot_date=snapshot_date,
-                asset_identifier=name.strip(),
-                broker=broker,
-                quantity=quantity,
-                market_value=_position_money(name, market_value),
-                currency=match.group("currency").upper(),
-                asset_type=AssetType.MUTUAL_FUND,
-            )
-        )
-    return snapshots
-
-
-def _parse_moomoo_margin_history_positions(
-    payload: dict[str, Any], broker: str, snapshot_date: date | None
-) -> list[BrokeragePositionSnapshot]:
-    rows = payload.get("margin_history_rows")
-    if not isinstance(rows, list):
-        return []
-
-    aggregates: dict[str, dict[str, Any]] = {}
-    default_currency = _payload_currency(payload)
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        side = str(row.get("Side") or row.get("side") or "").strip().upper()
-        if side not in {"BUY", "SELL"}:
-            continue
-        identifier = row.get("Symbol") or row.get("symbol") or row.get("Ticker") or row.get("ticker")
-        if not identifier:
-            continue
-        quantity = _clean_decimal(
-            row.get("Fill Qty") or row.get("fill_qty") or row.get("Quantity"), field="quantity", row=identifier
-        )
-        market_value = _clean_decimal(
-            row.get("Fill Amount") or row.get("fill_amount") or row.get("Order Amount") or row.get("order_amount"),
-            field="market_value",
-            row=identifier,
-        )
-        if quantity is None or market_value is None or quantity <= 0 or market_value <= 0:
-            continue
-
-        asset_identifier = str(identifier).strip()
-        if side == "BUY":
-            aggregate = aggregates.setdefault(
-                asset_identifier,
-                {
-                    "quantity": Decimal("0"),
-                    "market_value": Decimal("0"),
-                    "currency": str(row.get("Currency") or row.get("currency") or default_currency).upper(),
-                    "sector": None,
-                    "geography": None,
-                },
-            )
-            aggregate["quantity"] += quantity
-            aggregate["market_value"] += market_value
-            for attr, col in (("sector", "Sector"), ("geography", "Geography")):
-                if row.get(col) and not aggregate[attr]:
-                    aggregate[attr] = _optional_str(row[col])
-        else:
-            existing_aggregate = aggregates.get(asset_identifier)
-            if existing_aggregate is None or existing_aggregate["quantity"] <= 0:
-                continue
-            prev_qty: Decimal = existing_aggregate["quantity"]
-            new_qty = prev_qty - quantity
-            if new_qty <= 0:
-                existing_aggregate["quantity"] = Decimal("0")
-                existing_aggregate["market_value"] = Decimal("0")
-            else:
-                existing_aggregate["quantity"] = new_qty
-                existing_aggregate["market_value"] = existing_aggregate["market_value"] * (new_qty / prev_qty)
-
-    return [
-        BrokeragePositionSnapshot(
-            snapshot_date=snapshot_date,
-            asset_identifier=asset_identifier,
-            broker=broker,
-            quantity=aggregate["quantity"],
-            market_value=_position_money(asset_identifier, aggregate["market_value"]),
-            currency=aggregate["currency"],
-            asset_type=AssetType.STOCK,
-            sector=aggregate["sector"],
-            geography=aggregate["geography"],
-        )
-        for asset_identifier, aggregate in aggregates.items()
-        if aggregate["quantity"] > 0
-    ]
-
-
-_MOOMOO_NON_POSITION_EVENT_TOKENS: tuple[str, ...] = (
-    "cash",
-    "現金",
-    "现金",
-    "fee",
-    "费用",
-    "費用",
-    "手续费",
-    "手續費",
-    "dividend",
-    "股息",
-    "interest",
-    "利息",
-    "deposit",
-    "入金",
-    "withdrawal",
-    "出金",
-    "rebate",
-    "redemption",
-    "distribution",
-    "yield",
-    "coupon",
-    "sweep",
-    "tax",
-    "stamp",
-    "duty",
-    "charge",
-)
+        precision, scale = precision_scale
+        try:
+            rounded[field] = amount.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_HALF_UP)
+        except InvalidOperation as exc:
+            raise ValueError(f"The {field} {amount} is out of range.") from exc
+        if abs(rounded[field]) >= Decimal(10) ** (precision - scale):
+            raise ValueError(f"The {field} {amount} is out of range.")
+    return replace(snapshot, **rounded)
 
 
 class UnsupportedBrokerageCsvError(Exception):
@@ -625,8 +472,9 @@ def parse_brokerage_positions(
     *,
     filename: str | None = None,
     institution: str | None = None,
+    left_out: list[str] | None = None,
 ) -> list[BrokeragePositionSnapshot]:
-    """Parse brokerage position snapshots from structured or fallback payloads."""
+    """The holdings that the source lists. One that cannot be stored is not in the result, and ``left_out`` says why."""
     statement = _statement_dict(payload)
     broker = detect_broker(
         filename=filename or str(payload.get("file") or ""),
@@ -634,15 +482,23 @@ def parse_brokerage_positions(
         text=str(payload),
     )
     snapshot_date = _statement_date(payload)
-
-    structured = _parse_structured_positions(payload, broker, snapshot_date)
-    if structured:
-        return structured
-    if broker == "Moomoo":
-        return _parse_moomoo_margin_history_positions(
-            payload, broker, snapshot_date
-        ) or _parse_moomoo_subscription_positions(payload, broker, snapshot_date)
-    return []
+    default_currency = _payload_currency(payload)
+    snapshots: list[BrokeragePositionSnapshot] = []
+    currencies: dict[str, str] = {}
+    for item in _iter_structured_positions(payload):
+        # Prefer ticker/symbol over free-text asset_identifier for market-data lookup (#1389).
+        identifier = item.get("symbol") or item.get("ticker") or item.get("asset_identifier") or item.get("isin")
+        try:
+            if not identifier:
+                raise ValueError("The file gives no symbol.")
+            snapshot = _structured_position(item, identifier, broker, snapshot_date, default_currency)
+            if currencies.setdefault(snapshot.asset_identifier, snapshot.currency) != snapshot.currency:
+                raise ValueError(f"The file lists it in {currencies[snapshot.asset_identifier]} too; one is kept.")
+            snapshots.append(snapshot)
+        except ValueError as exc:
+            if left_out is not None:
+                left_out.append(f"Holding {str(identifier or '?')[:40]!r} was left out: {exc}")
+    return snapshots
 
 
 def brokerage_currency_balances(

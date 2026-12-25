@@ -384,7 +384,7 @@ async def require_current_statement_envelope_trust(db: AsyncSession, *, statemen
 
     if not source_result.requires_review and envelope is None:
         _require_projection_matches_source(statement, source_result)
-        if reviewable:
+        if reviewable and source_result.evidence_type is not StatementEvidenceType.POSITION_SNAPSHOT:
             raise ValidationFailedError(
                 "Current source requires explicit human confirmation before posting",
                 error_id="envelope_confirmation_required",
@@ -419,6 +419,8 @@ def _require_projection_matches_source(statement: StatementSummary, source_resul
     if len(source_result.balances) != 1:
         return
     bal = source_result.balances[0]
+    if source_result.statement_currency not in (None, bal.currency):
+        return  # The one balance is of another currency: the statement's own printed figure was not cash.
     src = (
         source_result.statement_currency or bal.currency,
         source_result.period_start,

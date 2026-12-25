@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -22,6 +21,8 @@ _AS_OF = date(2024, 6, 3)
 _EXPECTED_USD_SGD = Decimal("1.345000")
 _EXPECTED_IBM_CLOSE = Decimal("165.279999")
 _EXPECTED_VALUE_SGD = Decimal("444.60")
+# The shares, less the 20 USD that the trade paid.
+_EXPECTED_TOTAL_SGD = Decimal("417.70")
 
 
 @pytest.fixture
@@ -49,25 +50,20 @@ async def test_recorded_provider_fx_and_stock_path_converts_exactly(
     client, db: AsyncSession, recorded_provider_replay
 ) -> None:
     imp = await client.post(
-        "/portfolio/brokerage-imports",
+        "/portfolio/trades",
         json={
-            "filename": "recorded-price-path-ibm.json",
-            "source_document_id": f"recorded-price-path-{uuid.uuid4()}",
-            "payload": {
-                "institution": "Recorded Price Path Broker",
-                "statement": {"period_end": _AS_OF.isoformat(), "currency": "USD"},
-                "positions": [
-                    {
-                        "symbol": "IBM",
-                        "broker": "Recorded Price Path Broker",
-                        "quantity": "2",
-                        "market_value": "20.00",
-                        "currency": "USD",
-                    }
-                ],
-            },
+            "side": "BUY",
+            "transaction_date": _AS_OF.isoformat(),
+            "asset_identifier": "IBM",
+            "quantity": "2",
+            "unit_price": "10.00",
+            "currency": "USD",
         },
     )
+    day = {"start_date": _AS_OF.isoformat(), "end_date": _AS_OF.isoformat()}
+    for path, scope in (("stocks", {"symbols": ["IBM"]}), ("fx", {"pairs": ["USD/SGD"]})):
+        synced = await client.post(f"/pricing/{path}/syncs", json={**day, **scope})
+        assert synced.status_code == 200, synced.text
     rep = await client.get(f"/reports/balance-sheet?as_of_date={_AS_OF.isoformat()}&currency=SGD")
     hold = await client.get(f"/portfolio/holdings?as_of_date={_AS_OF.isoformat()}")
     fx_row = (
@@ -82,7 +78,7 @@ async def test_recorded_provider_fx_and_stock_path_converts_exactly(
     ).scalar_one()
     ibm = next((i for i in hold.json()["items"] if i["asset_identifier"] == "IBM"), None)
     assert (
-        (imp.status_code, imp.json()["parsed_positions"]),
+        imp.status_code,
         (rep.status_code, money_amount(rep.json()["total_assets"]), rep.json()["is_balanced"]),
         (fx_row.rate, fx_row.source, price_row.price),
         (
@@ -92,8 +88,8 @@ async def test_recorded_provider_fx_and_stock_path_converts_exactly(
             ibm["native_currency"],
         ),
     ) == (
-        (200, 1),
-        (200, _EXPECTED_VALUE_SGD, True),
+        201,
+        (200, _EXPECTED_TOTAL_SGD, True),
         (_EXPECTED_USD_SGD, "yahoo_finance", _EXPECTED_IBM_CLOSE),
         (200, _EXPECTED_VALUE_SGD, "SGD", "USD"),
     )

@@ -23,7 +23,7 @@ from src.ledger import (
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalLine
-from src.portfolio import BrokeragePositionImportService, InvestmentAccountingService, PositionService
+from src.portfolio import InvestmentAccountingService, PositionService
 from src.portfolio.orm.portfolio import ManagedPosition
 from src.reporting import generate_annualized_income_schedule
 from tests._support.portfolio_fixtures import _make_atomic_position, _make_managed_position
@@ -157,25 +157,6 @@ async def test_broker_import_never_takes_the_bank_account_of_the_same_name(db: A
     position = await db.scalar(select(ManagedPosition).where(ManagedPosition.user_id == test_user.id))
     holder = await db.get(Account, position.account_id)
     assert (holder.id != bank.id, holder.name, holder.code) == (True, "DBS", "AUTO-ASSET")
-
-
-async def test_broker_import_result_names_the_investment_account_beside_a_bank(db: AsyncSession, test_user):
-    bank = await _account(db, test_user.id, "Moomoo", code="AUTO-BANK")
-    service = BrokeragePositionImportService(position_reconciler=PositionService().reconcile_positions)
-
-    result = await service.import_positions(
-        db,
-        user_id=test_user.id,
-        payload={
-            "institution": "Moomoo",
-            "statement": {"period_end": "2026-05-01", "currency": "SGD"},
-            "positions": [{"symbol": "ACME", "quantity": "1", "market_value": "10.00", "currency": "SGD"}],
-        },
-        source_document_id="identity-doc",
-    )
-
-    holder = await db.get(Account, result.account_id)
-    assert (holder.id != bank.id, holder.code) == (True, "AUTO-ASSET")
 
 
 async def test_statement_cash_never_takes_the_broker_account(db: AsyncSession, test_user):

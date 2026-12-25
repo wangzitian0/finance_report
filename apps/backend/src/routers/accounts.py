@@ -4,8 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from src.book import rebuild
-from src.composition import post_guided_opening_balances, prefetch_guided_opening_balance_fx
+from src.composition import post_guided_opening_balances, prefetch_guided_opening_balance_fx, rebuild_books
 from src.database import get_session_maker
 from src.deps import Ctx, CurrentUserId, ReadCtx
 from src.extraction import classification_enabled, extraction_account_deletion_blocker, read_account_institutions
@@ -67,7 +66,7 @@ async def post_opening_balances(
             fx_rates=prefetched_fx,
             base_currency=base_currency,
         )
-        await rebuild(db, user_id)
+        await rebuild_books(db, user_id)
         await db.flush()
         await db.refresh(entry, ["lines"])
         return JournalEntryResponse.model_validate(entry)

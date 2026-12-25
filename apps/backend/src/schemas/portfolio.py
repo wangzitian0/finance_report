@@ -5,9 +5,8 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field
 
-from src.extraction import reject_json_floats
 from src.portfolio import (
     CostBasisMethod,
     HoldingResponse,
@@ -67,38 +66,6 @@ class CostBasisMethodUpdateRequest(BaseModel):
     cost_basis_method: CostBasisMethod
 
 
-class BrokerageImportRequest(BaseModel):
-    statement_id: UUID | None = None
-    payload: dict | None = None
-    filename: str | None = None
-    source_document_id: str | None = None
-
-    @field_validator("payload")
-    @classmethod
-    def _payload_carries_no_floats(cls, value: dict | None) -> dict | None:
-        if value is not None:
-            reject_json_floats(value, "payload")
-        return value
-
-    @model_validator(mode="after")
-    def _require_statement_or_payload(self) -> "BrokerageImportRequest":
-        if (self.statement_id is None) == (self.payload is None):
-            raise ValueError("Provide either statement_id or payload, not both")
-        return self
-
-
-class BrokerageImportResponse(BaseModel):
-    broker: str
-    parsed_positions: NonNegInt
-    created_atomic_positions: NonNegInt
-    existing_atomic_positions: NonNegInt
-    reconcile_created: NonNegInt
-    reconcile_updated: NonNegInt
-    reconcile_disposed: NonNegInt
-    skipped: NonNegInt
-    account_id: UUID | None = None
-
-
 class AllocationBreakdownResponse(BaseModel):
     category: str
     value: Decimal = Field(decimal_places=2, description="Allocated monetary value for the category.")
@@ -156,8 +123,6 @@ class TradeRecordResponse(BaseModel):
 
 __all__ = [
     "AllocationBreakdownResponse",
-    "BrokerageImportRequest",
-    "BrokerageImportResponse",
     "CostBasisMethod",
     "CostBasisMethodUpdateRequest",
     "CostBasisMethodUpdateResponse",

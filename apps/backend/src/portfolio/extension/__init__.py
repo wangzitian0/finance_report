@@ -28,11 +28,8 @@ from src.portfolio.extension.allocation import (
     get_geography_allocation,
     get_sector_allocation,
 )
-from src.portfolio.extension.brokerage_import import (
-    BrokerageImportResult,
-    BrokeragePositionImportService,
-)
 from src.portfolio.extension.discovery import active_stock_symbols, position_currencies
+from src.portfolio.extension.file_holdings import rebuild_holdings
 from src.portfolio.extension.holdings import PortfolioService, portfolio_service
 from src.portfolio.extension.performance import (
     calculate_dividend_yield,
@@ -52,14 +49,9 @@ from src.portfolio.extension.portfolio_market import (
     portfolio_market_basis_by_account,
     split_cost_basis_and_residual,
 )
-from src.portfolio.extension.trade_matching import (
-    import_payload_brokerage_positions,
-    known_user_asset_identifiers,
-)
+from src.portfolio.extension.trade_matching import known_user_asset_identifiers
 
 __all__ = [
-    "BrokerageImportResult",
-    "BrokeragePositionImportService",
     "InvestmentAccountingResult",
     "InvestmentAccountingService",
     "PortfolioService",
@@ -73,7 +65,6 @@ __all__ = [
     "get_geography_allocation",
     "get_sector_allocation",
     "held_on",
-    "import_payload_brokerage_positions",
     "known_user_asset_identifiers",
     "list_dividend_incomes_in_period",
     "load_portfolio_positions",
@@ -83,5 +74,6 @@ __all__ = [
     "portfolio_market_basis_by_account",
     "portfolio_service",
     "position_currencies",
+    "rebuild_holdings",
     "split_cost_basis_and_residual",
 ]

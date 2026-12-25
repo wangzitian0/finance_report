@@ -91,7 +91,6 @@ from src.pricing.extension.market_data.read_ports import (
     list_market_data_overrides,
 )
 from src.pricing.extension.market_data.service import (
-    brokerage_import_end_date,
     fetch_planned_freshness,
     fetch_planned_fx_sync,
     fetch_planned_stock_sync,
@@ -102,7 +101,6 @@ from src.pricing.extension.market_data.service import (
     plan_fx_sync,
     plan_market_data_freshness,
     plan_stock_sync,
-    refresh_market_data_for_scopes,
     resolve_missing_fx_rate,
     resolve_stored_fx_rate,
     sync_fx_rates,
@@ -200,8 +198,6 @@ __all__ = [
     "plan_fx_sync",
     "plan_market_data_freshness",
     "plan_stock_sync",
-    "refresh_market_data_for_scopes",
-    "brokerage_import_end_date",
     "resolve_missing_fx_rate",
     "resolve_stored_fx_rate",
     "sync_fx_rates",

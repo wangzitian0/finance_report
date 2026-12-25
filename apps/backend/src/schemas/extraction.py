@@ -22,7 +22,6 @@ from src.extraction import (
     Stage1Status,
     StatementIssueCode,
     StatementRunRecord,
-    brokerage_import_failure_reason,
     classify_statement_issue_codes,
 )
 from src.schemas.base import ListResponse, default_list
@@ -121,8 +120,6 @@ class BankStatementListItemResponse(BaseModel):
     confidence_score: int | None
     balance_validated: bool | None
     validation_error: str | None
-    brokerage_import_failed: bool = False
-    brokerage_import_failure_reason: str | None = None
     active_run_kind: str | None = Field(
         default=None,
         description="The kind of the requested or running run of the statement. Only the list routes fill it.",
@@ -188,9 +185,8 @@ def compose_statement_list_item_response(
 ) -> BankStatementListItemResponse:
     file_path = uploaded_document.file_path if uploaded_document else ""
     original_filename = uploaded_document.original_filename if uploaded_document else ""
-    failure_reason = brokerage_import_failure_reason(summary)
     metadata = getattr(summary, "extraction_metadata", None) or {}
-    is_brokerage = failure_reason is not None or metadata.get("is_brokerage") is True
+    is_brokerage = metadata.get("is_brokerage") is True
     return BankStatementListItemResponse(
         id=summary.id,
         user_id=summary.user_id,
@@ -208,8 +204,6 @@ def compose_statement_list_item_response(
         confidence_score=summary.confidence_score,
         balance_validated=summary.balance_validated,
         validation_error=summary.validation_error,
-        brokerage_import_failed=failure_reason is not None,
-        brokerage_import_failure_reason=failure_reason,
         issue_codes=_statement_issue_codes_from_summary(summary, is_brokerage=is_brokerage),
         created_at=summary.created_at,
         updated_at=summary.updated_at,
