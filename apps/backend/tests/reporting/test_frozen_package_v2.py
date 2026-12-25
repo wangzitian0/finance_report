@@ -7,6 +7,8 @@ holds the stored ``report_data`` of the snapshot row and what main answered and 
 - ``trusted_us``: a trusted US-like package with its trace decision.
 - ``blocked_hk``: a blocked HK-like package of a ledger that nobody classified (``_seed_unclassified_ledger``),
   with a policy gap and every kind of evidence anchor that the matrix made.
+- ``trusted_v3_with_traces``: a version 3 package that main at ``acc5f1ce9`` froze, with decisions in its input
+  manifest, its appendix and its cash events: the last build that recorded them.
 """
 
 import csv
@@ -37,7 +39,7 @@ from tests.reporting._report_fixtures import (
 )
 
 FROZEN = Path(__file__).parents[1] / "fixtures" / "frozen_package_v2"
-NAMES = ("trusted_us", "blocked_hk")
+NAMES = ("trusted_us", "blocked_hk", "trusted_v3_with_traces")
 HK_PERIOD = {
     "framework_id": "personal_hkfrs_like",
     "start_date": "2026-03-01",
@@ -84,7 +86,7 @@ async def _store(db: AsyncSession, user_id: UUID, frozen: dict[str, Any], report
 
 
 @pytest.mark.parametrize("name", NAMES)
-async def test_a_stored_version_2_package_still_opens_and_exports(client, db: AsyncSession, test_user, name) -> None:
+async def test_a_stored_package_still_opens_and_exports(client, db: AsyncSession, test_user, name) -> None:
     frozen = _frozen(name)
     snapshot_id = await _store(db, test_user.id, frozen)
     url = f"/reports/package/snapshots/{snapshot_id}"
