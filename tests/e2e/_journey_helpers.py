@@ -475,7 +475,10 @@ async def wait_for_statement(
     reconnects: ReconnectCount | None = None,
     base_url: str = APP_URL,
     timeout_formatter: Callable[[str, dict | None], str] | None = None,
+    settled: bool = False,
 ) -> dict[str, Any]:
+    """Read the statement until it has one of ``target_statuses``. A caller that acts on "parsed" as the person's
+    turn says ``settled``: a proven file reads "parsed" for the moment before it is booked."""
     from tests.e2e.conftest import fail_or_skip_ai_ocr_gate
 
     deadline, last_payload = asyncio.get_running_loop().time() + timeout_ms / 1000, None
@@ -494,7 +497,7 @@ async def wait_for_statement(
                     statement=last_payload,
                 )
             pytest.fail(f"statement {statement_id} ended in {status}: {last_payload.get('validation_error')}")
-        if status in target_statuses and not _a_run_can_still_move(last_payload, idle=False):
+        if status in target_statuses and not (settled and _a_run_can_still_move(last_payload, idle=False)):
             assert not require_transactions or last_payload.get("transactions"), (
                 f"parsed statement {statement_id} has no transactions: {last_payload}"
             )
@@ -560,6 +563,7 @@ async def upload_parse_and_approve_csv(
         target_statuses=target_statuses,
         fail_statuses=fail_statuses,
         reconnects=reconnects,
+        settled=True,
     )
     if expected_txns is not None:
         assert len(parsed["transactions"]) == expected_txns
@@ -657,7 +661,7 @@ async def setup_runner_page(
                 account_id=account_id,
                 base_url=base_url,
             )
-            await wait_for_statement(client, stmt_id, poll_seconds=1.0, base_url=base_url)
+            await wait_for_statement(client, stmt_id, poll_seconds=1.0, base_url=base_url, settled=True)
     await _sign_in(page.context, state, base_url)
     return stmt_id
 
