@@ -14,8 +14,8 @@ from src.audit.money.currency import normalize_currency_code
 from src.extraction.base.account_of_history import only_owes
 from src.extraction.base.read_models import StatementSummaryView
 from src.extraction.base.result import StatementEvidenceType, StatementExtractionResult, StatementSourceType
-from src.extraction.base.shared_days import Listing
 from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentType
+from src.extraction.base.shared_days import Listing
 from src.extraction.extension._base import ExtractionError
 from src.extraction.extension.shared_days import listings_of
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding

@@ -34,13 +34,13 @@ from src.pricing import (
     PricingError,
     list_current_manual_valuation_facts,
 )
+from src.reporting.extension.reporting_calc import AnnualizedIncomeTotals, income_bucket, resolve_line_currency
 from src.reporting.base.package_types import (
     AnnualizedIncomeScheduleHolding,
     AnnualizedIncomeScheduleIncome,
     AnnualizedIncomeScheduleNetWorthTreatment,
     AnnualizedIncomeScheduleResponse,
 )
-from src.reporting.extension.reporting_calc import AnnualizedIncomeTotals, income_bucket, resolve_line_currency
 
 logger = get_logger(__name__)
 

@@ -14,8 +14,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.advisor.base.guardrails import redact_sensitive
 from src.book import read_stats
+from src.advisor.base.guardrails import redact_sensitive
 from src.extraction import list_user_statement_summaries
 from src.llm import AgentRunContext, AgentTool
 from src.platform import require_base_currency

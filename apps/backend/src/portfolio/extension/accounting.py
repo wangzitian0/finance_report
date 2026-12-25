@@ -15,6 +15,7 @@ from src.audit import normalize_currency_code
 from src.audit.money import Currency, Money, to_money
 from src.audit.quantity import Quantity, Unit
 from src.audit.unit_price import UnitPrice
+from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.ledger import (
     AccountLike,
     AccountNature,
@@ -37,14 +38,11 @@ from src.portfolio.base.types import (
     TradeOrder,
 )
 from src.portfolio.orm.portfolio import (
-    CostBasisMethod,
     DividendIncome,
     DividendType,
     InvestmentLot,
     InvestmentTransaction,
     InvestmentTransactionType,
-    ManagedPosition,
-    PositionStatus,
 )
 from src.pricing import get_exchange_rate
 

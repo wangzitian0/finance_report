@@ -34,6 +34,7 @@ from src.platform.base import (
     require_base_currency,
     validate_internal_action_href,
 )
+
 from src.platform.orm.app_config import BASE_CURRENCY_KEY
 from src.platform.orm.base import TimestampMixin, UserOwnedMixin, UUIDMixin
 

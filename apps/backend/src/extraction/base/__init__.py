@@ -18,13 +18,6 @@ from src.extraction.base.coverage_types import (
     AccountCoverageListResponse,
     AccountCoverageResponse,
 )
-from src.extraction.base.disposition import (
-    DispositionMode,
-    DispositionPolicy,
-    DispositionStatus,
-    EconomicIntent,
-    StatementDispositionPolicySnapshot,
-)
 from src.extraction.base.issue_codes import (
     RunDiagnosticsSnapshot,
     RunFailureCode,
@@ -32,6 +25,13 @@ from src.extraction.base.issue_codes import (
     build_redacted_diagnostics,
     classify_run_failure_code,
     classify_statement_issue_codes,
+)
+from src.extraction.base.disposition import (
+    DispositionMode,
+    DispositionPolicy,
+    DispositionStatus,
+    EconomicIntent,
+    StatementDispositionPolicySnapshot,
 )
 from src.extraction.base.read_models import (
     AtomicPositionColumnLimits,

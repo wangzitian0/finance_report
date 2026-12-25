@@ -6,10 +6,15 @@ A row takes the currency that the file or its account states. Where neither stat
 
 from __future__ import annotations
 
+
 from dataclasses import dataclass
 
+
 from src.audit.money import Currency, InvalidCurrencyError
+
+
 from src.observability import get_logger
+
 
 logger = get_logger(__name__)
 

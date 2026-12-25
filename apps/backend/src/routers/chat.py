@@ -23,9 +23,9 @@ from src.advisor import (
     redact_sensitive,
     soft_delete_chat_session,
 )
+from src.identity import get_effective_base_currency
 from src.database import get_session_maker
 from src.deps import Ctx, CurrentUserId, ReadCtx
-from src.identity import get_effective_base_currency
 from src.observability import get_logger, record_core_loop_degraded
 from src.platform import (
     DomainError,

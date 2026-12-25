@@ -28,6 +28,7 @@ from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.platform import ConflictError, ValidationFailedError, paginate
 from src.audit import (
     SqlTraceRecordRepository,
     TraceAuthorityProfile,
@@ -41,6 +42,7 @@ from src.audit import (
     text_digest,
 )
 from src.extraction.base.issue_codes import RunDiagnosticsSnapshot, classify_run_failure_code
+from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.run_vocabulary import (
     ACTIVE_RUN_STATES,
     ERROR_MESSAGE_MAX_LENGTH,
@@ -49,14 +51,12 @@ from src.extraction.base.run_vocabulary import (
     RunState,
     RunTrigger,
 )
-from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.types import RunHints
 from src.extraction.extension.prompts.hints import run_prompt_digest
 from src.extraction.extension.prompts.statement import PARSING_PROMPT_TEMPLATE_VERSION, hints_apply_to_file_type
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
 from src.observability import get_logger
-from src.platform import ConflictError, ValidationFailedError, paginate
 
 logger = get_logger(__name__)
 

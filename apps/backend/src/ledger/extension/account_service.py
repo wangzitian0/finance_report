@@ -17,7 +17,6 @@ from src.ledger.base.nature import (
     compatible_natures,
     suggest_account_nature,
 )
-from src.ledger.base.types.account import AccountCreate, AccountUpdate
 from src.ledger.base.validators import ValidationError
 from src.ledger.base.vocabulary import (
     DEFAULT_BALANCE_SHEET_PREFIX_CODES,
@@ -27,6 +26,7 @@ from src.ledger.base.vocabulary import (
     AccountType,
     general_account_name,
 )
+from src.ledger.base.types.account import AccountCreate, AccountUpdate
 from src.ledger.orm.account import Account
 from src.observability import get_logger
 from src.platform.base.errors import ConflictError, DomainError, ResourceNotFoundError, ValidationFailedError

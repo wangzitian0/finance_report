@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.audit import (
-    DeclarativeTracePolicy,
     JournalEntrySourceType,
+    DeclarativeTracePolicy,
     TraceAuthorityProfile,
     TraceCausality,
     TraceDecisionOutcome,

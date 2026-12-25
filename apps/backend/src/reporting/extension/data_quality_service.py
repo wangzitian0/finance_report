@@ -10,8 +10,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit.ratio import Ratio
 from src.book import read_stats
+from src.audit.ratio import Ratio
 from src.extraction import (
     BankStatementStatus,
     StatementDataQualityRow,

@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import src.config
+from src.book import read_stats
 from src.advisor.base.constants import CHAT_METADATA_SAFE_HREFS, MAX_CONTEXT_MESSAGES
 from src.advisor.base.guardrails import (
     StreamRedactor,
@@ -32,13 +33,11 @@ from src.advisor.base.guardrails import (
     redact_sensitive,
 )
 from src.advisor.base.prompt import get_ai_advisor_prompt
-from src.advisor.base.types import AdvisorSuggestion, ChatActionChip, ChatCitation, ChatResponseMetadata
 from src.advisor.extension import app_reads
 from src.advisor.extension.cache import _CACHE
 from src.advisor.extension.tools import AdvisorToolDeps, build_advisor_tools
 from src.advisor.orm.chat import ChatMessage, ChatMessageRole, ChatSession, ChatSessionStatus
 from src.audit import to_money
-from src.book import read_stats
 from src.ledger import (
     AccountType,
     latest_income_expense_entry_date_before,
@@ -69,6 +68,7 @@ from src.reporting import (
     generate_income_statement,
     get_category_breakdown,
 )
+from src.advisor.base.types import AdvisorSuggestion, ChatActionChip, ChatCitation, ChatResponseMetadata
 from src.workflow import get_workflow_status, read_or_compute_package_readiness, stored_package_readiness
 
 settings = src.config.settings

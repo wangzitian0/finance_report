@@ -17,6 +17,14 @@ from src.audit.money import Currency, InvalidCurrencyError
 from src.audit.money.currency import normalize_currency_code
 from src.audit.quantity import Quantity, Unit
 from src.extraction import first_held_dates, list_latest_atomic_positions_by_asset_broker
+from src.portfolio.orm.portfolio import (
+    CostBasisMethod,
+    DividendIncome,
+    InvestmentTransaction,
+    InvestmentTransactionType,
+    ManagedPosition,
+    PositionStatus,
+)
 from src.ledger import (
     NON_CASH_ASSET_CODES,
     AccountLike,
@@ -28,14 +36,6 @@ from src.ledger import (
 )
 from src.observability import get_logger
 from src.platform.base.errors import DomainError
-from src.portfolio.orm.portfolio import (
-    CostBasisMethod,
-    DividendIncome,
-    InvestmentTransaction,
-    InvestmentTransactionType,
-    ManagedPosition,
-    PositionStatus,
-)
 
 logger = get_logger(__name__)
 

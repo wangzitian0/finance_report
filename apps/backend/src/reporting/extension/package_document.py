@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+import re
 from typing import Any, Literal, TypeVar, cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.platform import require_base_currency
 
 from src.audit import (
     SqlTraceRecordRepository,
@@ -45,11 +47,10 @@ from src.ledger import (
     ledger_trace_policy_registry,
     list_active_ledger_lines_with_accounts,
     list_cash_eligible_asset_account_ids,
-    list_journal_contributions,
     list_unclassified_accounts_that_move_money,
+    list_journal_contributions,
 )
-from src.platform import require_base_currency
-from src.portfolio import InvestmentPerformanceReportScheduleResponse, build_investment_performance_report_schedule
+from src.portfolio import build_investment_performance_report_schedule
 from src.pricing import (
     MarketValuationSelection,
     PriceableSubject,
@@ -65,6 +66,38 @@ from src.reporting.base.package_decision import (
     PackageReadinessDecisionPolicy,
     personal_report_package_target,
 )
+from src.reporting.base.report_package_contract import (
+    PERSONAL_REPORT_PACKAGE_CONTRACT,
+    PERSONAL_REPORT_PACKAGE_NOTES,
+    PERSONAL_REPORT_PACKAGE_TRACEABILITY,
+)
+from src.reporting.base.statement_articulation_verifier import verify_three_statement_articulation
+from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReportingFrameworkId
+from src.reporting.extension._core import (
+    _aggregate_balances_sql,
+    _aggregate_net_income_sql,
+    _load_accounts,
+    _quantize_money,
+)
+from src.reporting.extension.annualized_income import generate_annualized_income_schedule
+from src.reporting.extension.category_nature import PLACING_CATEGORIES
+from src.reporting.extension.cash_flow import (
+    CashCoverage,
+    _has_unbacked_asset_cash_lines,
+    _select_cash_account_ids,
+    cash_coverage,
+    cash_flow_preview,
+    cash_flow_proof_reason_text,
+    generate_cash_flow,
+)
+from src.reporting.extension.reporting_calc import ReportError
+from src.reporting.extension.reporting_standard import get_effective_reporting_standard
+from src.reporting.extension.framework_report import (
+    assemble_framework_balance_sheet,
+    assemble_framework_income_statement,
+)
+from src.reporting.extension.report_traceability import build_personal_report_package_traceability_payload
+from src.portfolio import InvestmentPerformanceReportScheduleResponse
 from src.reporting.base.package_types import (
     BalanceSheetResponse,
     ExcludedHoldingRow,
@@ -92,37 +125,6 @@ from src.reporting.base.package_types import (
     PersonalReportPackageTraceabilitySummaryResponse,
     PersonalReportPackageTraceManifestEntry,
 )
-from src.reporting.base.report_package_contract import (
-    PERSONAL_REPORT_PACKAGE_CONTRACT,
-    PERSONAL_REPORT_PACKAGE_NOTES,
-    PERSONAL_REPORT_PACKAGE_TRACEABILITY,
-)
-from src.reporting.base.statement_articulation_verifier import verify_three_statement_articulation
-from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReportingFrameworkId
-from src.reporting.extension._core import (
-    _aggregate_balances_sql,
-    _aggregate_net_income_sql,
-    _load_accounts,
-    _quantize_money,
-)
-from src.reporting.extension.annualized_income import generate_annualized_income_schedule
-from src.reporting.extension.cash_flow import (
-    CashCoverage,
-    _has_unbacked_asset_cash_lines,
-    _select_cash_account_ids,
-    cash_coverage,
-    cash_flow_preview,
-    cash_flow_proof_reason_text,
-    generate_cash_flow,
-)
-from src.reporting.extension.category_nature import PLACING_CATEGORIES
-from src.reporting.extension.framework_report import (
-    assemble_framework_balance_sheet,
-    assemble_framework_income_statement,
-)
-from src.reporting.extension.report_traceability import build_personal_report_package_traceability_payload
-from src.reporting.extension.reporting_calc import ReportError
-from src.reporting.extension.reporting_standard import get_effective_reporting_standard
 
 RESTRICTED_ASSET_TREATMENT_NOTE_ID = "restricted-asset-treatment"
 _COORD_KEYS = (

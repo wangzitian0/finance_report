@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any, Protocol
 from uuid import UUID
+
+from dataclasses import dataclass
 
 from src.audit import JournalEntrySourceType
 from src.audit.money import Currency, Money

@@ -17,6 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money.currency import normalize_currency_code
 from src.platform.base.errors import DomainError
+from src.reporting.extension.report_csv import (
+    render_balance_sheet_csv,
+    render_cash_flow_csv,
+    render_income_statement_csv,
+)
+from src.reporting.orm import ReportSnapshot, ReportType
 from src.reporting.base.package_types import (
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
@@ -28,12 +34,7 @@ from src.reporting.base.package_types import (
     StoredPackageDocument,
 )
 from src.reporting.base.types import PersonalReportingFrameworkId
-from src.reporting.extension.report_csv import (
-    render_balance_sheet_csv,
-    render_cash_flow_csv,
-    render_income_statement_csv,
-)
-from src.reporting.orm import ReportSnapshot, ReportType
+
 
 _STORED_DOCUMENT: TypeAdapter[PersonalReportPackageDocument | PersonalReportPackageDocumentV2] = TypeAdapter(
     StoredPackageDocument

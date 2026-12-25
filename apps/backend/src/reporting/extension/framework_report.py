@@ -12,11 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.extraction import AssetType
 from src.ledger import ACCOUNT_TYPE_BY_NATURE, AccountNature, AccountType
 from src.observability import get_logger
-from src.portfolio import (
-    portfolio_market_basis_by_account,
-    split_cost_basis_and_residual as _split_cost_basis_and_residual,
-)
-from src.pricing import PricingError, list_current_manual_valuation_facts
 from src.reporting.base.balance_sheet_calculator import calculate_balance_sheet_equation
 from src.reporting.base.l1_registry import get_framework_ordered_lines, is_valid_line_for_framework
 from src.reporting.base.nature_policy import (
@@ -29,6 +24,11 @@ from src.reporting.base.nature_policy import (
 from src.reporting.base.types import PACKAGE_INCLUDE_RESTRICTED, PersonalReportingFrameworkId, ReportLineId
 from src.reporting.extension.balance_sheet import generate_balance_sheet
 from src.reporting.extension.income_statement import generate_income_statement
+from src.portfolio import (
+    portfolio_market_basis_by_account,
+    split_cost_basis_and_residual as _split_cost_basis_and_residual,
+)
+from src.pricing import PricingError, list_current_manual_valuation_facts
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _combine_provenance,

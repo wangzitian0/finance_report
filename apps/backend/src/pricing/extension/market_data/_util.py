@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from src.platform import PreconditionFailedError
+
 from src.pricing.extension.market_data._base import (
     _DEFAULT_INCREMENTAL_LOOKBACK_DAYS,
     _PRICE_QUANT,

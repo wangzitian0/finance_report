@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from infra2_sdk.http import create_async_http_client
 from infra2_sdk.service import ProbeResult
-from infra2_sdk.storage import S3, Redis
+from infra2_sdk.storage import Redis, S3
 from infra2_sdk.telemetry import redact
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine

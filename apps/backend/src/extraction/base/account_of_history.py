@@ -7,7 +7,7 @@ another account. Everything else is not known.
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict, Counter
 from collections.abc import Hashable, Mapping, Sequence
 from datetime import date
 from decimal import Decimal

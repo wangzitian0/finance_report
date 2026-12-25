@@ -13,12 +13,14 @@ from uuid import UUID, uuid4
 from infra2_sdk.telemetry import bind_log_context
 from pydantic import ValidationError
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import TraceEmitter
 from src.config import settings
 from src.extraction.base.issue_codes import build_redacted_diagnostics, classify_run_failure_code
+from src.extraction.base.validation import AccountExtractionSlice
 from src.extraction.base.result import (
     SCHEMA_VERSION,
     StatementExtractionResult,
@@ -37,28 +39,27 @@ from src.extraction.base.types import (
     StatementIngestionStatus,
     extraction_artifact_dependency_digest,
 )
-from src.extraction.base.validation import AccountExtractionSlice
-from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
-from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
 from src.extraction.extension.deduplication import dual_write_layer2
-from src.extraction.extension.extraction_trace import (
-    emit_extraction_traces,
-)
 from src.extraction.extension.prompts.statement import (
     PARSING_PROMPT_TEMPLATE_VERSION,
     PROMPT_FILE_TYPES,
     parsing_template_fingerprint,
+)
+from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
+from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
+from src.extraction.extension.extraction_trace import (
+    emit_extraction_traces,
 )
 from src.extraction.extension.result_contract import build_caliber_observation_result
 from src.extraction.extension.service import (
     ExtractionError,
     ExtractionService,
 )
+from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError, parsing_heartbeat
 from src.extraction.extension.statement_classification_run import (
     execute_classify_run,
     judge_new_payers,
 )
-from src.extraction.extension.statement_parsing_supervisor import ParseWallClockTimeoutError, parsing_heartbeat
 from src.extraction.extension.statement_posting import (
     StatementPostingDependencies,
     holds_something,

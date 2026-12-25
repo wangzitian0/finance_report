@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from src.llm.base import (
-    USER_TEXT_LIMIT,
     LLMError,
     ModelCallFailed,
     ModelFailureKind,
+    USER_TEXT_LIMIT,
     clean_user_text,
     estimate_tokens,
 )
