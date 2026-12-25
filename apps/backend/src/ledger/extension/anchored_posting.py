@@ -43,6 +43,7 @@ from src.ledger.extension.repository import (
     _create_anchored_journal_entry,
     post_journal_entries,
     post_journal_entry,
+    void_journal_entries,
     void_journal_entry,
 )
 from src.ledger.orm.journal import (
@@ -67,6 +68,7 @@ __all__ = [
     "submit_system_journal_entries",
     "submit_system_journal_entry",
     "validate_manual_journal_entry_for_post",
+    "void_journal_entries",
     "void_journal_entry",
 ]
 

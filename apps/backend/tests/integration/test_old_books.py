@@ -15,7 +15,9 @@ from src.audit import JournalEntrySourceType
 from src.book.orm.tables import Judgement
 from src.extraction import BankStatementStatus
 from src.extraction.orm.layer2 import AtomicTransaction
-from src.ledger import post_journal_entry, replace_derived_entries
+from src.identity.extension.sql import User
+from src.ledger import AccountType, post_journal_entry, replace_derived_entries
+from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
 from src.old_books import convert_old_books
 from src.old_tables import ClassificationRule, ClassificationStatus, RuleType, TransactionClassification
@@ -100,6 +102,22 @@ async def test_old_books_are_worked_out_again(
     )
     unstored.opening_balance, unstored.closing_balance = Decimal("100.00"), Decimal("95.00")
     kept = await _old_entry(db, user_id, date(2026, 1, 15), spent, other, "5.00")
+    # A second person: their only file has no stored rows, so every entry stays. Their book is still made.
+    second = User(email="second@example.com", hashed_password="x")
+    db.add(second)
+    await db.flush()
+    second_id = second.id
+    theirs = [
+        Account(user_id=second_id, name=name, type=kind, currency="SGD")
+        for name, kind in (("Lost Rows Bank", AccountType.ASSET), ("Their Spending", AccountType.EXPENSE))
+    ]
+    db.add_all(theirs)
+    await db.flush()
+    lost = await add_statement(
+        db, second_id, "lost-rows", status=BankStatementStatus.APPROVED, account_id=theirs[0].id, currency="SGD"
+    )
+    lost.opening_balance, lost.closing_balance = Decimal("100.00"), Decimal("95.00")
+    only_kept = await _old_entry(db, second_id, date(2026, 1, 15), str(theirs[1].id), str(theirs[0].id), "5.00")
     await db.commit()
     assert [(await _balances(client))[name] for name in ("DBS Savings", "Old Spending")] == [
         Decimal("1460.00"),
@@ -130,3 +148,7 @@ async def test_old_books_are_worked_out_again(
         assert (by_person["payer"], by_person["category"]) == ("out XK", "UTILITIES")
     # The second start finds nothing to void.
     assert voided[0] == voided[1]
+    theirs_now = await db.scalars(select(JournalEntry).where(JournalEntry.user_id == second_id))
+    of_second = {entry.id: (entry.source_type, entry.status.value) for entry in theirs_now}
+    assert of_second.pop(only_kept) == (JournalEntrySourceType.AUTO_PARSED, "posted")
+    assert {source for source, _ in of_second.values()} == {JournalEntrySourceType.BOOK}

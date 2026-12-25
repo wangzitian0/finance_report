@@ -125,6 +125,7 @@ from src.ledger.extension.repository import (
     list_reversal_entry_ids,
     post_journal_entry,
     validate_line_account_ownership,
+    void_journal_entries,
     void_journal_entry,
 )
 
@@ -236,5 +237,6 @@ __all__ = [
     "initialize_opening_positions",
     "used_currencies",
     "validate_line_account_ownership",
+    "void_journal_entries",
     "void_journal_entry",
 ]
