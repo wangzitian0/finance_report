@@ -611,6 +611,7 @@ async def test_run_reconciliation_filters_unmatched(
     ) == (2, 1, 1, 1)
 
 
+@pytest.mark.old_path
 async def test_reconciliation_stats_bucket_distribution(client: AsyncClient, db, test_user: User) -> None:
     empty = (empty_resp := await client.get("/reconciliation/stats")).json()
     assert empty_resp.status_code == status.HTTP_200_OK

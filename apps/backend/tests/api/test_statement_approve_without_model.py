@@ -71,6 +71,7 @@ async def _count(db, model) -> int:
     return int(await db.scalar(select(func.count()).select_from(model)) or 0)
 
 
+@pytest.mark.old_path
 async def test_extraction_2994_100_approve_of_rows_without_an_answer_goes_to_economic_review(
     client, db, test_user, model_off
 ):
@@ -88,6 +89,7 @@ async def test_extraction_2994_100_approve_of_rows_without_an_answer_goes_to_eco
     ) == (0, 0, 0, BankStatementStatus.PARSED)
 
 
+@pytest.mark.old_path
 async def test_extraction_2994_100_the_classify_run_posts_user_confirmed_rows_without_a_model_call(
     client, db, test_user, model_off
 ):

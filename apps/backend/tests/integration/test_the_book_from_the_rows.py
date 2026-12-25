@@ -399,3 +399,26 @@ async def test_an_account_that_opens_with_nothing_has_no_opening_entry(client: A
     entries = (await _get(client, "/journal-entries"))["items"]
     assert [entry["memo"] for entry in entries] == ["SALARY CREDIT"]
     assert (await _balances(client))["GXS Savings"] == Decimal("100.00")
+
+
+async def test_the_money_that_no_file_shows_is_marked_again_when_its_file_is_removed(client: AsyncClient) -> None:
+    """March says that the account held 55.00 before it. Without February, no row leads there from 70.00."""
+    bank = await _account(client, "DBS Savings", "ASSET")
+    statements = {}
+    for month, opening, closing, amount in [
+        ("01", "100.00", "70.00", "30.00"),
+        ("03", "55.00", "50.00", "5.00"),
+        ("02", "70.00", "55.00", "15.00"),
+    ]:
+        rows = [(f"2026-{month}-10", f"SHOP {month}", amount, "")]
+        content = _bank_csv(f"2026-{month}-01", f"2026-{month}-28", opening, closing, rows)
+        statements[month] = await _upload(client, f"{month}.csv", content, "DBS", account_id=bank)
+    memo = "Balance that no statement row explains"
+    assert memo not in [entry["memo"] for entry in (await _get(client, "/journal-entries"))["items"]]
+
+    removed = await client.delete(f"/statements/{statements['02']}")
+
+    assert removed.status_code == 204, removed.text
+    entries = (await _get(client, "/journal-entries"))["items"]
+    assert [entry["memo"] for entry in entries if entry["status"] != "void"].count(memo) == 1
+    assert (await _balances(client))["DBS Savings"] == Decimal("50.00")

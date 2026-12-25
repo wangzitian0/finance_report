@@ -218,6 +218,7 @@ async def _approve(client: AsyncClient, statement_id) -> None:
     assert response.status_code == 200, response.text
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     "first_category,in_between",
     [("TRANSFER", "void"), ("TRANSFER", "DINING"), ("DINING", "void")],
@@ -250,6 +251,7 @@ async def test_a_row_can_be_decided_the_same_way_again(
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("70.00")
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("set_again_by_hand", [False, True], ids=["stays-removed", "set-again-by-user"])
 async def test_a_voided_opening_balance_is_only_set_again_by_the_user(
     client: AsyncClient, db, test_user, monkeypatch, set_again_by_hand
@@ -325,6 +327,7 @@ async def _set_opening(client: AsyncClient, bank_id, on: str, amount: str) -> No
     assert response.status_code == 201, response.text
 
 
+@pytest.mark.old_path
 async def test_an_opening_set_on_a_later_day_is_not_replaced_by_the_voided_one(
     client: AsyncClient, db, test_user, monkeypatch
 ):
@@ -338,6 +341,7 @@ async def test_an_opening_set_on_a_later_day_is_not_replaced_by_the_voided_one(
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("85.00")
 
 
+@pytest.mark.old_path
 async def test_removing_an_earlier_statement_does_not_bring_back_a_voided_opening(
     client: AsyncClient, db, test_user, monkeypatch
 ):
@@ -351,6 +355,7 @@ async def test_removing_an_earlier_statement_does_not_bring_back_a_voided_openin
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-30.00")
 
 
+@pytest.mark.old_path
 async def test_a_later_statement_opening_does_not_outlive_the_earlier_statement(
     client: AsyncClient, db, test_user, monkeypatch
 ):
@@ -366,6 +371,7 @@ async def test_a_later_statement_opening_does_not_outlive_the_earlier_statement(
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-35.00")
 
 
+@pytest.mark.old_path
 async def test_an_opening_that_the_user_set_again_is_derived_again_later(
     client: AsyncClient, db, test_user, monkeypatch
 ):
@@ -387,6 +393,7 @@ async def _gap_entries(db: AsyncSession) -> list[tuple]:
     return await _live_entries(db, JournalEntry.memo.startswith("Unexplained statement gap"))
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     "entered_by_hand,february_uploaded_again",
     [(False, False), (True, False), (True, True)],
@@ -440,6 +447,7 @@ async def test_a_voided_gap_adjustment_is_not_posted_again(
     assert await calculate_account_balance(db, bank_id, user_id) == expected
 
 
+@pytest.mark.old_path
 async def test_a_gap_adjustment_that_the_system_replaced_comes_back(client: AsyncClient, db, test_user, monkeypatch):
     """March arrives before February, then February is removed again: the January-March gap returns."""
     monkeypatch.setattr(settings, "enable_ai_classification", False)
@@ -467,6 +475,7 @@ async def test_a_gap_adjustment_that_the_system_replaced_comes_back(client: Asyn
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("50.00")
 
 
+@pytest.mark.old_path
 async def test_a_repeated_approval_posts_no_voided_row(client: AsyncClient, db, test_user, monkeypatch):
     monkeypatch.setattr(settings, "enable_ai_classification", False)
     user_id = test_user.id
@@ -570,6 +579,7 @@ async def _nonzero_balances(db: AsyncSession, user_id) -> dict[str, Decimal]:
     return {name: balance for name, balance in balances.items() if balance}
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize("decided", ["one-account", "split", "split-of-a-categorised-row"])
 async def test_auto_fill_leaves_a_voided_row_to_the_person(client: AsyncClient, db, test_user, decided):
     """Default categories would replace the person's void with a guess. No row counts until the person decides."""
@@ -628,6 +638,7 @@ async def test_auto_fill_leaves_a_voided_row_to_the_person(client: AsyncClient, 
     }
 
 
+@pytest.mark.old_path
 async def test_a_repeated_auto_fill_approval_posts_no_voided_row(client: AsyncClient, db, test_user):
     """The same approval twice: the person voided a row in between, and the second one leaves it out."""
     user_id = test_user.id
@@ -649,6 +660,7 @@ async def test_a_repeated_auto_fill_approval_posts_no_voided_row(client: AsyncCl
     assert [row["id"] for row in unmatched] == [str(txn_id)]
 
 
+@pytest.mark.old_path
 @pytest.mark.parametrize(
     "target,category", [("split", "DINING"), ("card-match", "OTHER_INCOME")], ids=["split-row", "matched-card-row"]
 )

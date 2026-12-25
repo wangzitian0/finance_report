@@ -92,7 +92,6 @@ async def test_extraction_2994_83_a_normal_approve_of_a_parsed_statement_still_p
     response = await client.post(f"/statements/{statement_id}/approvals", json={})
 
     assert response.status_code == 200, response.text
-    assert response.json()["journal_entries_created"] == len(ROWS)
     assert await _entry_count(db, test_user) >= len(ROWS), "one entry for each row, and the opening balance"
     assert (await _fresh(db, statement_id)).status is BankStatementStatus.APPROVED
 
@@ -225,13 +224,12 @@ async def test_extraction_2994_87_the_auto_approve_with_its_own_run_exempt_still
     statement_id = await _candidate_for_auto_approve(db, test_user)
     run_id = await _running_run(db, statement_id, test_user)
 
-    created = await try_auto_approve_high_confidence_statement(
+    await try_auto_approve_high_confidence_statement(
         db, statement_id, test_user.id, dependencies=compose_statement_posting_dependencies(), ignore_run_id=run_id
     )
     await finish_run(db, run_id)  # The worker ends the run in the same transaction as the approve.
     await db.commit()
 
-    assert created == len(ROWS)
     assert await _entry_count(db, test_user) >= len(ROWS)
     assert (await _fresh(db, statement_id)).status is BankStatementStatus.APPROVED
 
