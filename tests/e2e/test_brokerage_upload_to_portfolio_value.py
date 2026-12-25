@@ -126,8 +126,6 @@ async def test_multi_brokerage_pdf_upload_imports_positions_and_updates_latest_p
     state = await register_e2e_user(
         app_url,
         "e2e-brokerage",
-        disable_auto_accept=True,
-        disable_ai_classification=False,
     )
     try:
         async with httpx.AsyncClient(

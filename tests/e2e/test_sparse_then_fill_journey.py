@@ -9,7 +9,7 @@ from decimal import Decimal
 import httpx
 import pytest
 from playwright.async_api import Page, expect
-from tests.fixtures.provider_review import FixtureDisposition, FixtureEnvelope
+from tests.fixtures.provider_review import FixtureEnvelope
 
 from tests.e2e._journey_helpers import (
     assert_pinned_via_client,
@@ -32,15 +32,6 @@ MONTHLY_SALARY = Decimal("5000.00")
 MONTHLY_RENT = Decimal("1500.00")
 MONTHLY_NET = MONTHLY_SALARY - MONTHLY_RENT
 CSV_HEADER = "Statement Currency,Statement Period Start,Statement Period End,Statement Opening Balance,Statement Closing Balance,Date,Description,Amount"
-DISPOSITIONS = {
-    "salary credit acme": FixtureDisposition(
-        "income", "INCOME", "Monthly salary credit", "SALARY"
-    ),
-    "rent payment landlord": FixtureDisposition(
-        "expense", "EXPENSE", "Monthly rent expense", "HOUSING"
-    ),
-}
-
 
 @dataclass(frozen=True)
 class SparseWindow:
@@ -82,7 +73,6 @@ async def _upload_month(
         csv_bytes=csv_text.encode("utf-8"),
         institution="Sparse Fill Proof Bank",
         account_id=account_id,
-        dispositions=DISPOSITIONS,
         expected_txns=2,
         reconnects=reconnects,
         get=get_fn,

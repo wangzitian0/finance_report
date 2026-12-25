@@ -16,11 +16,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from tests.fixtures.provider_review import (
-    FixtureDisposition,
-    FixtureEnvelope,
-    approve_statement_with_fixture_review,
-)
+from tests.fixtures.provider_review import FixtureEnvelope, approve_statement_with_fixture_review
 
 from tests.e2e._journey_helpers import (
     api_url,
@@ -41,17 +37,6 @@ ROOT = Path(__file__).resolve().parents[2]
 PARSE_WAIT_MS = 390_000
 # The deadline of one classification run. With the parse wait it stays below the step.
 CLASSIFY_WAIT_SECONDS = 180.0
-# The meaning of a synthetic row is its direction: a real model can word a row
-# differently, so no disposition is keyed to a fixture description.
-_MEANING_BY_DIRECTION = {
-    "IN": FixtureDisposition(
-        "income", "INCOME", "Money in on a synthetic statement", "OTHER_INCOME"
-    ),
-    "OUT": FixtureDisposition(
-        "expense", "EXPENSE", "Money out on a synthetic statement", "OTHER_EXPENSE"
-    ),
-}
-
 
 @pytest.mark.e2e
 @pytest.mark.llm
@@ -68,8 +53,6 @@ async def test_document_type_flow(
     state = await register_e2e_user(
         app_url,
         f"e2e-flow-{case.case_id}",
-        disable_auto_accept=True,
-        disable_ai_classification=False,
     )
     try:
         async with httpx.AsyncClient(
@@ -121,11 +104,6 @@ async def test_document_type_flow(
                     client,
                     api_url=lambda path: api_url(path, app_url),
                     statement_id=statement_id,
-                    transactions=rows,
-                    dispositions={
-                        row["description"]: _MEANING_BY_DIRECTION[row["direction"]]
-                        for row in rows
-                    },
                     envelope=FixtureEnvelope(
                         currency=case.currency,
                         period_start=case.period_start,

@@ -10,7 +10,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass, replace
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -167,20 +166,12 @@ class _CaseUser:
         self.named.add(event)
         legs = [r for r in self.ledger.rows if r.event == event]
         paid = next(r for r in legs if not self.ledger.accounts[r.account].card)
-        card = next(r for r in legs if self.ledger.accounts[r.account].card)
         for source in self.ledger.statements:
             statement_id = self.household.uploads.get(source.id)
             if statement_id is None or source.account != paid.account:
                 continue
-            for row in self.household.get(f"/statements/{statement_id}/review")["transactions"]:
-                if row["description"] == paid.text and Decimal(row["amount"]) == abs(paid.amount):
-                    body = {
-                        "intent": "card_repayment",
-                        "counter_account_id": self.household.account_ids[card.account],
-                        "rationale": "Statement review",
-                    }
-                    path = f"/reconciliation/unmatched/{row['id']}/reviewed-dispositions"
-                    return self._answer(self.client.post(path, json=body))
+            if (said := self.household.say(statement_id, {paid.text}, paid, "CARD_REPAYMENT")) is not None:
+                return said
         return False, "no uploaded statement holds the row"
 
     def _turn_off(self, setting: str) -> tuple[bool, str]:

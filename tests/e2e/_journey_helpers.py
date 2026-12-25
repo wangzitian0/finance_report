@@ -28,11 +28,7 @@ from common.testing import money_amount
 
 if TYPE_CHECKING:
     from playwright.async_api import BrowserContext, Page
-from tests.fixtures.provider_review import (
-    FixtureDisposition,
-    FixtureEnvelope,
-    approve_statement_with_fixture_review,
-)
+from tests.fixtures.provider_review import FixtureEnvelope, approve_statement_with_fixture_review
 
 from tests.e2e.auth_cookie import build_auth_cookie, redact_playwright_auth_headers
 from tests.e2e.deployment_pin import (
@@ -53,11 +49,7 @@ _NODEID_UNSAFE_RE = re.compile("[^A-Za-z0-9._-]+")
 #: Settings patch of a test user that must make no real model call. One definition for every
 #: deterministic E2E user (finance_report#3454); a test that needs the model opts in explicitly.
 #: ``tests/tooling/test_smoke_and_e2e_harness.py`` pins its keys to ``AiSettingsDefaults``.
-AI_OFF_SETTINGS: dict[str, bool] = {
-    "enable_ai_reconciliation": False,
-    "enable_ai_classification": False,
-    "auto_accept_ai_suggestions": False,
-}
+AI_OFF_SETTINGS: dict[str, bool] = {"enable_ai_classification": False}
 
 
 class AuthState:
@@ -241,15 +233,13 @@ async def register_e2e_user(
     base_url: str,
     prefix: str,
     *,
-    disable_auto_accept: bool = False,
-    disable_ai_classification: bool | None = None,
+    disable_ai_classification: bool = False,
 ) -> AuthState:
     state = AuthState()
     state.email, state.password = (
         f"{prefix}-{uuid.uuid4().hex[:8]}@test.example.com",
         "E2ETestPassword123!",
     )
-    skip_ai = disable_auto_accept if disable_ai_classification is None else disable_ai_classification
     try:
         async with httpx.AsyncClient(verify=e2e_tls_verify(base_url), timeout=30.0) as client:
             resp = await client.post(
@@ -260,21 +250,14 @@ async def register_e2e_user(
             data = resp.json()
             state.user_id, state.access_token = data.get("id"), data.get("access_token")
             assert state.user_id and state.access_token, f"Registration response invalid: {data}"
-            settings_patch: dict[str, bool] = {}
-            if disable_auto_accept:
-                settings_patch["auto_accept_ai_suggestions"] = False
-            if skip_ai:
+            if disable_ai_classification:
                 # No real model call for this user: every AI flag off (finance_report#3454).
-                settings_patch.update(AI_OFF_SETTINGS)
-            if settings_patch:
                 settings = await client.patch(
                     api_url("/users/me/settings", base_url),
-                    json=settings_patch,
+                    json=AI_OFF_SETTINGS,
                     headers={"Authorization": f"Bearer {state.access_token}"},
                 )
-                assert settings.status_code == 200, (
-                    f"Failed to put user on review path: {settings.status_code} - {settings.text}"
-                )
+                assert settings.status_code == 200, f"Failed to turn AI off: {settings.status_code} - {settings.text}"
     except Exception as exc:
         pytest.fail(str(exc))
     return state
@@ -411,11 +394,7 @@ async def assert_pinned_via_page(
 
 async def assert_default_ai_settings(client: httpx.AsyncClient) -> None:
     settings = await get_json(client, "/users/me/settings")
-    assert (
-        settings["enable_ai_classification"] is True
-        and settings["auto_accept_ai_suggestions"] is True
-        and settings["auto_accept_ai_suggestions_active"] is True
-    )
+    assert settings["enable_ai_classification"] is True
 
 
 def unique_pdf_copy(src: Path) -> Path:
@@ -537,7 +516,6 @@ async def upload_parse_and_approve_csv(
     filename: str,
     csv_bytes: bytes,
     institution: str,
-    dispositions: dict[str, FixtureDisposition],
     envelope: FixtureEnvelope,
     account_id: str | None = None,
     expected_txns: int | None = None,
@@ -572,8 +550,6 @@ async def upload_parse_and_approve_csv(
             client,
             api_url=api_url,
             statement_id=stmt_id,
-            transactions=parsed["transactions"],
-            dispositions=dispositions,
             envelope=envelope,
             get=get,
         )
@@ -639,9 +615,7 @@ async def setup_runner_page(
     csv_bytes: bytes | None = None,
     base_url: str = APP_URL,
 ) -> str | None:
-    # The user is on the explicit review path, as the user of authenticated_page_unique:
-    # auto-accept would approve the statement while the page reads it (#3359).
-    state = await register_e2e_user(base_url, prefix, disable_auto_accept=True)
+    state = await register_e2e_user(base_url, prefix, disable_ai_classification=True)
     stmt_id = None
     async with httpx.AsyncClient(
         verify=e2e_tls_verify(base_url),

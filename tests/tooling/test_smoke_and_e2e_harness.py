@@ -1377,7 +1377,7 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         "https://report-staging.example/api/health",
     ]
 
-    # 3. register_e2e_user turns every AI flag off when disable_auto_accept=True unless AI is kept explicitly.
+    # 3. register_e2e_user turns every AI flag off when disable_ai_classification=True.
     patch_calls: list[dict[str, Any]] = []
 
     class _FakeClient:
@@ -1403,25 +1403,10 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
 
     monkeypatch.setattr(jh.httpx, "AsyncClient", lambda **_kw: _FakeClient())
     await jh.register_e2e_user(
-        "https://app.example", "e2e-core", disable_auto_accept=True
+        "https://app.example", "e2e-core", disable_ai_classification=True
     )
-    await jh.register_e2e_user(
-        "https://app.example",
-        "e2e-llm",
-        disable_auto_accept=True,
-        disable_ai_classification=False,
-    )
-    await jh.register_e2e_user(
-        "https://app.example", "e2e-default", disable_auto_accept=False
-    )
-    assert patch_calls == [
-        {
-            "auto_accept_ai_suggestions": False,
-            "enable_ai_classification": False,
-            "enable_ai_reconciliation": False,
-        },
-        {"auto_accept_ai_suggestions": False},
-    ]
+    await jh.register_e2e_user("https://app.example", "e2e-default")
+    assert patch_calls == [{"enable_ai_classification": False}]
 
     # Verify authenticated_page_unique keeps AI enabled for @pytest.mark.llm and off for non-llm core journeys.
     recorded_reg: list[dict[str, Any]] = []
@@ -1438,13 +1423,10 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
     )
     monkeypatch.setattr(e2e_conftest, "_teardown_page", AsyncMock())
 
-    for markers, expected in (
-        ({}, {"disable_auto_accept": True, "disable_ai_classification": True}),
-        ({"llm"}, {"disable_auto_accept": True, "disable_ai_classification": False}),
-        (
-            {"llm", "product_defaults"},
-            {"disable_auto_accept": False, "disable_ai_classification": False},
-        ),
+    for markers, ai_off in (
+        ({}, True),
+        ({"llm"}, False),
+        ({"llm", "product_defaults"}, False),
     ):
         req = SimpleNamespace(
             node=SimpleNamespace(
@@ -1457,13 +1439,7 @@ async def test_e2e_startup_probe_lazy_playwright_and_core_journey_ai_opt_out(
         await anext(gen)
         with pytest.raises(StopAsyncIteration):
             await anext(gen)
-        assert (
-            recorded_reg[-1]["disable_auto_accept"] is expected["disable_auto_accept"]
-        )
-        assert (
-            recorded_reg[-1]["disable_ai_classification"]
-            is expected["disable_ai_classification"]
-        )
+        assert recorded_reg[-1]["disable_ai_classification"] is ai_off
 
     # 4. tests/e2e/requirements.txt pins all declared dependencies.
     req_lines = [

@@ -123,7 +123,7 @@ def _account_names(prefix: str, categories: frozenset[str]) -> dict[str, str]:
     return {f"{side} - {_OWN_NAMES.get(c, c.title())}": f"{prefix} {c}" for c in categories}
 
 
-# The names the product books categories under, and what Auto-Fill calls a row without one.
+# The names the product books categories under, and what it calls a row without one.
 LINE_NAMES = {
     "income": _account_names("income", truth.INCOME_CATEGORIES) | {"General Income": "income OTHER_INCOME"},
     "expense": _account_names("expense", truth.EXPENSE_CATEGORIES) | {"General Expense": "expense OTHER_EXPENSE"},
@@ -396,7 +396,7 @@ def compare(ledger: truth.Ledger, books: Books) -> dict[str, Any]:
         for report, line in sorted(expected_all.keys() | found_all.keys())
     ]
     return {
-        "open_items": {"unmatched rows": books.unmatched_rows, "pending matches": books.pending_matches},
+        "open_items": {"movements to confirm": books.to_confirm},
         "figures_compared": len(figures),
         "difference_amount": f"{difference:.2f}",
         "difference_percent": f"{share:.2f}",
@@ -479,7 +479,7 @@ def _change(read: Any, now: dict[str, Any], before: dict[str, Any]) -> str:
 AFTER_HEADLINES: tuple[tuple[str, Any], ...] = (
     *HEADLINES,
     ("steps the product did not take", lambda r: sum(not s["done"] for s in r["user_steps_taken"])),
-    ("rows left for the user", lambda r: r["open_items"]["unmatched rows"]),
+    ("movements left to confirm", lambda r: r["open_items"]["movements to confirm"]),
 )
 
 
@@ -571,7 +571,7 @@ def render_public(report: dict[str, Any], previous: dict[str, Any] | None) -> li
         "Their account on the other side of a row, and the category it has here. A transaction split over "
         "several of their accounts is one statement line and takes the category of its largest part. Money "
         "paid back to or by a person gets no category from the model, as no statement says what it paid for: "
-        "Auto-Fill files it, and it is not scored as a category.",
+        "it stays to confirm, and it is not scored as a category.",
         "",
         board_io.table(["their account", "our category"], [list(pair) for pair in household_public.mapping_table()]),
         "The truth above is what the bank statements show, and the ledger's own books of the same months "

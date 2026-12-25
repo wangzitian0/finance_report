@@ -9,11 +9,7 @@ import httpx
 import pytest
 from playwright.async_api import Page, expect
 from tests.benchmarks.statement_generators import generate_standard_operations_csv
-from tests.fixtures.provider_review import (
-    FixtureDisposition,
-    FixtureEnvelope,
-    approve_statement_with_fixture_review,
-)
+from tests.fixtures.provider_review import FixtureEnvelope, approve_statement_with_fixture_review
 
 from tests.e2e._journey_helpers import (
     api_url,
@@ -120,28 +116,10 @@ async def test_journal_post_void_reversal_and_statement_provenance_lineage(
     async with httpx.AsyncClient(
         headers=await auth_headers(page), verify=e2e_tls_verify(), timeout=60.0
     ) as client:
-        stmt_resp = await client.get(api_url(f"/statements/{stmt_id}"))
-        assert stmt_resp.status_code == 200, stmt_resp.text
-        stmt = stmt_resp.json()
         await approve_statement_with_fixture_review(
             client,
             api_url=api_url,
             statement_id=stmt_id,
-            transactions=stmt["transactions"],
-            dispositions={
-                "consulting services revenue": FixtureDisposition(
-                    "income", "INCOME", "Operations revenue", "CONSULTING"
-                ),
-                "commercial office lease rent": FixtureDisposition(
-                    "expense", "EXPENSE", "Office lease", "RENT"
-                ),
-                "aws cloud hosting and saas": FixtureDisposition(
-                    "expense", "EXPENSE", "Cloud SaaS", "SAAS"
-                ),
-                "business client dining dinner": FixtureDisposition(
-                    "expense", "EXPENSE", "Client dining", "DINING"
-                ),
-            },
             envelope=FixtureEnvelope(
                 currency="SGD",
                 period_start=date(2025, 4, 1),

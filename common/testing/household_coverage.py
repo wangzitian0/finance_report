@@ -16,7 +16,7 @@ import coverage
 from common.testing import board_io
 
 # The parts of the backend that a household's statements pass through.
-AREAS = ("extraction", "reconciliation", "ledger", "reporting")
+AREAS = ("extraction", "book", "ledger", "reporting")
 
 Shares = dict[str, dict[str, int]]
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
