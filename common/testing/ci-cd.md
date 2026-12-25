@@ -87,4 +87,4 @@ Local verification is one command: the focused single-process test of the change
 
 - The backend unit/API tests run in one job (`pytest -n auto`). PRs run with `--no-cov`; `main` uploads `cov-data-backend`.
 - Provider-free journeys use seeded fixtures (`@pytest.mark.e2e` without `@pytest.mark.llm`).
-- Related: [development.md](../meta/development.md) · [environments.md](../runtime/environments.md) · [coverage.md](./coverage.md) · [tdd.md](./tdd.md) · [common/runtime/ci-cd.md](../runtime/ci-cd.md)
+- Related: [development.md](../meta/development.md) · [environments.md](../runtime/environments.md) · [coverage.md](./coverage.md) · [common/runtime/ci-cd.md](../runtime/ci-cd.md)

@@ -3,7 +3,7 @@
 > **Rule source**: This repository owns its own `AGENTS.md` directly.
 > **Merge authority**: Deliverable = CI-passing PR merged autonomously when [docs/contributing/branch-policy.md](docs/contributing/branch-policy.md) §4 holds. Gate code, workflows, and release code merge after the independent review required by `Production reservation`.
 > **Production here**: the infra2 workflow `reconcile-iac-inputs.yml` with `promote_prod=true`.
-> **Checklist & Language**: Check [docs/agents/orchestration.md](docs/agents/orchestration.md) before finishing. Write code, PRs, commits, issues, and docs in **English**.
+> **Checklist & Language**: Read [Main line](#main-line) first. Write code, PRs, commits, issues, and docs in **English**.
 
 ## Production reservation
 
@@ -15,20 +15,45 @@ The single definition of the production reservation. Other tiers, skills and gat
 - **Everything else is the agent's:** in any repository the owner owns, every non-production change (including `dev_env` outside the self-guard), staging and canary deploy, release tag, rule text, skill, gate/release code, and required-check edit. Before merging gate or release code, an independent read-only reviewer inspects the head SHA and states whether the gate gets stricter, equal or looser. A looser edit in the self-guard follows the self-guard.
 - **Every other hold is a defect:** a rule, skill, label or gate holding non-production work for the owner is a defect. Do the work, then fix the hold. `ws_owner_scope` fails on it.
 
-## Security & Red Lines
+## Main line
 
-Full rules: **[docs/agents/red-lines.md](docs/agents/red-lines.md)**
+**Files in, reports out.** A user uploads statements and reads right reports. Work that does not move this waits.
 
-- **NEVER** use `float` for monetary amounts — use `Decimal`.
-- **NEVER** commit `.env`, `*.pem`, or credential files, or skip entry balance validation.
-- **NEVER** use raw `fetch()` in frontend — use `lib/api.ts`.
-- **NEVER** create `sa.Enum` without explicit `name="..."`.
+The pipeline runs one way, in four steps. A step reads the step before it and writes only its own records. No step changes an earlier one.
 
-## Mandatory Work Order & SSOT
+1. **Raw rows.** Every line of every file is one row with its own ID. A row is added, never merged and never edited.
+2. **Resolution.** All rows of all accounts are read together: which rows are one event, which two are a transfer between own accounts. The answer and its reason are records of their own, and can be taken back.
+3. **Accounts.** An event gets a category. A payer is judged once, not once per row, and a person's answer wins. What a row does not say is marked `to confirm`.
+4. **Reports.** They add up the events. They guess nothing.
 
-- **Work order:** **MECE → Domain / Invariant → Test → Code → Doc** (update owning `common/<pkg>/readme.md` for bounded-context invariants and prove end-to-end journeys in `tests/e2e/` and `tests/benchmarks/`; failing tests first; minimal code). Skill: `uc-workflow`. Details: [docs/agents/orchestration.md](docs/agents/orchestration.md), [common/testing/tdd.md](common/testing/tdd.md).
-- **SSOT first:** Define bounded-context concepts in `common/<pkg>/readme.md` (and cross-cutting metadata in `common/*/data/` or `common/runtime/`); `docs/ssot/` is retired (#1823). Layering registry: [common/meta/readme.md](common/meta/readme.md).
-- **Pre-push gate parity:** no git hook runs the static preflight. Before `git push`, run focused tests and `make check` (`python -m common.testing.preflight --tier=static`, diffed against `origin/main`); CI runs those gates on every PR, so leave full suites to CI.
+**Four numbers** say whether a pipeline change is good. The PR states them before and after, measured on real files with `python -m common.testing.files_to_report`:
+
+- difference between the reports and the owner's own;
+- own transfers booked as income or spending;
+- share of the money that has a real category;
+- lines of code between reading a file and the reports.
+
+They are shown, and they block nothing.
+
+## What the code may refuse
+
+Only these. Everything else is booked, marked `to confirm`, and shown to the person:
+
+1. An amount held as `float`: use `Decimal`.
+2. A journal entry whose debits and credits differ.
+3. Data of another user.
+4. A file that cannot be read at all, and a request that is malformed or names something that does not exist.
+
+A new guard, lock, fallback, retry or exception class names in its PR the real file or the real incident that needs it. One that cannot name it is not added, and one found in the code without it is deleted.
+
+## How to work
+
+- **Delete first.** A PR that adds a path removes the one it replaces, or names the PR that will. Do not add a rule to old code to protect old code.
+- **Test through the product.** Upload files and read reports over the API. Do not test private functions, and do not write a test for a checker. A test that only fails because the inside changed is deleted with the inside.
+- **One pass.** A corner found on the way becomes an issue. It is fixed now only when a real file hits it on the main line. Product code gets no extra review rounds: CI decides.
+- **Docs say what the product does**, in the `readme.md` of the package. They do not list cases, locks or history.
+- Before `git push`, run the tests of the change and `make check`. CI runs the full suites.
+- Repository red lines (secrets, real financial data, frontend `fetch`, enum names, recordings): [docs/agents/red-lines.md](docs/agents/red-lines.md).
 
 ## Branch, PR, and Merge Rules
 
@@ -54,4 +79,4 @@ Full policy: **[docs/contributing/branch-policy.md](docs/contributing/branch-pol
 | Package hierarchy & schema | [`common/meta/readme.md`](common/meta/readme.md) · [`common/meta/schema.md`](common/meta/schema.md) |
 | Dev commands & environments | [`common/meta/development.md`](common/meta/development.md) · [`common/runtime/environments.md`](common/runtime/environments.md) |
 | CI & Deployment | [`common/testing/ci-cd.md`](common/testing/ci-cd.md) · [`common/runtime/deployment.md`](common/runtime/deployment.md) |
-| Agent orchestration & red lines | [`docs/agents/orchestration.md`](docs/agents/orchestration.md) · [`docs/agents/red-lines.md`](docs/agents/red-lines.md) |
+| Red lines | [`docs/agents/red-lines.md`](docs/agents/red-lines.md) |

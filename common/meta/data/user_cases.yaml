@@ -1,6 +1,6 @@
-# User cases of the product: what the test board measures proof against.
+# User cases of the product: what the product has to prove.
 # Fields: id, title, level (core | edge), domain (the package that owns the behaviour).
-# A test claims a user case with @pytest.mark.uc("UC-05"); see common/testing/uc_report.py.
+# A test claims a user case with @pytest.mark.uc("UC-05").
 user_cases:
 - id: UC-01
   title: "Multi-Tenant Registration, Login & Session Isolation"

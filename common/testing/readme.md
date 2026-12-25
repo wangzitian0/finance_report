@@ -15,30 +15,14 @@ Every CI run runs every check job; see [ci-cd.md](./ci-cd.md#ci-job-structure). 
 - No check job has a job condition or a prerequisite job, and no trigger filters by path.
 - `finish` requires success of exactly the check jobs; anything else fails it.
 
-### Test board
+### What is measured
 
-One page on the run page of CI, and it answers one question: can a user trust what the product books? None of it is a merge gate.
+Two pages answer one question: are the reports right? Neither blocks a merge.
 
-**Files in, report out** (`python -m common.testing.files_to_report`) is the measure that the others serve. Each case of `common/testing/data/files_to_report/` names a pack of real statements that its owner published (address, SHA-256, pages) and the totals of the owner's own report. One user uploads every file at once and presses nothing, and the product's balance sheet and income statement stand beside the owner's. A statement that waits for a person gets the review page's default buttons after that, and the table names each press. The real model answers; the file and the answers are cached on the machine and never committed. A local run needs `LLM_API_KEY`, Postgres and S3. Every night the job [`sparse-soak.yml`](../../.github/workflows/sparse-soak.yml) gives the same files to Staging (`--app`) and puts the table on the page of the run. A wrong total turns that run red and blocks no merge. A wrong total here comes before any other number on the board.
+- **Files in, report out** (`python -m common.testing.files_to_report`) is the measure that the other serves. Each case of `data/files_to_report/` names a pack of real statements that its owner published (address, SHA-256, pages) and the totals of the owner's own report. One user uploads every file at once and presses nothing, and the product's balance sheet and income statement stand beside the owner's. A statement that waits for a person gets the review page's default buttons after that. Right totals alone prove little, because they follow from the balances that the bank prints. So the page also says how much money between two own accounts is booked as income and as spending, and how much of the income and of the spending has a real category. The files and the model's answers stay in the cache of the machine; neither is committed. Staging runs it every night with the real model.
+- **One household, one set of books** ([below](#household-book)) runs on every PR, with an ideal model.
 
-**The page** (`python -m common.testing.board_page`) lists the user cases (`common/meta/data/user_cases.yaml`) by their journeys, that is by the `uc` claims at the `integration` or `browser` layer, which work through the product and check the books it left:
-
-- **red**: a journey that a CI stage runs declares that something is wrong there: `xfail`, or `known_invariant_gap` (its books check is declared broken). The page shows the mark's `reason`.
-- **green**: otherwise, a journey is a pre-merge proof.
-- **no journey yet**: unit and API claims do not make a case green.
-
-Beside them is one number, the classification accuracy. A missing report or baseline is said to be missing. A fact that makes the board wrong or incomplete (an unknown `uc` id, a file that does not parse, a test file outside the roots, a CI command that no longer runs) is listed under `Problems`; a tool fails only when it can make no report.
-
-**How the page grows.** Found a wrong result: add its journey to `apps/backend/tests/integration/`, work the expected books out by hand, and mark it `@pytest.mark.xfail(strict=True, raises=..., reason="what a user sees")`. Name in `raises` what only the wrong result raises (`WrongBooks` in `test_core_journeys_books.py`), so that a broken step on the way still fails the run. The case turns red. The fix removes the mark, and the case turns green. A case with no journey: write one. Write the mark on the test itself: the page reads the file and does not run it, so a mark that a helper builds is not seen.
-
-A `uc` mark is a claim that the test asserts what the case title names. A test that may skip or is expected to fail is not counted as proof.
-
-The page is made from two reports:
-
-- `python -m common.testing.uc_report`: proof per user case (`common/meta/data/user_cases.yaml`), from `@pytest.mark.uc` claims, by layer and stage.
-- `python -m common.testing.classification_report`: how accurate the transaction classification prompt is on the synthetic labelled set `common/testing/data/classification_baseline/labelled_set.yaml`: overall, per category, the confusion among the categories that move own money or debt, and the share answered `OTHER_INCOME`/`OTHER_EXPENSE`. It replays `recording.yaml.gz` of the same folder (compressed, `zcat` shows it) through the calls of a classify run (one context block per statement, batches, the high-effort pass), with no network and no key. Only an exact replay has a number: with no recording it says `pending recording`, and when a request of today's code differs it says the recording is stale. A label states the accounting meaning of a row, not the answer that is expected of a model. Record with `LLM_API_KEY=<key> apps/backend/.venv/bin/python -m common.testing.classification_report --record`. One recording is one sample: a further sample is `recording.<n>.yaml.gz` beside it (add `--recording <file>` to the record command), and the report shows the score of each recording and their range. With several samples it states no signed change against an earlier measurement. A recording of an older prompt is listed as stale and left out of the range, so record every sample again after a change of the prompt.
-
-The `Tooling Tests` job writes the page to its job summary, and the two reports and the page to the `test-board` artifact, with the delta against the newest `main` artifact (`board_baseline.py`) or the words `no baseline`.
+A wrong result found by either is fixed on the main line, not with a test of its own.
 
 ### Package declaration protocol
 

@@ -466,69 +466,6 @@ jobs:
         run: |
           apps/backend/.venv/bin/python -m pytest tests/tooling/ -n auto --no-cov -q
 
-      # The test board reports facts about the test suite. It is not a gate: a
-      # failed board step leaves the job green and the last step says so.
-      - name: Fetch the test board of main
-        id: board_fetch
-        continue-on-error: true
-        timeout-minutes: 3
-        if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          apps/backend/.venv/bin/python -m common.testing.board_baseline \
-            --repo "$GITHUB_REPOSITORY" --current-run "$GITHUB_RUN_ID" \
-            --out-dir "$RUNNER_TEMP/test-board-main" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Report the test board
-        id: board_report
-        continue-on-error: true
-        timeout-minutes: 5
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          out="$RUNNER_TEMP/test-board"
-          failed=0
-          for tool in uc_report classification_report; do
-            previous=()
-            if [ -f "$RUNNER_TEMP/test-board-main/$tool.json" ]; then
-              previous=(--previous "$RUNNER_TEMP/test-board-main/$tool.json")
-            fi
-            apps/backend/.venv/bin/python -m "common.testing.$tool" \
-              --json "$out/$tool.json" --markdown "$out/$tool.md" "${previous[@]}" || failed=1
-            # The full report goes to the log and the artifact; the run page shows one page.
-            cat "$out/$tool.md" || true
-          done
-          apps/backend/.venv/bin/python -m common.testing.board_page \
-            --reports "$out" --markdown "$out/board.md" --previous "$RUNNER_TEMP/test-board-main" || failed=1
-          tee -a "$GITHUB_STEP_SUMMARY" < "$out/board.md"
-          exit "$failed"
-
-      - name: Upload the test board
-        id: board_upload
-        continue-on-error: true
-        timeout-minutes: 3
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-board
-          path: ${{ runner.temp }}/test-board
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Say that the test board is incomplete
-        if: >-
-          ${{ !cancelled() && (steps.board_fetch.outcome == 'failure' ||
-          steps.board_report.outcome == 'failure' || steps.board_upload.outcome == 'failure') }}
-        env:
-          OUTCOMES: >-
-            fetch=${{ steps.board_fetch.outcome }} report=${{ steps.board_report.outcome }}
-            upload=${{ steps.board_upload.outcome }}
-        run: |
-          echo "::warning::The test board is incomplete: $OUTCOMES"
-          echo "**Test board incomplete** ($OUTCOMES). A missing baseline or delta here does not mean no change." >> "$GITHUB_STEP_SUMMARY"
-
   browser-e2e-smoke:
     name: Browser E2E on Built Images
     runs-on: ubuntu-24.04

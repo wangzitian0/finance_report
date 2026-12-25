@@ -73,4 +73,4 @@ Track your reconciliation health:
 ### Duplicate Matches
 - Review and reject incorrect matches - Check for duplicate journal entries
 ## Next Steps
-- [View reconciliation stats](reports.md) - [API reference](../reference/api.md) - [Technical details](../../common/reconciliation/readme.md)
+- [View reconciliation stats](reports.md) - [API reference](https://report.zitian.party/api/docs) - [Technical details](../../common/reconciliation/readme.md)

@@ -1,4 +1,4 @@
-"""Read the previous report of a test-board tool and write the new one."""
+"""Read the previous report of a measure and write the new one."""
 
 from __future__ import annotations
 

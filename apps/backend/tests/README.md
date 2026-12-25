@@ -20,7 +20,6 @@ uv run pytest -n0 --no-cov -o addopts= <file>::<test> -x
 
 | Need | Source |
 |---|---|
-| TDD & verification workflow | [tdd.md](../../../common/testing/tdd.md) |
 | Test execution stages | [matrix.py](../../../common/testing/matrix.py) |
 | Coverage semantics | [coverage.md](../../../common/testing/coverage.md) |
 | Traceability exceptions | [traceability-exceptions.md](../../../docs/project/traceability-exceptions.md) |

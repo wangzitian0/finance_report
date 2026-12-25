@@ -33,4 +33,4 @@ Use parent accounts to organize your Chart of Accounts:
 !!! tip "Naming Convention" Use clear, descriptive names. Include the institution name for bank accounts. !!! tip "Start Simple" Begin with basic accounts. Add more detailed categories as needed. !!! tip "Consistent Currency" Use the same currency for related accounts unless you specifically need multi-currency tracking. !!! warning "Don't Duplicate"
     Avoid creating multiple accounts for the same purpose. Use descriptions or tags instead.
 ## Next Steps
-- [Create journal entries](journal-entries.md) to record transactions - [Import bank statements](reconciliation.md) for automatic matching - [View API reference](../reference/api.md) for advanced operations
+- [Create journal entries](journal-entries.md) to record transactions - [Import bank statements](reconciliation.md) for automatic matching - [View API reference](https://report.zitian.party/api/docs) for advanced operations

@@ -13,19 +13,23 @@ each statement that waits, and reads them again. The real model answers.
 The file and the model's answers are cached on the machine, so a second run downloads nothing and pays
 only for the requests that the code changed. Neither is committed. With ``--app`` the files go to a deployed
 app, which asks the model itself; Staging gets them every night. The exit code is 1 when a file or a total is
-wrong. No merge waits for it.
+wrong, or money between two own accounts is booked as income and spending. No merge waits for it.
+
+Right totals alone prove little: they follow from the balances that the bank prints. So the page also says how
+much of the money has a real category.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import time
 import uuid
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +46,9 @@ from common.testing.pinned_file import CACHE, fetch
 CASES = Path(__file__).parent / "data" / "files_to_report"
 MODEL_URL = "https://api.z.ai/api/coding/paas/v4"
 WAIT_SECONDS = 900
+NEAR = timedelta(days=3)
+#: The lines of a report that say nothing about the money on them.
+NO_CATEGORY = re.compile(r"\b(General|Other|Unclassified|To confirm)\b", re.IGNORECASE)
 
 
 def load(name: str) -> dict[str, Any]:
@@ -78,15 +85,74 @@ class Result:
     unpressed: dict[str, Decimal] = field(default_factory=dict)
     by_itself: int = 0
     lines: list[tuple[str, str, Decimal]] = field(default_factory=list)
+    # Money that seems to have moved between two of the own accounts, and is booked as income and as spending.
+    moved: Decimal = Decimal("0")
     seconds: float = 0
     model: str = "the app asked it"
 
     @property
     def is_wrong(self) -> bool:
-        return any(state != "in the books" for state in self.files.values()) or any(
-            self.totals.get(name) != Decimal(stated)
-            for name, stated in self.case["report"].items()
+        return (
+            bool(self.moved)
+            or any(state != "in the books" for state in self.files.values())
+            or any(
+                self.totals.get(name) != Decimal(stated)
+                for name, stated in self.case["report"].items()
+            )
         )
+
+    def with_a_category(self, side: str) -> str:
+        """The share of the income or of the spending that says what it was."""
+        lines = [(name, amount) for of, name, amount in self.lines if of == side]
+        total = sum(abs(amount) for _, amount in lines)
+        named = sum(abs(a) for name, a in lines if not NO_CATEGORY.search(name))
+        return f"{100 * named / total:.0f} %" if total else "nothing booked"
+
+
+def moved_between_own_accounts(
+    entries: Sequence[dict[str, Any]], accounts: Sequence[dict[str, Any]]
+) -> Decimal:
+    """What left one own account as spending and reached another as income: one amount, at most three days apart.
+
+    It is read from the entries, not from the product's idea of a transfer. The accounts of the system are not listed.
+    """
+    kind = {account["id"]: account["type"].upper() for account in accounts}
+    out, back = [], []
+    for entry in entries:
+        if entry["status"] not in ("posted", "reconciled"):
+            continue
+        own = [
+            x
+            for x in entry["lines"]
+            if kind.get(x["account_id"]) in ("ASSET", "LIABILITY")
+        ]
+        other = {kind.get(x["account_id"]) for x in entry["lines"]} & {
+            "INCOME",
+            "EXPENSE",
+        }
+        if len(own) != 1 or not other:
+            continue
+        [line] = own
+        leg = (
+            date.fromisoformat(entry["entry_date"]),
+            line["account_id"],
+            (line["currency"], Decimal(str(line["amount"]))),
+        )
+        (back if line["direction"].upper() == "DEBIT" else out).append(leg)
+    moved = Decimal("0")
+    for day, account, amount in sorted(out):
+        match = next(
+            (
+                leg
+                for leg in sorted(back)
+                if leg[2] == amount and leg[1] != account and abs(leg[0] - day) <= NEAR
+            ),
+            None,
+        )
+        if match:
+            back.remove(match)
+            moved += amount[1]
+    return moved
 
 
 class _User:
@@ -95,6 +161,14 @@ class _User:
 
     def get(self, path: str, **params: Any) -> Any:
         return product._ok(self.client.get(path, params=params or None), f"GET {path}")
+
+    def pages(self, path: str) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        while True:
+            page = self.get(path, limit=100, offset=len(found))
+            found += page["items"]
+            if not page["items"] or len(found) >= page["total"]:
+                return found
 
     def settle(self, statement_id: str) -> dict[str, Any] | None:
         """Wait as the page does. None: still being read when a person would long have given up."""
@@ -281,6 +355,9 @@ def run(case: dict[str, Any], client: httpx.Client) -> Result:
             result.files[name] = user.approve(uploads[name], card) or "in the books"
             user.settle(uploads[name])
     user.read()
+    result.moved = moved_between_own_accounts(
+        user.pages("/journal-entries"), user.pages("/accounts")
+    )
     result.seconds = time.monotonic() - started
     return result
 
@@ -312,6 +389,10 @@ def render(result: Result) -> str:
             f"| {result.unpressed[name] - truth:,.2f} |"
         )
     lines += [
+        "",
+        f"Own transfers booked as income and spending: {result.moved:,.2f}.",
+        f"With a real category: {result.with_a_category('income')} of the income, "
+        f"{result.with_a_category('expenses')} of the spending.",
         "",
         "Pressed: "
         + (
