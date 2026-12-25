@@ -77,9 +77,7 @@ async def test_empty_source_anchor_and_future_movements() -> None:
 
 
 @pytest.mark.no_db
-@pytest.mark.parametrize(
-    ("source_end", "stock_allowed"), [(date(2026, 1, 31), False), (date(2026, 1, 7), True)]
-)
+@pytest.mark.parametrize(("source_end", "stock_allowed"), [(date(2026, 1, 31), False), (date(2026, 1, 7), True)])
 def test_future_positions_are_not_stock_evidence(source_end: date, stock_allowed: bool) -> None:
     source = SimpleNamespace(
         source_result=SimpleNamespace(

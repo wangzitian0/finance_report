@@ -54,10 +54,6 @@ Static contract and toolchain gates run at lint/tooling speed (`python -m common
 | Weak or missing assertion | Owning package AC / behavior tests |
 | Flaky test | `testing` (unless runtime is red) |
 
-## <a id="trusted-year-scenario"></a>TrustedYearScenario
-
-`trusted_year.py` provides a small deterministic multi-source scenario and independent `Decimal` oracle (`scenario_id`, `oracle_kind`).
-
 ## <a id="household-book"></a>One household, one set of books
 
 Are the merged reports of all of a household's statements right? `python -m common.testing.household_book` measures it. It renders the statements of one invented household from its truth ledger (`data/household_book/ledger.yaml`), uploads all of them to **one** user over the HTTP API of a real backend, approves them as the statement review page does (a broker's positions are imported as its page button does), and compares the merged month-end balance sheets, the income statement, the cash flow and the per-account balances with the ledger's own arithmetic (`household_ledger.py`, which imports nothing of the product). It does so on two paths, each in the declared and in a shuffled upload order.
