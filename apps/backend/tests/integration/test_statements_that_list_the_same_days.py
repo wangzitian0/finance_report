@@ -239,6 +239,30 @@ async def test_the_category_that_a_person_gives_counts_on_either_statement(
     await _assert_the_history_is_booked_once(client)
 
 
+@pytest.mark.parametrize("first", [0, 1], ids=["first-on-the-first", "first-on-the-second"])
+async def test_what_a_person_says_of_a_payer_counts_for_every_wording_of_it(
+    client: AsyncClient, model_names_rows, first: int
+) -> None:
+    """The two statements word the rent differently. A word on either page holds on both and in the reports."""
+    model_names_rows(CATEGORIES)
+    statements = await _upload_all(client, CUTS["from-the-middle-of-may"])
+
+    async def rent(statement: str) -> dict:
+        rows = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+        return next(row for row in rows if row["text"] in ("RENT", "RENT REF 7"))
+
+    for page, category in ((first, "TRAVEL"), (1 - first, "DINING"), (first, "HEALTHCARE")):
+        about = (await rent(statements[page]))["payer"]
+        said = await client.put("/book/judgements", json={"about": about, "category": category})
+        assert said.status_code == 204, said.text
+        for statement in statements:
+            row = await rent(statement)
+            assert (row["category"], row["by_person"]) == (category, True)
+        [booked] = [name for name, amount in (await _spent_on(client)).items() if amount >= Decimal("1000.00")]
+        assert booked.upper().endswith(category)
+    await _assert_the_history_is_booked_once(client)
+
+
 @pytest.mark.parametrize("bank_file", ["first", "second"])
 async def test_a_person_can_take_a_category_of_a_card_payment_back(
     client: AsyncClient, model_names_rows, bank_file: str
