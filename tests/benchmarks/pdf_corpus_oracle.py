@@ -1158,7 +1158,11 @@ def run_live_pdf_statement_verification(
                 f"Timed out waiting for {spec.fixture_id} ({stmt_id}, last_status={last_status}){runs_summary}"
             )
         # A file goes into the books while its run goes on, and the classify run follows: wait for both, then read.
-        wait_for_statement_runs_sync(client, f"/api/statements/{stmt_id}/runs")
+        # A file of several accounts is one statement for each, and this user has no other file.
+        listed = client.get("/api/statements").json()["items"]
+        of_the_file = [stmt_id, *(s["id"] for s in listed if s["id"] != stmt_id)]
+        for each in of_the_file:
+            wait_for_statement_runs_sync(client, f"/api/statements/{each}/runs")
         read_resp = client.get(f"/api/statements/{stmt_id}")
         if read_resp.status_code != 200:
             raise RuntimeError(
@@ -1226,7 +1230,9 @@ def run_live_pdf_statement_verification(
             "/api/reports/balance-sheet",
             params={"as_of_date": spec.period_end, "currency": "SGD"},
         )
-        del_resp = client.delete(f"/api/statements/{stmt_id}")
+        del_statuses = [
+            client.delete(f"/api/statements/{each}").status_code for each in of_the_file
+        ]
         deleted = True
         post_delete_reports = {
             "balance_sheet": _fetch_report_or_empty(
@@ -1266,7 +1272,7 @@ def run_live_pdf_statement_verification(
             income_statement=is_nat,
             cash_flow=cf_nat,
             translated_balance_sheet=bs_sgd,
-            retirement_cleanup_statuses=[del_resp.status_code],
+            retirement_cleanup_statuses=del_statuses,
             post_delete_reports=post_delete_reports,
             compare_income_statement_totals=spec.has_expected_json
             and spec.doc_type != "credit_card",
@@ -1280,7 +1286,7 @@ def run_live_pdf_statement_verification(
             "statement_id": stmt_id,
             "statement_status": read.get("status"),
             "issue_codes": list(read.get("issue_codes") or ()),
-            "delete_status": del_resp.status_code,
+            "delete_status": del_statuses[0],
             "comparison": comp.to_dict(),
         }
     except Exception:
