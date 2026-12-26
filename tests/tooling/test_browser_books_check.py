@@ -73,7 +73,6 @@ def _api(
     }
     answers = {
         "/api/auth/me": {"id": USER},
-        "/api/journal-entries": {"items": entries, "total": len(entries)},
         "/api/accounts": {"items": accounts, "total": len(accounts)},
         "/api/users/me/settings/base-currency": {"base_currency": "SGD"},
         "/api/reports/balance-sheet": sheet,
@@ -103,6 +102,10 @@ def _api(
             return httpx.Response(
                 200, json={"account_type": "ASSET", "account_name": "Processing"}
             )
+        if request.url.path == "/api/journal-entries":
+            voided = request.url.params.get("status_filter") == "void"
+            items = [e for e in entries if (e["status"] == "void") == voided]
+            return httpx.Response(200, json={"items": items, "total": len(items)})
         return httpx.Response(200, json=answers[request.url.path])
 
     return httpx.MockTransport(answer)
