@@ -787,7 +787,6 @@ export interface components {
       entry_date: string;
       lines: _S["JournalLineCreate"][];
       memo: string;
-      rationale: string;
     };
     JournalEntryResponse: {
       confidence_tier?: ("DETERMINISTIC" | "TRUSTED" | "MANUAL_TRUSTED" | "HIGH" | "MEDIUM" | "LOW") | null;

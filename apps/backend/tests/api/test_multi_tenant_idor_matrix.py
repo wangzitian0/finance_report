@@ -110,7 +110,6 @@ async def _verify_accounts_and_journal(
         return {
             "entry_date": date(2026, 1, 15).isoformat(),
             "memo": memo,
-            "rationale": f"Victim attested {memo}",
             "lines": [
                 {"account_id": str(victim_bank.id), "direction": "DEBIT", "amount": "100.00", "currency": "SGD"},
                 {"account_id": str(victim_income.id), "direction": "CREDIT", "amount": "100.00", "currency": "SGD"},
@@ -444,7 +443,6 @@ async def test_foreign_body_id_mutations_denied_across_users(
             json={
                 "entry_date": "2026-01-15",
                 "memo": "Foreign line",
-                "rationale": "Hijack account",
                 "lines": [
                     {"account_id": str(victim_bank.id), "direction": "DEBIT", "amount": "50.00", "currency": "SGD"},
                     {

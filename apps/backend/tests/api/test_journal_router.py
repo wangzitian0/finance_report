@@ -369,7 +369,6 @@ async def test_void_journal_entry_truncates_memo_to_500_chars(
         json={
             "entry_date": "2026-01-01",
             "memo": memo,
-            "rationale": "At-limit memo reversal truncation check",
             "lines": [
                 {"account_id": str(seeded_accounts[0].id), "direction": "DEBIT", "amount": "10.00", "currency": "SGD"},
                 {"account_id": str(seeded_accounts[1].id), "direction": "CREDIT", "amount": "10.00", "currency": "SGD"},
@@ -402,7 +401,6 @@ async def _post_draft(
     payload = {
         "entry_date": "2026-07-18",
         "memo": memo,
-        "rationale": "Checked.",
         "lines": [d_line, {"account_id": str(credit_id), "direction": "CREDIT", "amount": c_amt, "currency": c_ccy}],
     }
     return payload, await client.post("/journal-entries", json=payload)

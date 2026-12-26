@@ -230,7 +230,6 @@ async def test_gxs_browser_upload_to_saved_package(
         data={
             "entry_date": statement["period_end"],
             "memo": "Later independent fixture income",
-            "rationale": "Generated post-snapshot change verifies frozen artifact stability.",
             "lines": [
                 {
                     "account_id": cash_account_id,

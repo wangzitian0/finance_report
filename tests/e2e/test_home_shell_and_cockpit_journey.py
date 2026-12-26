@@ -47,7 +47,6 @@ async def test_home_cockpit_and_dimension_navigation(authenticated_page_unique: 
         data={
             "entry_date": entry_day,
             "memo": "Cockpit Double-Entry Proof",
-            "rationale": "Seed non-zero assets, liabilities, and equity for UC-40 cockpit proof.",
             "lines": [
                 {"account_id": created_ids["ASSET"], "direction": "DEBIT", "amount": "5000.00", "currency": "SGD"},
                 {

@@ -63,8 +63,6 @@ class JournalEntryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     entry_date: date
     memo: Text500
-    # The form asks for it. Nothing stores it: the old decision layer kept only a digest.
-    rationale: Text500 = "Manual entry submitted by account owner."
     lines: Annotated[list[JournalLineCreate], Field(min_length=2)]
 
 

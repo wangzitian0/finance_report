@@ -23,8 +23,7 @@ async def _void(client: AsyncClient, entry_id) -> None:
     assert response.status_code == 200, response.text
 
 
-@pytest.mark.parametrize("second_note", ["First note", "Another note"], ids=["same-note", "new-note"])
-async def test_a_voided_manual_entry_can_be_entered_again(client: AsyncClient, db, test_user, second_note):
+async def test_a_voided_manual_entry_can_be_entered_again(client: AsyncClient, db, test_user):
     bank = Account(user_id=test_user.id, name="Bank", type=AccountType.ASSET, currency="SGD")
     spend = Account(user_id=test_user.id, name="Dining", type=AccountType.EXPENSE, currency="SGD")
     db.add_all([bank, spend])
@@ -35,19 +34,19 @@ async def test_a_voided_manual_entry_can_be_entered_again(client: AsyncClient, d
         for account, direction in ((spend, "DEBIT"), (bank, "CREDIT"))
     ]
 
-    async def _enter(note: str) -> str:
-        body = {"entry_date": "2025-01-05", "memo": "Coffee", "rationale": note, "lines": lines}
+    async def _enter() -> str:
+        body = {"entry_date": "2025-01-05", "memo": "Coffee", "lines": lines}
         created = await client.post("/journal-entries", json=body)
         assert created.status_code == 201, created.text
         posted = await client.post(f"/journal-entries/{created.json()['id']}/postings")
         assert posted.status_code == 200, posted.text
         return created.json()["id"]
 
-    first = await _enter("First note")
+    first = await _enter()
     await _void(client, first)
     await db.rollback()
 
-    second = await _enter(second_note)
+    second = await _enter()
 
     assert second != first
     await db.rollback()
@@ -56,7 +55,7 @@ async def test_a_voided_manual_entry_can_be_entered_again(client: AsyncClient, d
     await _void(client, second)
     await db.rollback()
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("0.00")
-    third = await _enter(second_note)
+    third = await _enter()
     assert third not in {first, second}
     await db.rollback()
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("-5.00")
@@ -107,19 +106,18 @@ async def test_two_identical_creations_after_a_void_both_answer_with_one_entry(c
         for account, direction in ((spend, "DEBIT"), (bank, "CREDIT"))
     ]
     for day in range(1, 6):
-        body = {"entry_date": f"2025-01-0{day}", "memo": "Coffee", "rationale": "First note", "lines": lines}
+        body = {"entry_date": f"2025-01-0{day}", "memo": "Coffee", "lines": lines}
         first = (await client.post("/journal-entries", json=body)).json()["id"]
         assert (await client.post(f"/journal-entries/{first}/postings")).status_code == 200
         await _void(client, first)
-        again = {**body, "rationale": "Another note"}
 
-        responses = await asyncio.gather(*(client.post("/journal-entries", json=again) for _ in range(2)))
+        responses = await asyncio.gather(*(client.post("/journal-entries", json=body) for _ in range(2)))
 
         assert [r.status_code for r in responses] == [201, 201], [r.text for r in responses]
         assert responses[0].json()["id"] == responses[1].json()["id"]
 
 
-async def test_a_deleted_draft_can_be_entered_again_with_another_note(client: AsyncClient, db, test_user):
+async def test_a_deleted_draft_can_be_entered_again(client: AsyncClient, db, test_user):
     bank = Account(user_id=test_user.id, name="Bank", type=AccountType.ASSET, currency="SGD")
     spend = Account(user_id=test_user.id, name="Dining", type=AccountType.EXPENSE, currency="SGD")
     db.add_all([bank, spend])
@@ -128,12 +126,12 @@ async def test_a_deleted_draft_can_be_entered_again_with_another_note(client: As
         {"account_id": str(account.id), "direction": direction, "amount": "5.00", "currency": "SGD"}
         for account, direction in ((spend, "DEBIT"), (bank, "CREDIT"))
     ]
-    body = {"entry_date": "2025-01-05", "memo": "Coffee", "rationale": "First note", "lines": lines}
+    body = {"entry_date": "2025-01-05", "memo": "Coffee", "lines": lines}
     first = await client.post("/journal-entries", json=body)
     assert first.status_code == 201, first.text
     assert (await client.delete(f"/journal-entries/{first.json()['id']}")).status_code == 204
 
-    second = await client.post("/journal-entries", json={**body, "rationale": "Another note"})
+    second = await client.post("/journal-entries", json=body)
 
     assert second.status_code == 201, second.text
     assert second.json()["id"] != first.json()["id"]
