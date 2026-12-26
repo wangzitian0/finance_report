@@ -629,17 +629,21 @@ def reconcile_caliber_observations(
             review_reasons=deduped_reasons,
         )
 
-    norm_view, inverted_positive_owed = normalize_caliber_observation_pair(
-        header_payload, rows_payload, is_credit_card=is_credit_card
-    )
-    transactions = _dict_rows(norm_view, "transactions")
-    positions = _dict_rows(rows_payload, "positions") or _dict_rows(header_payload, "positions")
-    row_pages = _resolve_row_pages(
-        transactions,
+    listed = _dict_rows(rows_payload, "transactions")
+    listed_pages = _resolve_row_pages(
+        listed,
         rows_obs.row_page_numbers if rows_obs is not None else (),
         fallback_pages=fallback_pages,
         total_pages=total_pages,
     )
+    # The page goes with its row: the view leaves out a line that is no movement.
+    paged = [{**row, "page": page} for row, page in zip(listed, listed_pages, strict=True)]
+    norm_view, inverted_positive_owed = normalize_caliber_observation_pair(
+        header_payload, {**rows_payload, "transactions": paged}, is_credit_card=is_credit_card
+    )
+    transactions = _dict_rows(norm_view, "transactions")
+    positions = _dict_rows(rows_payload, "positions") or _dict_rows(header_payload, "positions")
+    row_pages = [row["page"] for row in transactions]
 
     review_reasons = []
     localized_pages = []

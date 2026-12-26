@@ -8,20 +8,20 @@ a pass become one block of the next prompt, so the model reads the document agai
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
 from src.extraction.base.caliber_reconciler import check_brokerage_positions
 from src.extraction.base.validation import (
+    BEFORE_PERIOD,
     WORKED_OUT_BALANCES,
     _safe_parse_decimal,
     balance_is_evaluable,
     bank_currency_balances,
     evaluate_statement_balance,
+    parse_iso_date,
 )
 
 # A feedback line names at most this many rows.
@@ -59,26 +59,6 @@ class Finding:
     code: FindingCode
     feedback: str
     rows: tuple[int, ...] = ()
-
-
-_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
-
-
-def _parse_iso_date(value: Any) -> date | None:
-    """Return a parsed calendar date from a date instance or YYYY-MM-DD prefix, or None."""
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if len(text) < 10 or not _ISO_DATE_RE.match(text):
-        return None
-    try:
-        return date.fromisoformat(text[:10])
-    except ValueError:
-        return None
 
 
 def _number(value: Any) -> Decimal | None:
@@ -217,14 +197,14 @@ def reading_findings(reading: dict[str, Any], *, institution_given: bool = False
             )
         )
 
-    period_start = _parse_iso_date(reading.get("period_start"))
-    period_end = _parse_iso_date(reading.get("period_end"))
+    period_start = parse_iso_date(reading.get("period_start"))
+    period_end = parse_iso_date(reading.get("period_end"))
     if period_start is not None and period_end is not None and period_start <= period_end:
-        earliest_allowed = period_start - timedelta(days=7)
+        earliest_allowed = period_start - BEFORE_PERIOD
         out_of_period = [
             number
             for number, txn in enumerate(transactions, start=1)
-            if (dt := _parse_iso_date(txn.get("date"))) is not None and (dt < earliest_allowed or dt > period_end)
+            if (dt := parse_iso_date(txn.get("date"))) is not None and (dt < earliest_allowed or dt > period_end)
         ]
         if out_of_period:
             findings.append(

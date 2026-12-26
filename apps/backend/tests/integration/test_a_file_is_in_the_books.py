@@ -367,6 +367,92 @@ async def test_one_currency_with_balances_beside_its_rows_keeps_them_when_the_ot
     assert by_currency == {"SGD": "400.00", "USD": "90.00"}
 
 
+# The bank sums its charges up below the table, and the model lists the figure as a row.
+CHARGES = _row("2026-03-31", "CHARGES OF THE MONTH", "23.00", "OUT")
+SUMMED_UP = [*_beside([PAY, SHOP], "1500.00", "1400.00"), CHARGES]
+
+
+@pytest.mark.parametrize(
+    ("rows", "closing", "groceries", "adds_up"),
+    [
+        (SUMMED_UP, "1400.00", "100.00", True),
+        ([*SUMMED_UP[-2::-1], CHARGES], "1400.00", "100.00", True),
+        # One balance for a day of two rows, and one of them misread: the steps break without the other row.
+        (_beside([PAY, SHOP, {**TOPUP, "amount": "5000.00"}], "1500.00", None, "1350.00"), "1350.00", "5100.00", False),
+    ],
+    ids=["summed-up-below-the-table", "newest-first", "one-balance-a-day"],
+)
+async def test_a_line_without_a_balance_is_no_row_when_the_balances_are_complete_without_it(
+    client, upload, request, rows, closing, groceries, adds_up
+):
+    statement = await upload(_file(rows, closing_balance=closing))
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    lines = await _lines(client)
+    assert (lines["Expense - Groceries"], UNEXPLAINED in lines) == (groceries, not adds_up)
+    assert await _assets(client) == closing
+    # One call for the header and one for the rows, and no check asks more. A newest-first PDF is asked again in
+    # any case, because the chain check reads the rows in the order listed.
+    if request.node.callspec.id == "summed-up-below-the-table":
+        assert len(upload.sent) == 2
+
+
+@pytest.mark.parametrize(
+    ("period", "read", "booked"),
+    [
+        (("2026-03-01", "2026-03-31"), ["2026-03-05", "2024-03-09"], ["2026-03-05", "2026-03-09"]),
+        # Across New Year: January belongs to the later year, December to the earlier one.
+        (
+            ("2025-12-15", "2026-01-14"),
+            ["2025-12-20", "2025-01-03", "2026-12-22"],
+            ["2025-12-20", "2025-12-22", "2026-01-03"],
+        ),
+        # A row of the last days before the period keeps its year, also on a statement of a whole year.
+        (("2025-01-01", "2025-12-31"), ["2025-01-05", "2024-12-30"], ["2024-12-30", "2025-01-05"]),
+        # No row is inside the period, so the period may be what was misread.
+        (("2026-03-01", "2026-03-31"), ["2024-03-05", "2024-03-09"], ["2024-03-05", "2024-03-09"]),
+    ],
+    ids=["march", "new-year", "whole-year", "no-row-inside"],
+)
+async def test_a_row_read_with_another_year_is_booked_in_the_year_of_its_statement(
+    client, upload, period, read, booked
+):
+    rows = [{**PAY, "date": read[0]}, *({**SHOP, "date": day, "description": f"GROCER {day[5:]}"} for day in read[1:])]
+    closing = str(Decimal("1500.00") - 100 * (len(read) - 1))
+
+    statement = await upload(_file(rows, period_start=period[0], period_end=period[1], closing_balance=closing))
+
+    detail = await _get(client, f"/statements/{statement}")
+    assert sorted(row["txn_date"] for row in detail["transactions"]) == booked
+    # A date outside the period fails a check, and the file is then read again.
+    assert (len(upload.sent) == 2) == (booked[-1] >= period[0])
+
+
+@pytest.mark.parametrize(
+    ("institution", "opening", "closing", "category", "owed"),
+    [
+        ("American Express", "-1200.00", "-100.00", "CARD_REPAYMENT", "100.00"),
+        # Into a bank account the same answer stands: it is borrowed money.
+        ("DBS", "1000.00", "2100.00", "LOAN_PRINCIPAL", "1200.00"),
+    ],
+    ids=["into-a-card", "into-a-bank-account"],
+)
+async def test_money_into_a_card_is_never_a_loan(
+    client, upload, model_names_rows, institution, opening, closing, category, owed
+):
+    model_names_rows({"REPAYMENT RECEIVED": "LOAN_PRINCIPAL", "GROCER": "GROCERIES"})
+    rows = [_row("2026-03-05", "REPAYMENT RECEIVED", "1200.00", "IN"), SHOP]
+
+    statement = await upload(_file(rows, institution=institution, opening_balance=opening, closing_balance=closing))
+
+    listed = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
+    assert {row["text"]: row["category"] for row in listed}["REPAYMENT RECEIVED"] == category
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-12-31&currency=SGD")
+    assert sheet["is_balanced"], sheet
+    assert sheet["total_liabilities"] == owed
+
+
 @pytest.mark.parametrize("closing", [None, "200.00"], ids=["prints-no-balance", "prints-what-is-owed-at-the-end"])
 async def test_a_card_whose_balance_beside_its_rows_is_what_is_owed_is_a_liability(client, upload, closing):
     repaid = _row("2026-03-12", "PAYMENT RECEIVED", "150.00", "IN")
