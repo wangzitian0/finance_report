@@ -12,6 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.book.extension import payers
 from src.config import settings
 from src.extraction import wait_for_parse_tasks
 from src.extraction.base.validation import split_multi_account_extraction
@@ -46,6 +47,10 @@ PICTURES = [
     {"number": "888", "amount": "200.00", "date": "2026-03-16", "payee": "City League", "memo": "dues"},
     {"number": "889", "amount": "30.00", "date": "2026-03-17", "payee": "Unreadable Scrawl"},
 ]
+# Where the two cheques are drawn, in thousandths of the page, and how each question of a look begins.
+BOXES = [[121, 86, 793, 276], [121, 323, 793, 513]]
+LOOKS = {"Which pages": "find", "Where on it": "where", "This is one page": "page", "These are parts": "cut out"}
+ONE_FILE = ["cut out, 2 drawn", "find, 1 drawn", "page, 1 drawn", "where, 1 drawn"]
 KNOWN = {
     "PAY ACME": "SALARY",
     "TICKET SHOP": "TRAVEL",
@@ -127,10 +132,15 @@ class Model:
                 ]
             )
         question = next(part for part in content if isinstance(part, str))
-        self.looks.append("find" if "Which pages" in question else "read")
-        if self.broken or len(content) == 1:
+        look = next(of for says, of in LOOKS.items() if says in question)
+        self.looks.append(f"{look}, {len(content) - 1} drawn")
+        if self.broken:
             raise RuntimeError("the stand-in cannot see")
-        return "[1]" if "Which pages" in question else f"```json\n{json.dumps(PICTURES)}\n```"
+        if look in ("find", "where"):
+            return "[1]" if look == "find" else json.dumps(BOXES)
+        # Cut out, one of the memos reads otherwise.
+        again = [{**said, "memo": "pitch hire"} if said["number"] == "102" else said for said in PICTURES]
+        return f"```json\n{json.dumps(PICTURES if look == 'page' else again)}\n```"
 
 
 @pytest.fixture
@@ -199,18 +209,19 @@ async def test_a_cheque_is_named_by_its_picture(client: AsyncClient, db: AsyncSe
     [look] = await _looks(client, statement)
     assert (look["state"], look["named"]) == ("succeeded", 4)
     assert look["tokens"] > 0
-    assert model.looks == ["find", "read"]
-    # A payer is judged once: both checks to the league are one line.
-    assert sorted(line["picture"] for line in model.asked if "picture" in line) == [
+    assert sorted(model.looks) == ONE_FILE
+    # A payer is judged once: both checks to the league are one line of the question.
+    lines = [
         "paid to City League, for fees",
-        "paid to Green Field, for pitch",
+        "paid to Green Field, for pitch / pitch hire",
         "paid to Unreadable Scrawl",
     ]
+    assert sorted(line["picture"] for line in model.asked if "picture" in line) == sorted(payers.ANSWERS * lines)
 
     # The same reading is not looked at twice.
     await _another_file(client)
     assert len(await _looks(client, statement)) == 1
-    assert model.looks == ["find", "read"]
+    assert sorted(model.looks) == ONE_FILE
 
     # A file that is read again is looked at again.
     again = await client.post(f"/statements/{statement}/runs", json={"kind": "extract"})
@@ -256,7 +267,7 @@ async def test_the_looking_ends_with_the_budget(client: AsyncClient, model: Mode
     looked = [look for statement in (march, plain, april) for look in await _looks(client, statement)]
     # One token is spent by the first file that has a picture, and no file after it is looked at.
     assert sum(look["tokens"] > 0 for look in looked) == 1
-    assert model.looks == ["find", "read"]
+    assert sorted(model.looks) == ONE_FILE
 
     await _budget(client, 100_000)
     await _another_file(client, month="06")
@@ -264,7 +275,7 @@ async def test_the_looking_ends_with_the_budget(client: AsyncClient, model: Mode
     # Each file is looked at once; the one without a picture costs no call.
     assert [len(looks) for looks in looked.values()] == [1, 1, 1]
     assert looked[plain][0]["tokens"] == 0
-    assert model.looks == ["find", "read", "find", "read"]
+    assert sorted(model.looks) == sorted(2 * ONE_FILE)
 
 
 async def test_a_look_that_fails_changes_nothing(client: AsyncClient, model: Model) -> None:

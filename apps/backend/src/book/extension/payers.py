@@ -1,7 +1,8 @@
-"""Step 3: what each payer is. The model is asked once for a payer, with all payers of the owner in front of it."""
+"""Step 3: what each payer is. The model judges a payer once, with all payers of the owner in front of it."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import Counter, defaultdict
 from collections.abc import Sequence
@@ -23,8 +24,11 @@ from src.llm.extension.agent import CallSite, complete_text
 Payer = tuple[str, bool]
 _PICTURES = (
     '"picture" is what a picture of the cheque or slip for this money says. A machine read it from handwriting, so a '
-    "word of it may be wrong.\n"
+    'word of it may be wrong. A "/" stands between two readings of the same words: what fits both is likely.\n'
 )
+# The model is asked this often at once, and what most of its answers say counts: alone, about one answer in forty
+# calls the payment of a card bill sales.
+ANSWERS = 3
 # As many payers as one answer holds. More of them are asked in more questions, each beside the largest ones.
 AT_ONCE = 120
 
@@ -98,6 +102,36 @@ def _answers(reply: str) -> dict[int, dict]:
     return found
 
 
+async def _answer(question: str, number: int) -> dict[int, dict] | ModelCallFailed:
+    try:
+        reply = await complete_text(
+            CallSite.BOOK_PAYERS,
+            "small",
+            f"{question}\n\nThis is answer {number} of {ANSWERS}, each given without the others.",
+            decoding=DecodingSpec(decoding_version="book.payers.v2", thinking="high", timeout=170.0),
+            max_attempts=2,
+        )
+    except ModelCallFailed as exc:
+        return exc
+    return _answers(reply)
+
+
+def _agreed(answers: Sequence[dict[int, dict]], number: int) -> tuple[Category, str] | None:
+    """The category that most answers give a payer, and why. Answers that all differ leave it to confirm."""
+    given = [each.get(number, {}) for each in answers]
+    said = [
+        (Category(of["category"]), str(of.get("why") or ""))
+        for of in given
+        if str(of.get("category")) in Category.__members__
+    ]
+    if not said:
+        return None
+    [(category, times), *_] = Counter(category for category, _ in said).most_common()
+    if times == 1 < len(said):
+        return Category.TO_CONFIRM, f"It may be {' or '.join(category.value for category, _ in said)}"
+    return next(each for each in said if each[0] is category)
+
+
 async def ask_payers(session_maker: async_sessionmaker[AsyncSession], user_id: UUID) -> tuple[bool, Counter[str]]:
     """Ask for the payers that nobody has judged. The last statement of an upload asks for all of them.
 
@@ -130,19 +164,14 @@ async def ask_payers(session_maker: async_sessionmaker[AsyncSession], user_id: U
             if beside
             else ""
         )
-        try:
-            reply = await complete_text(
-                CallSite.BOOK_PAYERS,
-                "small",
-                _question(part + beside, asked),
-                decoding=DecodingSpec(decoding_version="book.payers.v1", thinking="high", timeout=170.0),
-                max_attempts=2,
-            )
-        except ModelCallFailed as exc:
-            failures[exc.kind.value] += 1
+        question = _question(part + beside, asked)
+        replies = await asyncio.gather(*(_answer(question, number) for number in range(1, ANSWERS + 1)))
+        answers = [reply for reply in replies if not isinstance(reply, ModelCallFailed)]
+        if not answers:
+            failures[replies[0].kind.value] += 1
             continue
         answered = True
-        await _keep(session_maker, user_id, part, _answers(reply))
+        await _keep(session_maker, user_id, part, answers)
     return answered, failures
 
 
@@ -155,14 +184,14 @@ async def _keep(
     session_maker: async_sessionmaker[AsyncSession],
     user_id: UUID,
     payers: Sequence[tuple[Payer, list[StatementRow]]],
-    answers: dict[int, dict],
+    answers: Sequence[dict[int, dict]],
 ) -> None:
     judged = []
     for number, (of, _) in enumerate(payers):
-        name = str(answers.get(number, {}).get("category"))
-        if name not in Category.__members__:
+        agreed = _agreed(answers, number)
+        if agreed is None:
             continue
-        category = Category(name)
+        category, why = agreed
         if not fits(category, of[1]):
             category = Category.TO_CONFIRM
         judged.append(
@@ -171,7 +200,7 @@ async def _keep(
                 "user_id": user_id,
                 "subject": subject(of),
                 "category": category.value,
-                "reason": str(answers[number].get("why") or "")[:500],
+                "reason": why[:500],
                 "by_person": False,
             }
         )

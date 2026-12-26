@@ -15,9 +15,9 @@ def evaluate_classification_enabled(
 
 
 #: The tokens that one upload may spend on the pictures in its files, unless the user says otherwise. 0: the first
-#: pass only. On two months of a club ``common.testing.files_to_report --budget`` is flat after at most 63,000; this
-#: leaves room, as one page of pictures costs about 10,000.
-LOOK_BUDGET_TOKENS = 100_000
+#: pass only. Two months of a club need up to 115,000 (``common.testing.files_to_report --budget``): one page of
+#: pictures costs about 13,000, and what its payers are about 10,000 for each file.
+LOOK_BUDGET_TOKENS = 150_000
 
 
 def evaluate_look_budget(overrides: Mapping[str, object] | None) -> int:

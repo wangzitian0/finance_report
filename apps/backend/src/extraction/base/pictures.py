@@ -59,8 +59,22 @@ def pictures_of(reply: str, page: int) -> list[Picture]:
     return found
 
 
-def match(pictures: Sequence[Picture], rows: Sequence[_Row]) -> dict[UUID, tuple[str, str, int]]:
-    """Which row each picture is of, as ``row id -> (the other side, memo, page)``.
+def match(readings: Sequence[Sequence[Picture]], rows: Sequence[_Row]) -> dict[UUID, tuple[str, str, int]]:
+    """What the readings of the pictures say of the rows, as ``row id -> (the other side, memo, page)``.
+
+    The first reading that names a row gives the name. A memo that another one reads otherwise is kept beside it.
+    """
+    named: dict[UUID, tuple[str, str, int]] = {}
+    for reading in readings:
+        for row, (party, memo, page) in _match(reading, rows).items():
+            first, read, on = named.get(row, (party, memo, page))
+            other = [memo] if memo and memo.upper() != read.upper() else []
+            named[row] = (first or party, " / ".join([*filter(None, [read]), *other]), on)
+    return named
+
+
+def _match(pictures: Sequence[Picture], rows: Sequence[_Row]) -> dict[UUID, tuple[str, str, int]]:
+    """Which row each picture of one reading is of.
 
     A picture is of the row with its amount and its number, else of the only row with its amount near its day. One that
     fits no row, or two, is dropped, and so is a row that two pictures name differently. The other side is the payee of

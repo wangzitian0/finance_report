@@ -97,7 +97,7 @@ async def request_look(db: AsyncSession, user_id: UUID, dependencies: StatementP
     return None
 
 
-async def _keep(db: AsyncSession, reading: UUID, pictures: list[Picture]) -> int:
+async def _keep(db: AsyncSession, reading: UUID, pictures: list[list[Picture]]) -> int:
     """Keep what the pictures say beside the rows that they are of. Returns how many rows they named."""
     standing = select(StatementSummary.current_extraction_result_id).where(
         StatementSummary.current_extraction_result_id == reading,
