@@ -124,9 +124,6 @@ async def test_journal_post_void_reversal_and_statement_provenance_lineage(
         page.get_by_role("heading", name="New Journal Entry", exact=True)
     ).to_be_visible(timeout=10000)
     await page.locator('input[placeholder="Description"]').fill(memo_text)
-    await page.locator('input[placeholder="Why this entry is correct"]').fill(
-        "Testing post and void reversal"
-    )
     await page.get_by_role("combobox", name="Line 1 account").select_option(
         label="Operating Cash"
     )
