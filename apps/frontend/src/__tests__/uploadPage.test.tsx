@@ -87,14 +87,6 @@ describe("UploadPage workspace (UC-06, UC-07, UC-09)", () => {
           ],
         } as never;
       }
-      if (op === "workflow_status_workflow_status_get") {
-        return {
-          pending_review_statements: 1,
-          pending_matches: 0,
-          unmatched_transactions: 0,
-          readiness: { package_ready: false, blockers: [] },
-        } as never;
-      }
       return { items: [] } as never;
     });
   });

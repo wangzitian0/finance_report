@@ -19,7 +19,7 @@ Create a journal entry to record a transaction: === "Example: Receive Salary" | 
 ### 3. Import Bank Statements
 Upload your bank statements for automatic transaction extraction: 1. Navigate to **Statements** → **Upload** 2. Select your PDF or CSV file 3. AI will extract transactions automatically 4. Review and confirm extracted data
 ### 4. Say What Was Unclear
-A file that was read is in your reports at once. Go to **Audit** → **Needs you** and say what the money of each payer marked *To Confirm* was. One answer covers every row of that payer.
+A file that was read is in your reports at once. **Audit** → **Needs you** lists what is still open: files, months without a file, payers, accounts and holdings. The bell shows how many there are. Say what the money of each payer marked *To Confirm* was: one answer covers every row of that payer. Nothing on the list holds a report back.
 ## Understanding Double-Entry Bookkeeping
 Finance Report uses double-entry bookkeeping, where every transaction affects at least two accounts: !!! info "The Fundamental Equation"
 ``` Assets = Liabilities + Equity + (Income - Expenses) ```

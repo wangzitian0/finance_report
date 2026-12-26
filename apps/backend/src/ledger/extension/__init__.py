@@ -10,7 +10,6 @@ from __future__ import annotations
 from src.ledger.extension import account_service
 from src.ledger.extension.account_service import AccountNotFoundError
 from src.ledger.extension.accounting import (
-    get_opening_balance_readiness,
     initialize_opening_positions,
 )
 from src.ledger.extension.posting import submit_manual_journal_entry, submit_system_journal_entry
@@ -135,7 +134,6 @@ __all__ = [
     "get_account_by_id",
     "get_journal_entry_by_id",
     "get_journal_line_and_entry_by_line_id",
-    "get_opening_balance_readiness",
     "get_or_create_processing_account",
     "get_owned_account_or_none",
     "get_owned_journal_entry_view",

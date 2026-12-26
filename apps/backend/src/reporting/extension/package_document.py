@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 import re
 from typing import Any, Literal, TypeVar, cast
@@ -15,24 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.platform import require_base_currency
 
-from src.book import read_payers
+from src.book import OpenPoint, list_open_points
 from src.extraction import (
     StatementEvidenceType,
     StatementSourceType,
     coverage_bank_custody_account_ids,
     current_statement_disposition_policy_snapshot,
-    list_atomic_positions_for_user,
-    list_open_files,
     list_statement_contributions,
     statement_disposition_policy_for_user,
 )
 from src.ledger import (
     AccountType,
-    Direction,
-    account_service,
-    list_active_ledger_lines_with_accounts,
     list_cash_eligible_asset_account_ids,
-    list_unclassified_accounts_that_move_money,
     list_journal_contributions,
 )
 from src.portfolio import build_investment_performance_report_schedule
@@ -58,18 +51,14 @@ from src.reporting.extension._core import (
     _quantize_money,
 )
 from src.reporting.extension.annualized_income import generate_annualized_income_schedule
-from src.reporting.extension.category_nature import PLACING_CATEGORIES
 from src.reporting.extension.cash_flow import (
     CashCoverage,
     _has_unbacked_asset_cash_lines,
     _select_cash_account_ids,
     cash_coverage,
     cash_flow_preview,
-    cash_flow_proof_reason_text,
     generate_cash_flow,
 )
-from src.reporting.extension.reporting_calc import ReportError
-from src.reporting.extension.reporting_standard import get_effective_reporting_standard
 from src.reporting.extension.framework_report import (
     assemble_framework_balance_sheet,
     assemble_framework_income_statement,
@@ -323,76 +312,19 @@ async def _resolve_package_cash_inputs(
     )
 
 
-def _blocker(
-    code: str,
-    reason: str,
-    *,
-    label: str = "Package section invariant failed",
-    count: int = 1,
-    href: str = "/reports?tab=package",
-    severity: str = "blocking",
-) -> PersonalReportPackageReadinessBlocker:
+def _blocker(code: str, reason: str, *, label: str, href: str) -> PersonalReportPackageReadinessBlocker:
     return PersonalReportPackageReadinessBlocker(
-        code=code, label=label, severity=severity, count=count, reason=reason, action_href=href
+        code=code, label=label, severity="blocking", count=1, reason=reason, action_href=href
     )
 
 
-_NAMED_IN_BLOCKER = 10
+_NAMED_IN_NOTE = 10
 
 
 def _named(names: Sequence[str]) -> str:
-    """List up to ten names, then count the rest."""
-    rest = len(names) - _NAMED_IN_BLOCKER
-    return ", ".join(names[:_NAMED_IN_BLOCKER]) + (f" and {rest} more" if rest > 0 else "")
-
-
-def _classification_blockers(unclassified_accounts: list[str]) -> list[PersonalReportPackageReadinessBlocker]:
-    """What a person still has to classify before every amount is on its right line."""
-    if not unclassified_accounts:
-        return []
-    return [
-        _blocker(
-            "account_nature_unclassified",
-            "Set the nature of these accounts so the report puts them on the right lines: "
-            f"{_named(unclassified_accounts)}.",
-            label="Unclassified accounts",
-            count=len(unclassified_accounts),
-            href="/settings?tab=accounts",
-        )
-    ]
-
-
-async def _rows_to_confirm_blockers(
-    db: AsyncSession, user_id: UUID, as_of_date: date, base_currency: str
-) -> list[PersonalReportPackageReadinessBlocker]:
-    """The amounts are in the reports already. A person can say whether their categories are right."""
-    payers = await read_payers(db, user_id, base_currency, to_confirm=True, until=as_of_date)
-    if not payers:
-        return []
-    names = [f"{of.text} ({of.amount:.2f} {of.currency})" for of in payers]
-    return [
-        _blocker(
-            "transactions_to_confirm",
-            f"The amounts are in the reports. Nobody knows yet what this money was: {_named(names)}.",
-            label="Money to confirm",
-            count=len(payers),
-            href="/audit",
-        )
-    ]
-
-
-async def _open_file_items(db: AsyncSession, user_id: UUID, as_of: date) -> list[PersonalReportPackageReadinessBlocker]:
-    """What a file leaves open is said with a link to it. It does not block the report."""
-    return [
-        _blocker(
-            "file_left_open",
-            of.says,
-            label="Left open on a file",
-            href=f"/statements/{of.statement_id}",
-            severity="open",
-        )
-        for of in await list_open_files(db, user_id, as_of)
-    ]
+    """The first names, and how many there are beyond them."""
+    rest = len(names) - _NAMED_IN_NOTE
+    return ", ".join(names[:_NAMED_IN_NOTE]) + (f" and {rest} more" if rest > 0 else "")
 
 
 def _untyped_holdings_note(identifiers: Sequence[str]) -> dict[str, Any]:
@@ -411,43 +343,16 @@ def _untyped_holdings_note(identifiers: Sequence[str]) -> dict[str, Any]:
     }
 
 
-async def _positions_without_asset_type(db: AsyncSession, *, user_id: UUID, as_of_date: date) -> list[str]:
-    """Every position whose newest statement snapshot on the as-of date states no asset type.
-
-    Also where the portfolio does not hold it yet. A holding that only a trade records is not listed:
-    nothing in the app can state its type, so it gets a note and never blocks.
-    """
-    newest: dict[str, str | None] = {}
-    for position in await list_atomic_positions_for_user(db, user_id, as_of_date=as_of_date):
-        key = position.asset_identifier.strip().upper()
-        newest.setdefault(key, None if position.asset_type else position.asset_identifier)
-    return sorted(identifier for identifier in newest.values() if identifier is not None)
-
-
-def _asset_type_blockers(identifiers: Sequence[str]) -> list[PersonalReportPackageReadinessBlocker]:
-    if not identifiers:
-        return []
-    return [
-        _blocker(
-            "position_asset_type_missing",
-            f"No statement states the asset type of these holdings: {_named(identifiers)}. "
-            "A later statement that states it clears this.",
-            label="Holdings without an asset type",
-            count=len(identifiers),
-            href="/upload",
-        )
-    ]
-
-
 _FX_PAIR_MSG_RE = re.compile(r"\b([A-Z]{3}/[A-Z]{3})\b")
+# Each check of the articulation of the three statements: its name, and the page that shows the figures.
 _VERIFIER_BLOCKER_LABELS: dict[str, tuple[str, str]] = {
-    "missing_fx_rates": ("Missing FX rates", "/reports?tab=package"),
-    "balance_sheet_equation_failed": ("Balance sheet out of balance", "/reports?tab=balance-sheet"),
-    "statement_net_income_mismatch": ("Statement net income mismatch", "/reports?tab=income-statement"),
-    "cash_flow_rollforward_failed": ("Cash flow rollforward failed", "/reports?tab=cash-flow"),
-    "cash_flow_bridge_failed": ("Cash flow reconciliation failed", "/reports?tab=cash-flow"),
-    "cash_flow_balance_sheet_mismatch": ("Cash flow and balance sheet cash mismatch", "/reports?tab=cash-flow"),
-    "net_worth_rollforward_failed": ("Net worth rollforward mismatch", "/reports?tab=package"),
+    "missing_fx_rates": ("An exchange rate is missing", "/reports?tab=package"),
+    "balance_sheet_equation_failed": ("The balance sheet does not balance", "/reports?tab=balance-sheet"),
+    "statement_net_income_mismatch": ("Income does not match the books", "/reports?tab=income-statement"),
+    "cash_flow_rollforward_failed": ("The cash does not add up", "/reports?tab=cash-flow"),
+    "cash_flow_bridge_failed": ("The cash flow does not explain the cash", "/reports?tab=cash-flow"),
+    "cash_flow_balance_sheet_mismatch": ("Two statements show different cash", "/reports?tab=cash-flow"),
+    "net_worth_rollforward_failed": ("Net worth does not add up", "/reports?tab=package"),
 }
 
 
@@ -483,20 +388,17 @@ def _section_invariant_blockers(
     end_date: date,
     as_of_date: date,
     currency: str,
-    contributions: tuple[PackageSectionContribution[Any], ...],
-    cash_inputs: PackageCashInputs,
     cumulative_net_income: Decimal,
     period_net_income: Decimal,
     balance_sheet_cash_total: Decimal | None = None,
-    has_nonzero_3198_gap: bool = False,
 ) -> list[PersonalReportPackageReadinessBlocker]:
+    """The figures that contradict each other, and a section of another period or currency. Nothing else blocks."""
     bs = sections.balance_sheet
     inc = sections.income_statement
     cf = sections.cash_flow
     inv = sections.investment_performance
     ann = sections.annualized_income_long_term
     opening_adj = cf.cash_bridge.opening_stock_adjustment if cf.cash_bridge else Decimal("0")
-    proof_code = cf.proof_reasons[0] if cf.proof_reasons else "cash_flow_unproven"
     missing_fx_pairs = _extract_missing_fx_pairs(
         getattr(bs, "fx_warnings", ()),
         getattr(bs, "portfolio_warnings", ()),
@@ -547,97 +449,22 @@ def _section_invariant_blockers(
         ann.income.currency,
         ann.restricted_fair_value_total_currency,
     }
-    verifier_checks = [
-        (
-            True,
+    blockers = [
+        _blocker(
             failure.code,
             failure.message,
-            *_VERIFIER_BLOCKER_LABELS.get(failure.code, ("Package section invariant failed", "/reports?tab=package")),
+            label=_VERIFIER_BLOCKER_LABELS[failure.code][0],
+            href=_VERIFIER_BLOCKER_LABELS[failure.code][1],
         )
         for failure in verdict.failures
     ]
-    checks: tuple[tuple[bool, str, str, str, str], ...] = (
-        *verifier_checks,
-        (
-            bool(contributions) and cf.proof_state != "proven",
-            proof_code,
-            cash_flow_proof_reason_text(proof_code, cf.unconfirmed_cash_accounts),
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-        (
-            bool(contributions) and not cash_inputs.is_complete,
-            cash_inputs.reason_code or "cash_balance_input_missing",
-            "Cash balances come from bank statements. Upload the statement of your bank account.",
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-        (
-            bool(bs.opening_balance_warnings),
-            "opening_balance_missing",
-            "Recorded activity is missing an opening balance required for a complete statement.",
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-        (
-            bool(bs.portfolio_warnings),
-            "portfolio_value_incomplete",
-            "One or more selected positions lack a point-in-time value.",
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-        (
-            inv.data_freshness.stale,
-            "investment_market_data_stale",
-            "The selected investment schedule uses stale market data.",
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-        (
-            not period_matches,
-            "section_period_mismatch",
-            "A section does not match the document period.",
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-        (
-            section_currencies != {currency},
-            "section_currency_mismatch",
-            "Every package section must use the document currency.",
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-        (
-            bool(ann.restricted_fair_value_total_excludes),
-            "restricted_holding_fx_unavailable",
-            "A restricted holding has no FX rate to the document currency, so the restricted fair-value total leaves it out.",
-            "Package section invariant failed",
-            "/reports?tab=package",
-        ),
-    )
-    blockers = [
-        _blocker(code, reason, label=label, href=href) for failed, code, reason, label, href in checks if failed
-    ]
-    cash_bridge = getattr(cf, "cash_bridge", None)
-    gap_months = list(getattr(cash_bridge, "opening_gap_months", None) or [])
-    if gap_months:
+    if not period_matches or section_currencies != {currency}:
         blockers.append(
             _blocker(
-                "statement_continuity_gap",
-                f"Missing intermediate statement month(s): {', '.join(gap_months)}.",
-                label="Statement continuity gap",
-                count=len(gap_months),
-                href=f"/upload?month={gap_months[0]}",
-            )
-        )
-    elif has_nonzero_3198_gap:
-        blockers.append(
-            _blocker(
-                "statement_continuity_gap",
-                "An unexplained statement continuity gap (account 3198) exists in or before this period.",
-                label="Statement continuity gap",
-                count=1,
-                href="/upload",
+                "section_period_mismatch",
+                "A part of the package is for another period or currency than the package.",
+                label="A part is for another period",
+                href="/reports?tab=package",
             )
         )
     return blockers
@@ -718,76 +545,6 @@ class PackageAssembler:
             statement_disposition_policy=sdp,
             sections=sections,
         )
-
-    async def evaluate_readiness(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        framework_id: PersonalReportingFrameworkId,
-        start_date: date,
-        end_date: date,
-        as_of_date: date,
-        currency: str,
-        base_currency: str | None = None,
-        include_restricted: bool = PACKAGE_INCLUDE_RESTRICTED,
-    ) -> PersonalReportPackageReadinessResponse:
-        try:
-            ev = await self._evaluate(
-                db,
-                user_id=user_id,
-                framework_id=framework_id,
-                start_date=start_date,
-                end_date=end_date,
-                as_of_date=as_of_date,
-                currency=currency,
-                base_currency=base_currency,
-                include_restricted=include_restricted,
-            )
-            return ev.readiness
-        except ReportError as exc:
-            msg = str(exc)
-            if "No FX rate available" not in msg and "FX conversion failed" not in msg:
-                raise
-            match = _FX_PAIR_MSG_RE.search(msg)
-            pair_label = match.group(1) if match else msg
-            return PersonalReportPackageReadinessResponse(
-                package_id=PERSONAL_REPORT_PACKAGE_CONTRACT["package_id"],
-                state=PersonalReportPackageReadinessState.BLOCKED,
-                label="Blocked",
-                action_href="/reports?tab=package",
-                blocking_count=1,
-                blockers=[
-                    _blocker(
-                        "missing_fx_rates",
-                        f"Missing FX rates block complete restatement: {pair_label}.",
-                        label="Missing FX rates",
-                        href="/reports?tab=package",
-                    )
-                ],
-                input_coverage=PersonalReportPackageInputCoverage(
-                    manifest_decision_count=0,
-                    authoritative_input_count=0,
-                    unproven_input_count=0,
-                ),
-            )
-
-    @staticmethod
-    async def _has_nonzero_3198_gap(db: AsyncSession, *, user_id: UUID, as_of_date: date) -> bool:
-        rows = await list_active_ledger_lines_with_accounts(
-            db,
-            user_id,
-            account_types=(AccountType.EQUITY,),
-            as_of_date=as_of_date,
-            exclude_fx_revaluation=True,
-        )
-        gap_totals: dict[UUID, Decimal] = defaultdict(Decimal)
-        for line, account in rows:
-            if account.code != account_service.UNEXPLAINED_GAP_EQUITY_CODE:
-                continue
-            signed = line.amount if line.direction == Direction.CREDIT else -line.amount
-            gap_totals[account.id] += signed
-        return any(total != Decimal("0") for total in gap_totals.values())
 
     @staticmethod
     async def _balance_sheet_cash_total(
@@ -879,38 +636,19 @@ class PackageAssembler:
             if end_date == as_of_date and sections.cash_flow.proof_state == "proven"
             else None
         )
-        has_nonzero_3198_gap = await self._has_nonzero_3198_gap(db, user_id=user_id, as_of_date=as_of_date)
-        unclassified = await list_unclassified_accounts_that_move_money(
-            db,
-            user_id,
-            start_date=start_date,
-            end_date=end_date,
-            as_of_date=as_of_date,
-            placing_categories=PLACING_CATEGORIES,
-        )
-        classification_blockers = _classification_blockers([account.name for account in unclassified])
-        asset_type_blockers = _asset_type_blockers(
-            await _positions_without_asset_type(db, user_id=user_id, as_of_date=as_of_date)
-        )
         readiness = self._readiness(
             coverage=coverage,
-            section_blockers=_section_invariant_blockers(
+            blockers=_section_invariant_blockers(
                 sections,
                 start_date=start_date,
                 end_date=end_date,
                 as_of_date=as_of_date,
                 currency=currency,
-                contributions=contributions,
-                cash_inputs=cash_inputs,
                 cumulative_net_income=_quantize_money(cum_raw),
                 period_net_income=_quantize_money(per_raw),
                 balance_sheet_cash_total=bs_cash_total,
-                has_nonzero_3198_gap=has_nonzero_3198_gap,
-            )
-            + classification_blockers
-            + asset_type_blockers
-            + await _rows_to_confirm_blockers(db, user_id, as_of_date, resolved_base_currency)
-            + await _open_file_items(db, user_id, as_of_date),
+            ),
+            open_points=await list_open_points(db, user_id, as_of_date, resolved_base_currency),
         )
         return _PackageEvaluation(
             contributions=contributions,
@@ -923,22 +661,11 @@ class PackageAssembler:
     def _readiness(
         *,
         coverage: PersonalReportPackageInputCoverage,
-        section_blockers: list[PersonalReportPackageReadinessBlocker] | None = None,
+        blockers: list[PersonalReportPackageReadinessBlocker],
+        open_points: list[OpenPoint],
     ) -> PersonalReportPackageReadinessResponse:
-        blockers = list(section_blockers or [])
-        if coverage.unproven_input_count:
-            blockers.append(
-                _blocker(
-                    "unproven_package_input",
-                    "A holding has no market price dated on the report date. Update prices, or choose a date that has them.",
-                    label="Holding without a current price",
-                    count=coverage.unproven_input_count,
-                    href="/portfolio",
-                )
-            )
-        blocking = [b for b in blockers if b.severity == "blocking"]
-        if blocking:
-            state, label, href = PersonalReportPackageReadinessState.BLOCKED, "Blocked", blocking[0].action_href
+        if blockers:
+            state, label, href = PersonalReportPackageReadinessState.BLOCKED, "Blocked", blockers[0].action_href
         elif coverage.authoritative_input_count + coverage.unproven_input_count:
             state, label, href = PersonalReportPackageReadinessState.READY, "Ready", "/reports?tab=package"
         else:
@@ -948,8 +675,9 @@ class PackageAssembler:
             state=state,
             label=label,
             action_href=href,
-            blocking_count=sum(b.count for b in blocking),
+            blocking_count=len(blockers),
             blockers=blockers,
+            open_points=open_points,
             input_coverage=coverage,
         )
 
@@ -1279,25 +1007,4 @@ async def report_coverage(db: AsyncSession, *, user_id: UUID, as_of: date) -> Ca
         as_of=as_of,
         cash_account_id_sets=(custody_ids,) if (custody_ids or has_latest) else (None,),
         latest_statement_end=latest_end[0] if latest_end else None,
-    )
-
-
-async def current_package_readiness(
-    db: AsyncSession, *, user_id: UUID, as_of_date: date | None = None, base_currency: str | None = None
-) -> PersonalReportPackageReadinessResponse:
-    report_end = as_of_date or date.today()
-    report_start = report_end - timedelta(days=365)
-    resolved_base = require_base_currency(base_currency)
-    coverage_start = (await report_coverage(db, user_id=user_id, as_of=report_end)).start
-    if coverage_start is not None and report_start < coverage_start <= report_end:
-        report_start = coverage_start
-    return await PackageAssembler().evaluate_readiness(
-        db,
-        user_id=user_id,
-        framework_id=await get_effective_reporting_standard(db, user_id=user_id),
-        start_date=report_start,
-        end_date=report_end,
-        as_of_date=report_end,
-        currency=resolved_base,
-        base_currency=resolved_base,
     )

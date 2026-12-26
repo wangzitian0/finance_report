@@ -732,7 +732,6 @@ async def test_get_data_quality_health_endpoint_success_and_params(client, seede
         data["equation_invariant"]["is_healthy"] is True
         and isinstance(data["timeline"], list)
         and len(data["timeline"]) == 12
-        and isinstance(data["action_items"], list)
     )
 
     custom = await client.get("/reports/data-quality?as_of_date=2026-06-30&currency=USD")

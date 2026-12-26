@@ -1,4 +1,4 @@
-"""Tests for the 6 read-only PydanticAI advisor tools and agent tool-calling wiring."""
+"""Tests for the 5 read-only PydanticAI advisor tools and agent tool-calling wiring."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from src.advisor import AdvisorToolDeps, AIAdvisorService, build_advisor_tools
 from src.advisor.extension.tools import (
     get_balance_sheet,
     get_cash_flow,
-    get_category_status,
     get_income_statement,
     get_portfolio_holdings,
     get_statements_overview,
@@ -35,7 +34,7 @@ from src.llm.extension.agent import CallSite, iterate_text
 from tests.factories import UserFactory
 
 
-async def test_advisor_tools_enforce_user_scope_redaction_and_read_all_six_tools(db: AsyncSession, test_user) -> None:
+async def test_advisor_tools_enforce_user_scope_redaction_and_read_all_five_tools(db: AsyncSession, test_user) -> None:
     other_user = UserFactory.build()
     db.add(other_user)
     await db.flush()
@@ -141,9 +140,6 @@ async def test_advisor_tools_enforce_user_scope_redaction_and_read_all_six_tools
     assert "SECRET FOREIGN BANK" not in json.dumps(stmts)
     assert "4111222233334444" not in json.dumps(stmts)
 
-    categories = json.loads(await get_category_status(ctx))  # type: ignore[arg-type]
-    assert categories == {"movements": 0, "to_confirm": 0}
-
 
 async def test_iterate_text_executes_advisor_tools_with_test_model(db: AsyncSession, test_user, monkeypatch) -> None:
     cash = Account(user_id=test_user.id, name="Main Bank", type=AccountType.ASSET, currency="SGD")
@@ -180,7 +176,7 @@ async def test_iterate_text_executes_advisor_tools_with_test_model(db: AsyncSess
 
     deps = AdvisorToolDeps(user_id=test_user.id, base_currency="SGD", db=db)
     tools = build_advisor_tools()
-    assert len(tools) == 6
+    assert len(tools) == 5
 
     from pydantic_ai import Agent
 

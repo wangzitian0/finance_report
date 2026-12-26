@@ -50,7 +50,7 @@ describe("app query client (#2583 S4)", () => {
         "reports",
         "report-package",
         "reports-net-worth-allocation",
-        "workflow",
+        "book",
         "chat",
         "journal-entries",
       ]),

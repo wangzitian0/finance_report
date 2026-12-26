@@ -148,8 +148,8 @@ async def test_pdf_checkpoint_source_lineage_and_reports(uploaded_pdf: PdfCheckp
     # trusted without a word of its owner (#3508). The account list keeps that apart from a person's answer.
     [own] = [a for a in (await client.get("/accounts")).json()["items"] if a["id"] == str(statement.account_id)]
     assert (own["nature"], own["suggested_nature"]) == (None, "cash")
-    blockers = (await client.get("/reports/package", params=query)).json()["readiness"]["blockers"]
-    assert blockers == []
+    readiness = (await client.get("/reports/package", params=query)).json()["readiness"]
+    assert (readiness["state"], readiness["blockers"], readiness.get("open_points", [])) == ("ready", [], [])
     frozen = (await client.post("/reports/package/snapshots", json=query)).json()
     cats = {
         line["line_id"]: Decimal(line["amount"])

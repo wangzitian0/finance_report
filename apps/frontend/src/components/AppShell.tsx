@@ -9,7 +9,7 @@ import { useSessionBootstrap } from "@/hooks/useSessionBootstrap";
 import { useRefreshWhenStatementsFinish } from "@/hooks/useRefreshWhenStatementsFinish";
 import { Sidebar, WorkspaceTabs } from "@/components/AppNav";
 import { ToastProvider } from "@/components/ui/Toast";
-import { WorkflowNotificationCenter } from "@/components/workflow/WorkflowNotifications";
+import { OpenPointsBell } from "@/components/OpenPoints";
 import { Download, Share2, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui";
 import { type PwaInstallState, usePwaInstall } from "@/hooks/usePwaInstall";
@@ -58,7 +58,7 @@ function AppShellContent({ children }: AppShellProps) {
                     <div className="hidden md:block min-w-0 flex-1">
                         <WorkspaceTabs />
                     </div>
-                    <WorkflowNotificationCenter />
+                    <OpenPointsBell />
                 </div>
                 <InstallAppPrompt />
 

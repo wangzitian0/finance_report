@@ -155,16 +155,18 @@ async def test_s2_multicurrency_cta_non_plugging_and_offline_missing_fx_block(db
     with pytest.raises((ValueError, PricingError)):
         await get_exchange_rate(db, "EUR", "SGD", date(2026, 1, 31), lazy_load=False, derive_stored=True)
 
-    # Missing FX rate triggers BLOCKED readiness in PackageAssembler.
-    readiness = await PackageAssembler().evaluate_readiness(
-        db,
-        user_id=uid,
-        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
-        start_date=date(2026, 1, 1),
-        end_date=date(2026, 1, 31),
-        as_of_date=date(2026, 1, 31),
-        currency="EUR",
-    )
+    # A missing FX rate blocks the package: its figures cannot agree.
+    readiness = (
+        await PackageAssembler().assemble(
+            db,
+            user_id=uid,
+            framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 1, 31),
+            as_of_date=date(2026, 1, 31),
+            currency="EUR",
+        )
+    ).readiness
     assert readiness.state.value == "blocked"
     assert any(b.code == "missing_fx_rates" for b in readiness.blockers)
 
@@ -277,7 +279,7 @@ async def test_s4_s5_noncontiguous_splicing_and_brokerage_arithmetic() -> None:
 
 
 async def test_3198_gap_non_hiding_and_three_statement_articulation(db: AsyncSession, test_user) -> None:
-    """Phase 1/Phase 4: 3198 gap routes to opening_stock_adjustment + BLOCKED readiness, and articulation fails closed."""
+    """A statement gap routes to opening_stock_adjustment and is an open point, and articulation fails closed."""
     uid = test_user.id
     bank = await AccountFactory.create_async(db, user_id=uid, name="OCBC Cash", code="1110", type=AccountType.ASSET)
     eq_3198 = await get_or_create_unexplained_gap_equity_account(db, uid, "SGD")
@@ -323,7 +325,7 @@ async def test_3198_gap_non_hiding_and_three_statement_articulation(db: AsyncSes
     assert cf["cash_bridge"]["opening_stock_adjustment"] == Decimal("500.00")
     assert cf["summary"]["ending_cash"] == Decimal("1500.00")
 
-    readiness = await PackageAssembler().evaluate_readiness(
+    document = await PackageAssembler().assemble(
         db,
         user_id=uid,
         framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
@@ -332,8 +334,8 @@ async def test_3198_gap_non_hiding_and_three_statement_articulation(db: AsyncSes
         as_of_date=date(2026, 3, 31),
         currency="SGD",
     )
-    assert readiness.state.value == "blocked"
-    assert any(b.code == "statement_continuity_gap" for b in readiness.blockers)
+    assert document.readiness.state.value == "ready"
+    assert "OCBC Cash: no file covers 2026-02." in [point.says for point in document.readiness.open_points]
 
     broken = verify_three_statement_articulation(
         balance_sheet_is_balanced=True,

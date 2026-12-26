@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, text_digest
+from src.book import gap_months
 from src.ledger import (
     NON_CASH_ASSET_CODES,
     AccountLike,
@@ -48,43 +49,10 @@ from src.reporting.extension.reporting_standard import get_effective_reporting_s
 
 _PROCESSING_ACCOUNT = ProcessingAccount()
 
-CASH_FLOW_UNPROVEN_FALLBACK_TEXT = (
-    "Cash-flow event classification or lineage is unproven and cannot authorize a package."
-)
-CASH_FLOW_PROOF_REASON_TEXT: dict[str, str] = {
-    "opening_coverage_starts_after_period": (
-        "Your statements start after the first day of this period. "
-        "Upload the earlier statements or choose a period that starts on or after your first statement."
-    ),
-    "cash_identity_compatibility_fallback": (
-        "No bank account is marked as cash from a statement. Upload a bank statement so its account becomes cash."
-    ),
-    "cash_identity_missing": (
-        "No cash account matches the account of a statement. Say which account your bank statement is of on its page."
-    ),
-    "cash_event_classification_ambiguous": (
-        "A cash movement is not classified as operating, investing, or financing. "
-        "Set the nature of the other account under Settings, Accounts. "
-        "For an imported row, check its category on the statement page."
-    ),
-}
-#: Reasons about which accounts are cash. Their text names the accounts that have no nature.
-_CASH_IDENTITY_REASONS = frozenset({"cash_identity_compatibility_fallback", "cash_identity_missing"})
 #: The natures that are cash under every standard.
 _CASH_NATURES: frozenset[AccountNature] = frozenset(
     nature for (nature, _framework), placement in NATURE_PLACEMENTS.items() if placement.is_cash
 )
-
-
-def cash_flow_proof_reason_text(reason_code: str, unconfirmed_cash_accounts: Sequence[str] = ()) -> str:
-    """Return the user-facing text for one cash-flow proof reason."""
-    text = CASH_FLOW_PROOF_REASON_TEXT.get(reason_code, CASH_FLOW_UNPROVEN_FALLBACK_TEXT)
-    if reason_code in _CASH_IDENTITY_REASONS and unconfirmed_cash_accounts:
-        text += (
-            " It is not confirmed which of these accounts are cash. "
-            f"Set their nature under Settings, Accounts: {', '.join(unconfirmed_cash_accounts)}."
-        )
-    return text
 
 
 _EXPLICIT_EVENT_ACTIVITIES: dict[str, CashActivity] = {
@@ -131,24 +99,6 @@ class _LineFacts:
     economic_category: str | None
     gap_start: str | None = None
     gap_end: str | None = None
-
-
-def _gap_months_between(gap_start: str | None, gap_end: str | None) -> list[str]:
-    if not gap_start or not gap_end:
-        return []
-    try:
-        start_d = date.fromisoformat(gap_start) + timedelta(days=1)
-        end_d = date.fromisoformat(gap_end) - timedelta(days=1)
-    except ValueError:
-        return []
-    if start_d > end_d:
-        return []
-    months: list[str] = []
-    year, month = start_d.year, start_d.month
-    while date(year, month, 1) <= end_d and len(months) < 120:
-        months.append(f"{year:04d}-{month:02d}")
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-    return months
 
 
 @dataclass(frozen=True, slots=True)
@@ -730,7 +680,7 @@ async def _build_cash_flow(
             )
             opening_stock_adjustment += gap_amount
             for line, _account in gap_plug_lines:
-                opening_gap_months.update(_gap_months_between(line.gap_start, line.gap_end))
+                opening_gap_months.update(gap_months(line.gap_start, line.gap_end))
             lineage = _event_lineage(event, activity=None, reason_code="opening_stock")
             event_lineage.append(lineage)
             records.append(_line_record(event, CASH_FLOW_OPENING_STOCK_LINE_ID, gap_amount, lineage))

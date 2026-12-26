@@ -28,8 +28,6 @@ from src.portfolio import CostBasisMethod
 from src.portfolio.orm.portfolio import DividendIncome, ManagedPosition
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data_override import MarketDataOverride
-from src.workflow.base.types import WorkflowEventFamily, WorkflowEventSeverity, WorkflowEventStatus
-from src.workflow.orm.models import WorkflowEvent
 from tests.factories import (
     AccountFactory,
     StatementSummaryFactory,
@@ -208,7 +206,7 @@ async def _verify_statements(
     assert stmt_row.account_id is None
 
 
-async def _verify_chat_snapshots_and_workflow(
+async def _verify_chat_and_snapshots(
     tested_ops: set[tuple[str, str]],
     client: AsyncClient,
     attacker: AsyncClient,
@@ -220,21 +218,8 @@ async def _verify_chat_snapshots_and_workflow(
     await db.flush()
     db.add(ChatMessage(session_id=session.id, role=ChatMessageRole.USER, content="Secret question"))
 
-    event = WorkflowEvent(
-        user_id=victim_id,
-        family=WorkflowEventFamily.REVIEW_REQUIRED,
-        severity=WorkflowEventSeverity.ACTION_REQUIRED,
-        status=WorkflowEventStatus.UNREAD,
-        title="Victim review required",
-        summary="Victim summary",
-        source_type="statement",
-        source_id=uuid4(),
-        action_href="/statements",
-        dedupe_key=f"victim-{uuid4().hex}",
-    )
-    db.add(event)
     await db.commit()
-    session_id, event_id = session.id, event.id
+    session_id = session.id
 
     snap_resp = await client.post("/reports/package/snapshots", json={"framework_id": "personal_us_gaap_like"})
     assert snap_resp.status_code == 200, snap_resp.text
@@ -269,25 +254,9 @@ async def _verify_chat_snapshots_and_workflow(
         )
     ).status_code == 404
 
-    events_list = await attacker.get("/workflow/events")
-    assert events_list.status_code == 200
-    assert str(event_id) not in {item["id"] for item in events_list.json()["items"]}
-    assert (
-        await _attack(
-            tested_ops,
-            attacker,
-            "PATCH",
-            "/workflow/events/{event_id}",
-            f"/workflow/events/{event_id}",
-            json={"status": "read"},
-        )
-    ).status_code == 404
-
     db.expire_all()
     chat_row = (await db.execute(select(ChatSession).where(ChatSession.id == session_id))).scalar_one()
-    event_row = (await db.execute(select(WorkflowEvent).where(WorkflowEvent.id == event_id))).scalar_one()
     assert chat_row.status == ChatSessionStatus.ACTIVE
-    assert event_row.status == WorkflowEventStatus.UNREAD
 
 
 async def _verify_portfolio_routes(
@@ -386,13 +355,14 @@ async def test_openapi_parameterized_idor_matrix_covers_all_routes(
     async with _attacker_client(db, test_database_url) as (attacker, _attacker_user):
         victim_bank_id = await _verify_accounts_and_journal(tested_ops, client, attacker, db, victim_id)
         await _verify_statements(tested_ops, attacker, db, victim_id, victim_bank_id)
-        await _verify_chat_snapshots_and_workflow(tested_ops, client, attacker, db, victim_id)
+        await _verify_chat_and_snapshots(tested_ops, client, attacker, db, victim_id)
         await _verify_portfolio_routes(tested_ops, client, attacker, db, victim_id)
 
     openapi_param_ops = _parameterized_openapi_operations()
     missing = openapi_param_ops - EXEMPT_PARAMETERIZED_OPERATIONS - tested_ops
     assert not missing, f"Untested parameterized OpenAPI operations in IDOR matrix: {sorted(missing)}"
-    assert len(openapi_param_ops) >= 20
+    # One route with a path parameter left with the workflow events.
+    assert len(openapi_param_ops) >= 19
 
 
 async def test_foreign_body_id_mutations_denied_across_users(

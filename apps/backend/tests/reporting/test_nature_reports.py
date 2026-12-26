@@ -287,7 +287,7 @@ async def test_an_explicit_framework_id_wins_over_the_setting(client, db: AsyncS
     assert package["sections"]["cash_flow"]["summary"]["operating_activities"] == "4920.00"
 
 
-async def test_unclassified_accounts_block_readiness_and_never_fail(client, db: AsyncSession, test_user) -> None:
+async def test_unclassified_accounts_are_open_points_and_never_fail(client, db: AsyncSession, test_user) -> None:
     bank, gift, box, odds = await seed_accounts(
         db,
         test_user.id,
@@ -303,12 +303,13 @@ async def test_unclassified_accounts_block_readiness_and_never_fail(client, db: 
 
     package = await _package(client)
 
-    blocker = next(b for b in package["readiness"]["blockers"] if b["code"] == "account_nature_unclassified")
-    assert (blocker["count"], blocker["action_href"]) == (3, "/settings?tab=accounts")
-    assert all(name in blocker["reason"] for name in ("Mystery box", "Odds and ends", "Old bank"))
-    # Owner capital is all a person can make of an equity account, so its missing nature moves nothing.
-    assert "Family gift" not in blocker["reason"]
-    assert package["readiness"]["state"] == "blocked"
+    # Owner capital is all a person can make of an equity account, so its missing nature moves nothing: the list
+    # does not name "Family gift".
+    assert [(p["says"], p["href"]) for p in package["readiness"]["open_points"] if p["kind"] == "account"] == [
+        (f"Say what kind of account {name} is.", "/settings?tab=accounts")
+        for name in ("Mystery box", "Odds and ends", "Old bank")
+    ]
+    assert (package["readiness"]["state"], package["readiness"]["blockers"]) == ("ready", [])
     # Equity without a nature is owner equity, not the FX translation adjustment.
     assert _amounts(package["sections"]["balance_sheet"], "equity") == {"equity.owner_equity": "1000.00"}
 
@@ -550,8 +551,10 @@ async def test_a_line_with_a_category_needs_no_nature_on_its_account(client, db:
 
     package = await _package(client)
 
-    codes = [blocker["code"] for blocker in package["readiness"]["blockers"]]
-    assert "account_nature_unclassified" not in codes
+    # The list is of everything until the date, so the old line without a category still asks for its account.
+    # "Day job" does not: its one line has a category.
+    points = package["readiness"]["open_points"]
+    assert [p["says"] for p in points if p["kind"] == "account"] == ["Say what kind of account Cost of borrowing is."]
     assert _amounts(package["sections"]["income_statement"], "expenses") == {"expenses.other": "450.00"}
     summary = package["sections"]["cash_flow"]["summary"]
     # Interest paid is financing under the HK standard, although nobody classified its account.
@@ -559,18 +562,17 @@ async def test_a_line_with_a_category_needs_no_nature_on_its_account(client, db:
 
     await _post(db, uid, 7, "a bonus nobody categorized", bank, pay, "100.00")
     await db.commit()
-    blocker = next(
-        b for b in (await _package(client))["readiness"]["blockers"] if b["code"] == "account_nature_unclassified"
-    )
-    assert blocker["count"] == 1
-    assert "Day job" in blocker["reason"] and "Cost of borrowing" not in blocker["reason"]
+    points = (await _package(client))["readiness"]["open_points"]
+    assert [p["says"] for p in points if p["kind"] == "account"] == [
+        f"Say what kind of account {name} is." for name in ("Cost of borrowing", "Day job")
+    ]
 
 
 @pytest.mark.parametrize("standard", [US, HK])
 async def test_confirming_the_category_nature_of_an_account_moves_no_amount(
     client, db: AsyncSession, test_user, standard: str
 ) -> None:
-    """The blocker leaves out categorized accounts, so their nature must change no amount, for every category."""
+    """The list of open points leaves out categorized accounts, so their nature must change no amount, for every category."""
     profit_and_loss = {
         AccountNature.OPERATING_INCOME: AccountType.INCOME,
         AccountNature.INTEREST_INCOME: AccountType.INCOME,

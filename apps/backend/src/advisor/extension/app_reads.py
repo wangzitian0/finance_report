@@ -6,9 +6,6 @@ a direct import now that ``apps/backend/src/services/`` is deleted (#1610):
 * the observed-FX-pair composer — ``src.composition.observed_fx_pairs``
   (cross-domain delivery-layer composition, re-homed from the deleted
   ``services/market_data_scheduler.py`` to the composition root);
-(The advisor reads only the latest frozen PackageDocument summary for report
-status; it does not own or inject a readiness calculation.)
-
 ``advisor`` may not import ``src.composition`` or ``src.pricing.*`` directly
 (the app-boundary gate is shrink-only), so this read is inverted the
 same way other application-boundary reads are inverted: the package exposes

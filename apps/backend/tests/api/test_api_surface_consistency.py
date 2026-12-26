@@ -54,6 +54,8 @@ FINITE_COLLECTION_GET_PATHS = frozenset(
         # The fixed list of categories, and the rows of one file.
         "/book/categories",
         "/book/rows",
+        # The open points of one user: the whole list is the answer, and its length is the number shown.
+        "/book/open",
     }
 )
 

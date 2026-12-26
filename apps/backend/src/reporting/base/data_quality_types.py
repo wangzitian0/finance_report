@@ -39,24 +39,6 @@ class MonthContinuityBucket(BaseModel):
     status: Literal["HEALTHY", "GAP_DETECTED", "PENDING_PROCESSING", "NO_DATA"]
 
 
-class QualityActionItem(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    id: str
-    priority: Literal["P0", "P1", "P2"]
-    title: str
-    description: str
-    score_boost: int
-    action_type: Literal[
-        "UPLOAD_STATEMENT",
-        "OPEN_FILE",
-        "CATEGORIZE_TRANSACTIONS",
-        "RESOLVE_EQUATION",
-        "RESOLVE_FX_RATE",
-    ]
-    action_url: str
-
-
 class PersonalDataQualityHealthResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -69,4 +51,3 @@ class PersonalDataQualityHealthResponse(BaseModel):
     category_invariant: InvariantStatus
     lineage_anchors_invariant: InvariantStatus
     timeline: list[MonthContinuityBucket]
-    action_items: list[QualityActionItem]

@@ -17,13 +17,12 @@ from typing import Any, cast
 from uuid import UUID
 
 from infra2_sdk.llm import DecodingSpec
-from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 import src.config
-from src.book import read_stats
+from src.book import list_open_points
 from src.advisor.base.constants import CHAT_METADATA_SAFE_HREFS, MAX_CONTEXT_MESSAGES
 from src.advisor.base.guardrails import (
     StreamRedactor,
@@ -61,19 +60,15 @@ from src.portfolio import (
 )
 from src.pricing import MarketDataScopeStatus, get_market_data_status
 from src.reporting import (
-    PersonalReportPackageSnapshotStatus,
     ReportError,
-    current_package_readiness,
     generate_balance_sheet,
     generate_income_statement,
     get_category_breakdown,
 )
 from src.advisor.base.types import AdvisorSuggestion, ChatActionChip, ChatCitation, ChatResponseMetadata
-from src.workflow import get_workflow_status, read_or_compute_package_readiness, stored_package_readiness
 
 settings = src.config.settings
 logger = get_logger("src.advisor")
-_DEFAULT_CURRENT_PACKAGE_READINESS = current_package_readiness
 
 _BALANCE_TOKENS = ("net worth", "assets", "asset", "liabilities", "liability", "balance", "equity", "worth")
 _CASH_FLOW_TOKENS = ("expense", "expenses", "spending", "income", "cash flow", "cash-flow", "cashflow", "month")
@@ -359,14 +354,9 @@ class AIAdvisorService:
             "monthly_income": _fmt(monthly_income),
             "monthly_expenses": _fmt(monthly_expenses),
             "top_expenses": top_expenses or "N/A",
-            **(await self._get_book_summary(db, user_id)),
             "balance_sheet_confidence_tier": bs_tier,
             "income_statement_confidence_tier": inc_tier,
         }
-
-    async def _get_book_summary(self, db: AsyncSession, user_id: UUID) -> dict[str, str]:
-        stats = await read_stats(db, user_id)
-        return {"movements_count": str(stats.movements), "to_confirm_count": str(stats.to_confirm)}
 
     async def get_advisor_context(
         self,
@@ -389,12 +379,7 @@ class AIAdvisorService:
     ) -> list[dict[str, Any]]:
         resolved_base = require_base_currency(base_currency)
         context = await self._load_advisor_facts(
-            db,
-            user_id,
-            await self._get_book_summary(db, user_id),
-            base_currency=resolved_base,
-            compute_readiness_if_missing=False,
-            lightweight_portfolio=True,
+            db, user_id, {}, base_currency=resolved_base, lightweight_portfolio=True
         )
         suggestions = [s.model_dump() for s in self._build_advisor_suggestions(context)]
         return cast(list[dict[str, Any]], self._redact_context({"suggestions": suggestions})["suggestions"])
@@ -405,130 +390,23 @@ class AIAdvisorService:
         user_id: UUID,
         financial_summary: dict[str, str],
         *,
-        base_currency: str | None = None,
-        compute_readiness_if_missing: bool = True,
+        base_currency: str,
         lightweight_portfolio: bool = False,
     ) -> dict[str, Any]:
-        readiness = await self._load_report_readiness(
-            db, user_id, base_currency=base_currency, compute_if_missing=compute_readiness_if_missing
-        )
-        workflow = await self._load_workflow_status(
-            db, user_id, synced_package_readiness=readiness, base_currency=base_currency
-        )
+        points = await list_open_points(db, user_id, date.today(), base_currency)
         market_data = await self._load_market_data_status(db, user_id)
         portfolio = await self._load_portfolio_summary(
             db, user_id, base_currency=base_currency, lightweight=lightweight_portfolio
         )
-        return self._assemble_advisor_facts(
-            financial_summary, readiness=readiness, workflow=workflow, market_data=market_data, portfolio=portfolio
-        )
-
-    def _assemble_advisor_facts(
-        self,
-        financial_summary: dict[str, str],
-        *,
-        readiness: dict[str, Any],
-        workflow: dict[str, Any],
-        market_data: dict[str, Any],
-        portfolio: dict[str, Any],
-    ) -> dict[str, Any]:
         return {
             "financial_summary": financial_summary,
-            "report_readiness": self._advisor_readiness(readiness),
-            "authority_coverage": self._advisor_authority_coverage(readiness),
-            "workflow": workflow,
+            "open_points": {"count": len(points), "first": points[0].says if points else None},
             "market_data": market_data,
             "portfolio": portfolio,
             "cash_flow": {
-                k: financial_summary.get(k, "N/A")
-                for k in ("monthly_income", "monthly_expenses", "top_expenses", "to_confirm_count")
+                k: financial_summary.get(k, "N/A") for k in ("monthly_income", "monthly_expenses", "top_expenses")
             },
         }
-
-    async def _load_report_readiness(
-        self,
-        db: AsyncSession,
-        user_id: UUID,
-        *,
-        base_currency: str | None = None,
-        compute_if_missing: bool = True,
-    ) -> dict[str, Any]:
-        try:
-            if not compute_if_missing:
-                readiness = await stored_package_readiness(db, user_id=user_id, base_currency=base_currency)
-                if readiness is None:
-                    readiness = {
-                        "state": "draft",
-                        "status": "draft",
-                        "label": "Draft",
-                        "action_href": "/reports?tab=package",
-                        "blocking_count": 0,
-                        "blockers": [],
-                        "input_coverage": {
-                            "manifest_decision_count": 0,
-                            "authoritative_input_count": 0,
-                            "unproven_input_count": 0,
-                        },
-                    }
-            elif current_package_readiness is _DEFAULT_CURRENT_PACKAGE_READINESS:
-                readiness = await read_or_compute_package_readiness(db, user_id=user_id, base_currency=base_currency)
-            else:
-                readiness = await stored_package_readiness(db, user_id=user_id, base_currency=base_currency)
-                if readiness is None:
-                    readiness = (
-                        await current_package_readiness(db, user_id=user_id, base_currency=base_currency)
-                    ).model_dump(mode="json")
-            readiness["document_status"] = PersonalReportPackageSnapshotStatus.DRAFT.value
-            return readiness
-        except (SQLAlchemyError, DomainError, ValidationError, ValueError, RuntimeError, TimeoutError) as exc:
-            record_core_loop_degraded(stage="advisor_report_readiness", reason=type(exc).__name__)
-            logger.warning("Failed to load advisor report readiness", error=str(exc), error_type=type(exc).__name__)
-            return {
-                "state": "unavailable",
-                "status": "unavailable",
-                "unavailable": True,
-                "error_type": type(exc).__name__,
-                "label": "Unavailable",
-                "action_href": "/reports?tab=package",
-                "blocking_count": 0,
-                "blockers": [],
-                "input_coverage": {
-                    "manifest_decision_count": 0,
-                    "authoritative_input_count": 0,
-                    "unproven_input_count": 0,
-                },
-                "document_status": PersonalReportPackageSnapshotStatus.DRAFT.value,
-            }
-
-    async def _load_workflow_status(
-        self,
-        db: AsyncSession,
-        user_id: UUID,
-        *,
-        synced_package_readiness: dict[str, Any] | None = None,
-        base_currency: str | None = None,
-    ) -> dict[str, Any]:
-        try:
-            return self._jsonable(
-                await get_workflow_status(
-                    db,
-                    user_id=user_id,
-                    synced_package_readiness=synced_package_readiness,
-                    base_currency=base_currency,
-                )
-            )
-        except (SQLAlchemyError, DomainError, ValidationError, ValueError, RuntimeError, TimeoutError) as exc:
-            record_core_loop_degraded(stage="advisor_workflow_status", reason=type(exc).__name__)
-            logger.warning("Failed to load advisor workflow status", error=str(exc), error_type=type(exc).__name__)
-            return {
-                "status": "unavailable",
-                "unavailable": True,
-                "error_type": type(exc).__name__,
-                "primary_state": "unavailable",
-                "next_action": None,
-                "event_counts": {"unread": 0, "action_required": 0, "blocked": 0},
-                "report_readiness": {"state": "unavailable", "blocking_count": 0, "href": "/reports"},
-            }
 
     async def _load_market_data_status(self, db: AsyncSession, user_id: UUID) -> dict[str, Any]:
         try:
@@ -590,42 +468,9 @@ class AIAdvisorService:
                 "limitation": "Portfolio summary is unavailable.",
             }
 
-    def _advisor_readiness(self, readiness: dict[str, Any]) -> dict[str, Any]:
-        state = str(readiness.get("state", "draft"))
-        result: dict[str, Any] = {
-            "package_id": readiness.get("package_id"),
-            "state": state,
-            "label": readiness.get("label", state),
-            "trusted": readiness.get("document_status") == "trusted",
-            "blocking_count": int(readiness.get("blocking_count") or 0),
-            "blockers": readiness.get("blockers", []),
-            "action_href": readiness.get("action_href", "/reports?tab=package"),
-            "generated_at": readiness.get("generated_at"),
-            "stale_since": readiness.get("stale_since"),
-        }
-        if readiness.get("unavailable"):
-            result["unavailable"] = True
-            result["status"] = readiness.get("status", "unavailable")
-        return result
-
-    def _advisor_authority_coverage(self, readiness: dict[str, Any]) -> dict[str, Any]:
-        cov = readiness.get("input_coverage") or {}
-        return {
-            "manifest_decision_count": int(cov.get("manifest_decision_count") or 0),
-            "authoritative_input_count": int(cov.get("authoritative_input_count") or 0),
-            "unproven_input_count": int(cov.get("unproven_input_count") or 0),
-            "blocker_codes": [str(b.get("code")) for b in readiness.get("blockers") or []],
-        }
-
     def _build_advisor_suggestions(self, context: dict[str, Any]) -> list[AdvisorSuggestion]:
         suggestions: list[AdvisorSuggestion] = []
-        readiness, workflow, market_data, portfolio, cash_flow = (
-            context["report_readiness"],
-            context["workflow"],
-            context["market_data"],
-            context["portfolio"],
-            context["cash_flow"],
-        )
+        open_points, market_data, portfolio = context["open_points"], context["market_data"], context["portfolio"]
 
         def add(basis: str, tier: str, refs: list[str], limitation: str, href: str) -> None:
             suggestions.append(
@@ -638,25 +483,17 @@ class AIAdvisorService:
                 )
             )
 
-        if readiness["blocking_count"]:
+        if count := open_points["count"]:
             add(
-                f"Report readiness is {readiness['state']} with {readiness['blocking_count']} blocker(s).",
-                "blocked",
-                ["report_readiness", "authority_coverage"],
-                "Do not describe the report package as trusted until blockers are resolved.",
-                str(readiness["action_href"]),
-            )
-        if action_required := int(workflow.get("event_counts", {}).get("action_required") or 0):
-            add(
-                f"Workflow has {action_required} action-required event(s).",
+                f"{count} {'point is' if count == 1 else 'points are'} open. First: {open_points['first']}",
                 "review_required",
-                ["workflow"],
-                "Open items may affect report readiness and advisory conclusions.",
-                str((workflow.get("next_action") or {}).get("href") or "/audit"),
+                ["open_points"],
+                "Open points do not stop a report. What no file says is booked and marked to confirm.",
+                "/audit?tab=needs-you",
             )
         if market_data["stale_count"]:
             add(
-                f"Market data is stale for {market_data['stale_count']} observed scope(s).",
+                f"Market prices are out of date for {market_data['stale_count']} of the things you hold or convert.",
                 "stale",
                 ["market_data"],
                 "Portfolio valuation and market-sensitive report facts should be refreshed before relying on them.",
@@ -664,29 +501,16 @@ class AIAdvisorService:
             )
         if portfolio.get("available") and int(portfolio.get("active_positions_count") or 0):
             add(
-                f"Portfolio has {portfolio.get('active_positions_count')} active position(s) "
-                f"and market value {portfolio.get('total_market_value')} {portfolio.get('currency')}.",
+                f"Active positions in your portfolio: {portfolio.get('active_positions_count')}. "
+                f"Market value: {portfolio.get('total_market_value')} {portfolio.get('currency')}.",
                 "deterministic",
                 ["portfolio"],
                 "This is a factual portfolio summary, not trading, tax, legal, or regulated investment advice.",
                 "/portfolio",
             )
-        if cash_flow.get("to_confirm_count") not in {None, "0", "N/A"}:
-            add(
-                f"Cash-flow context has {cash_flow['to_confirm_count']} movement(s) without a category.",
-                "review_required",
-                ["cash_flow", "book"],
-                "Spending and income by category are not complete while money waits in To Confirm.",
-                "/audit",
-            )
         unavailable_sources = [
             name
-            for name, payload in (
-                ("report_readiness", readiness),
-                ("workflow", workflow),
-                ("market_data", market_data),
-                ("portfolio", portfolio),
-            )
+            for name, payload in (("market_data", market_data), ("portfolio", portfolio))
             if payload.get("unavailable")
         ]
         if unavailable_sources:
@@ -699,7 +523,7 @@ class AIAdvisorService:
             )
         if not suggestions:
             add(
-                "No blocking advisor facts were found in the current application state.",
+                "Nothing needs your attention right now.",
                 "deterministic",
                 ["financial_summary"],
                 "The advisor remains read-only and should cite source limitations when the user asks for detail.",
@@ -736,7 +560,8 @@ class AIAdvisorService:
             return ChatResponseMetadata(citations=[], actions=[])
 
         lower_message = message.lower()
-        to_confirm = self._parse_positive_int(context.get("to_confirm_count"))
+        advisor_context = self._parse_advisor_context(context.get("advisor_context"))
+        open_count = advisor_context.get("open_points", {}).get("count", 0)
         if any(t in lower_message for t in _BALANCE_TOKENS):
             add_citation(
                 "Balance Sheet",
@@ -744,17 +569,17 @@ class AIAdvisorService:
                 context.get("balance_sheet_confidence_tier"),
                 "/reports?tab=balance-sheet",
             )
-        if any(t in lower_message for t in _CASH_FLOW_TOKENS) or to_confirm:
+        if any(t in lower_message for t in _CASH_FLOW_TOKENS):
             add_citation(
                 "Income Statement",
                 "income_statement.current_month",
                 context.get("income_statement_confidence_tier"),
                 "/reports?tab=income-statement",
             )
-        if to_confirm:
-            add_action("category_review", f"Review {to_confirm}", "/audit", to_confirm)
+        if open_count:
+            add_action("open_points", f"{open_count} open", "/audit", open_count)
 
-        suggestions = self._parse_advisor_context(context.get("advisor_context")).get("suggestions")
+        suggestions = advisor_context.get("suggestions")
         if isinstance(suggestions, list):
             for suggestion in suggestions:
                 if not isinstance(suggestion, dict):
@@ -777,12 +602,6 @@ class AIAdvisorService:
 
     def _display_confidence_tier(self, value: str | None) -> str:
         return str(value).upper() if value else "DETERMINISTIC"
-
-    def _parse_positive_int(self, value: str | None) -> int:
-        try:
-            return max(int(str(value)), 0)
-        except (TypeError, ValueError):
-            return 0
 
     def _parse_advisor_context(self, raw: str | None) -> dict[str, Any]:
         if not raw:

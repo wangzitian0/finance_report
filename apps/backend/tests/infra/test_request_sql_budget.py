@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -12,7 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.request_context as request_context_mod
-from src.extraction import BankStatementStatus, DocumentType, TransactionDirection, list_statement_contributions
+from src.extraction import BankStatementStatus, DocumentType, list_statement_contributions
 from src.extraction.base.result import (
     ExtractedPositionFact,
     ExtractionMethod,
@@ -27,14 +27,7 @@ from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.pricing import list_manual_valuation_contributions, record_manual_valuation
 from src.request_context import RequestContext
-from src.workflow import (
-    clear_readiness_cache,
-    get_workflow_status,
-    read_or_compute_package_readiness,
-    stored_package_readiness,
-)
-from src.workflow.extension.events import ensure_workflow_events_synced
-from tests.factories import AccountFactory, JournalEntryFactory, UserFactory, seed_parsed_statement
+from tests.factories import AccountFactory, JournalEntryFactory, UserFactory
 from tests.query_budget import capture_sql
 
 pytestmark = pytest.mark.asyncio
@@ -51,37 +44,15 @@ async def _get_readonly_budget(client: AsyncClient, db_engine, path: str, budget
 
 
 async def test_readonly_endpoint_sql_budgets(client: AsyncClient, db: AsyncSession, db_engine, test_user: User) -> None:
-    clear_readiness_cache()
     await JournalEntryFactory.create_balanced_async(db, test_user.id, entry_date=date(2026, 1, 15), memo="Salary")
     await db.commit()
     for path, budget in (
         ("/accounts", 8),
         ("/reports/balance-sheet", 25),
+        # Every page reads the list of open points.
+        ("/book/open", 90),
     ):
         await _get_readonly_budget(client, db_engine, path, budget)
-    cold_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 90)
-    # Repeat read-only poll without WorkflowSyncState write must hit the stamp-verified readiness cache (#3347).
-    cached_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 12)
-    assert cached_status["report_readiness"] == cold_status["report_readiness"]
-    assert cached_status["event_counts"] == cold_status["event_counts"]
-    assert cached_status["primary_state"] == cold_status["primary_state"]
-    assert cached_status["next_action"] == cold_status["next_action"]
-    # Mutation changes workflow_input_stamp and immediately bypasses stale cached readiness (#3347).
-    await seed_parsed_statement(
-        db,
-        test_user.id,
-        institution="DBS",
-        original_filename="invalidate_cache.pdf",
-        opening_balance=Decimal("100.00"),
-        transactions=_statement_rows(2, date(2026, 2, 1)),
-    )
-    await db.commit()
-    refreshed_status = await _get_readonly_budget(client, db_engine, "/workflow/status", 90)
-    assert refreshed_status["event_counts"]["action_required"] > cached_status["event_counts"]["action_required"]
-
-    await ensure_workflow_events_synced(db, user_id=test_user.id, base_currency="SGD")
-    await db.commit()
-    await _get_readonly_budget(client, db_engine, "/workflow/status", 12)
 
 
 async def _seed_authoritative_statement_result(db: AsyncSession, user_id: UUID, idx: int) -> None:
@@ -175,42 +146,6 @@ async def test_contribution_reads_scale_o1_with_statement_and_valuation_count(db
     stmt_5, val_5, _, _ = await _seed_and_measure(5)
     assert stmt_5 - stmt_1 <= 1, (stmt_1, stmt_5)
     assert val_5 - val_1 <= 1, (val_1, val_5)
-
-
-async def test_readiness_cache_isolates_uncommitted_writes_and_currencies(db: AsyncSession, test_user: User) -> None:
-    clear_readiness_cache()
-    user_id = test_user.id
-    await ensure_workflow_events_synced(db, user_id=user_id, base_currency="SGD")
-    await db.rollback()
-    # Uncommitted ensure_workflow_events_synced rollback must NOT leak db_synced=True or poison cache.
-    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is None
-
-    # Dirty/uncommitted ORM write in session must bypass cache reads and writes.
-    await JournalEntryFactory.create_balanced_async(db, user_id, entry_date=date(2026, 3, 1), memo="Uncommitted")
-    status_dirty = await get_workflow_status(db, user_id=user_id, base_currency="SGD")
-    assert status_dirty.report_readiness.state.value == "blocked"
-    await db.rollback()
-    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is None
-
-    # Syncing SGD must not satisfy a different currency (USD) lookup via WorkflowSyncState.
-    await ensure_workflow_events_synced(db, user_id=user_id, base_currency="SGD")
-    await db.commit()
-    assert await stored_package_readiness(db, user_id=user_id, base_currency="SGD") is not None
-    assert await stored_package_readiness(db, user_id=user_id, base_currency="USD") is None
-    usd = await read_or_compute_package_readiness(db, user_id=user_id, base_currency="USD")
-    assert usd["state"] in {"draft", "blocked", "ready"}
-
-
-def _statement_rows(count: int, first_day: date) -> list[dict]:
-    return [
-        {
-            "description": f"{'Salary' if i % 7 == 0 else 'Merchant'} {i}",
-            "amount": Decimal("1000.00") + i if i % 7 == 0 else Decimal("12.34") + i,
-            "direction": TransactionDirection.IN if i % 7 == 0 else TransactionDirection.OUT,
-            "date": first_day + timedelta(days=i),
-        }
-        for i in range(count)
-    ]
 
 
 @pytest.mark.no_db

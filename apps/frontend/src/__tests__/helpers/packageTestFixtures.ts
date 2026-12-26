@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import React, { type ReactNode } from "react";
 import { expect, vi } from "vitest";
-import type { InvestmentPerformanceReportSchedule, PersonalDataQualityHealthResponse, PortfolioHolding, WorkflowEventListResponse, WorkflowStatusResponse } from "@/lib/types";
+import type { InvestmentPerformanceReportSchedule, PersonalDataQualityHealthResponse, PortfolioHolding } from "@/lib/types";
 import { balanceSheetVector } from "../fixtures/apiVectors";
 import { setTestUrl } from "./nextNavigation";
 import { btn, clk, dis, fAllTxt, fBtn, fLbl, fTid, fTxt, has, lnk, noTxt, see, tid, txt } from "./statementTestFixtures";
@@ -263,7 +263,6 @@ const BS_TRANSIT = () => makeBalanceSheet({
 const BS_COLLAPSE = () => makeBalanceSheet({
   as_of_date: "2026-02-01", total_assets: -500, total_liabilities: 0, total_equity: 0, equation_delta: 0,
   assets: [bsRow("a-root", "Cash", "ASSET", 1000), bsRow("a-child", "Wallet", "ASSET", 100, { parent_id: "a-root" })],
-  opening_balance_warnings: [{ type: "missing_opening_balance", message: "Record opening balances to trust this total." }],
 });
 const BS_CTA = () => ({ ...balanceSheetVector(), cta_adjustment: "142.50", total_assets: "24200.00", total_liabilities: "0.00", total_equity: "15450.75", net_income: "8749.25", equation_delta: "0.00", is_balanced: true, currency: "SGD" });
 export const BS_LINEAGE_ASSETS = () => makeBalanceSheet({
@@ -274,33 +273,6 @@ export const BS_LINEAGE_RESP = {
   account_id: "a-root", account_name: "Cash", account_type: "ASSET", currency: "SGD", as_of_date: "2026-02-01", start_date: null, total: "1000.00",
   lines: [{ journal_line_id: u("8"), journal_entry_id: u("9"), entry_date: "2026-01-15", memo: "Opening deposit", direction: "DEBIT", original_amount: "1000.00", original_currency: "SGD", amount: "1000.00",
     source: { statement_id: u("1"), filename: "january.csv", date: "2026-01-15", direction: "IN", amount: "1000.00", currency: "SGD", text: "PAYROLL" } }],
-};
-
-const mkWfSt = (o: Record<string, unknown> = {}): WorkflowStatusResponse => ({
-  primary_state: "ready", next_action: { type: "open_report", count: 1, href: "/reports/package", label: "Open report", summary: "R" },
-  report_readiness: { state: "ready", blocking_count: 0, href: "/reports/package" }, event_counts: { unread: 0, action_required: 0, blocked: 0 }, active_session: null, ...o,
-}) as WorkflowStatusResponse;
-const mkWfEv = (id: string, sev: string, status: string, title: string, src: string, href: string, imp: string) => ({
-  id, user_id: "u1", session_id: "s1", occurred_at: "2026-06-03T08:00:00Z", family: `${src}.${sev}`, severity: sev, status, title, summary: "S",
-  source_type: src, source_id: id, action_href: href, report_impact: imp, dedupe_key: id, created_at: "2026-06-03T08:00:00Z", updated_at: "2026-06-03T08:00:00Z",
-});
-const WF_SESS = {
-  id: "s1", status: "active", title: "Upload-to-report session", summary: "S", started_at: "2026-06-03T05:00:00Z", last_event_at: "2026-06-03T08:00:00Z",
-  source_count: 4, primary_state: "needs_action", report_readiness: { state: "blocked", blocking_count: 2, href: "/reports/package" }, event_counts: { unread: 3, action_required: 2, blocked: 1 },
-};
-export const WF_ST_ACT = mkWfSt({
-  primary_state: "needs_action", next_action: { type: "open_file", count: 2, href: "/inbox", label: "Open the file", summary: "C" },
-  report_readiness: { state: "blocked", blocking_count: 2, href: "/reports/package" }, event_counts: { unread: 3, action_required: 2, blocked: 1 }, active_session: WF_SESS,
-});
-const WF_ST_EMPTY = mkWfSt({ primary_state: "empty", next_action: { type: "upload", count: 0, href: "/upload", label: "Upload statements", summary: "A" }, report_readiness: { state: "none", blocking_count: 0, href: "/reports/package" } });
-export const WF_EVS: WorkflowEventListResponse = {
-  total: 4, sessions: [WF_SESS as never],
-  items: [
-    mkWfEv("e1", "blocked", "unread", "Payers to confirm", "journal", "/audit?tab=needs-you", "blocked") as never,
-    mkWfEv("e2", "action_required", "unread", "File not in the books", "bank_statement", "/inbox", "blocked") as never,
-    mkWfEv("e3", "success", "read", "Safe entries posted", "journal", "/journal", "ready") as never,
-    mkWfEv("e4", "info", "read", "Statement uploaded", "bank_statement", "/statements/s4", "processing") as never,
-  ],
 };
 
 const CF_LINE_OP = "list_cash_flow_line_events_reports_cash_flow_line_events_get";
@@ -513,97 +485,6 @@ export async function assertCfExportAndPeriod(api: AnyMock & { mockResolvedValue
   expect(screen.getAllByText("No items in this category.")).toHaveLength(3); clk("Period 1Q"); expect(btn("Period 1Q")).toHaveAttribute("aria-pressed", "true");
 }
 
-const WF_HUMANIZE_CASES = [
-  ["Package section invariant failed: opening_balance_missing, cash_balance_input_missing, cash_identity_missing", "Upload a bank statement to verify opening and ending cash balances."],
-  ["Package section invariant failed: opening_balance_missing", "Opening balance awaits bank statement verification."],
-  ["Package section invariant failed: cash_balance_input_missing", "Ending cash balance awaits bank statement verification."],
-  ["Package section invariant failed: cash_identity_missing", "Cash account balance awaits bank statement verification."],
-  ["Package section invariant failed", "Statement balance check needed"], ["Ordinary", "Ordinary"], [undefined, ""], [null, ""],
-] as const;
-const WF_ACTION_LINKS = [
-  ["unknown", "Open workflow", "/inbox"], ["upload", "Upload statements", "/upload"], ["open_file", "Open the file", "/inbox"],
-  ["resolve_blocker", "Resolve blocker", "/audit?tab=needs-you"], ["open_report", "Open report package", "/reports/package"], ["wait", "View processing", "/inbox"],
-] as const;
-export const WF_POLL_CASES = [
-  ["session", () => mkWfSt({ active_session: WF_SESS as never })], ["processing", () => mkWfSt({ primary_state: "processing" })],
-  ["needs_action", () => mkWfSt({ primary_state: "needs_action" })], ["blocked", () => mkWfSt({ primary_state: "blocked" })],
-  ["action_ev", () => mkWfSt({ event_counts: { unread: 0, action_required: 1, blocked: 0 } })], ["blocked_ev", () => mkWfSt({ event_counts: { unread: 0, action_required: 0, blocked: 1 } })],
-] as const;
-export async function assertWfNotifCenter(
-  fSt: ReturnType<typeof vi.fn>, fEv: ReturnType<typeof vi.fn>, upd: ReturnType<typeof vi.fn>, Comp: React.ComponentType,
-  probe: { wrapper: React.ComponentType<{ children: ReactNode }>; expectNothingInvalidated: () => void; expectDeclaredInvalidated: () => void },
-) {
-  await withMount(React.createElement(Comp), async () => {
-    const b = await fBtn(/Workflow events/i); await waitFor(() => expect(b).toHaveTextContent("3")); expect(b).toHaveAccessibleName(/2 actions.*1 blocked/i);
-    fireEvent.click(b); const d = await fDlg("Workflow events"); await fHdg("Upload-to-report session", undefined, d);
-    expect(within(d).getAllByRole("link", { name: "Open Payers to confirm" })[0]).toHaveAttribute("href", "/audit?tab=needs-you");
-    fireEvent.click(within(d).getAllByRole("button", { name: "Mark as read" })[0]); await wfCall(upd, "e1", "read");
-    fireEvent.click(within(d).getAllByRole("button", { name: "Archive" })[1]); await wfCall(upd, "e2", "archived");
-    const attn = lnk(/everything that needs you/i, d); expect(attn).toHaveAttribute("href", "/audit?tab=needs-you");
-    fireEvent.click(attn); await waitFor(() => expect(screen.queryByRole("dialog", { name: "Workflow events" })).not.toBeInTheDocument());
-  });
-  fSt.mockResolvedValue(WF_ST_EMPTY);
-  await withMount(React.createElement(Comp), async () => { await waitFor(() => expect(btn(/Workflow events/i)).not.toHaveTextContent("0")); });
-  fSt.mockResolvedValue(WF_ST_ACT);
-  await withMount(React.createElement(Comp), async () => {
-    await fClk(/Workflow events/i); const d3 = await fDlg("Workflow events");
-    await waitFor(() => expect(within(d3).getAllByRole("button", { name: "Mark as read" }).length).toBeGreaterThan(0));
-    probe.expectNothingInvalidated(); fireEvent.click(within(d3).getAllByRole("button", { name: "Mark as read" })[0]);
-    await waitFor(() => probe.expectDeclaredInvalidated()); clk("Close panel", d3);
-  }, { wrapper: probe.wrapper });
-  fEv.mockRejectedValue(new Error("err")); render(React.createElement(Comp));
-  await fClk(/Workflow events/i); await see("Unable to load workflow events.", await fDlg("Workflow events"));
-}
-export function assertWfInboxAndFeed(
-  Inbox: React.ComponentType<{ events: unknown[]; sessions: unknown[]; onStatusChange?: (id: string, s: string) => void }>,
-  Feed: React.ComponentType<{ status: WorkflowStatusResponse; events: unknown[] }>,
-) {
-  const onCh = vi.fn(), leg = WF_EVS.items.map((e) => ({ ...e, session_id: null }));
-  const ib = render(React.createElement(Inbox, { events: leg, sessions: [], onStatusChange: onCh }));
-  expect(txt("4 events")).toBeInTheDocument(); fireEvent.click(screen.getAllByRole("button", { name: "Mark as read" })[0]); expect(onCh).toHaveBeenCalledWith("e1", "read");
-  ib.rerender(React.createElement(Inbox, { events: leg.filter((e) => e.severity === "action_required"), sessions: [] })); expect(txt("1 event")).toBeInTheDocument();
-  ib.rerender(React.createElement(Inbox, { events: leg.filter((e) => e.severity === "success" || e.severity === "info"), sessions: [] })); expect(txt("2 events")).toBeInTheDocument();
-  ib.rerender(React.createElement(Inbox, { events: [], sessions: [] })); expect(txt(/will appear here/i)).toBeInTheDocument(); ib.unmount();
-
-  const fd = render(React.createElement(Feed, { status: WF_ST_ACT, events: WF_EVS.items }));
-  expect(txt("2 routine events")).toBeInTheDocument(); for (const h of [/audit/i, /journal line id/i]) noTxt(h);
-  fd.rerender(React.createElement(Feed, { status: WF_ST_EMPTY, events: [] })); expect(txt("No action required")).toBeInTheDocument();
-  for (const [tp, lblText, href] of WF_ACTION_LINKS) {
-    fd.rerender(React.createElement(Feed, { status: mkWfSt({ primary_state: tp === "upload" ? "empty" : "needs_action", next_action: { type: tp, count: 0, href, label: "", summary: "" } }), events: [WF_EVS.items[3]] }));
-    expect(lnk(lblText)).toHaveAttribute("href", href);
-  }
-}
-export async function assertWfNoticesHumanize(fSt: ReturnType<typeof vi.fn>, fEv: ReturnType<typeof vi.fn>, upd: ReturnType<typeof vi.fn>, Notices: React.ComponentType, humanize: (s?: string | null) => string) {
-  fSt.mockReturnValueOnce(new Promise<WorkflowStatusResponse>(() => {}));
-  await withMount(React.createElement(Notices), async () => { await waitFor(() => expect(fEv).toHaveBeenCalledTimes(1)); expect(txt("Loading workflow status...")).toBeInTheDocument(); });
-  fSt.mockRejectedValueOnce(new Error("e")); fEv.mockRejectedValueOnce(new Error("e"));
-  await withMount(React.createElement(Notices), async () => { await see("Workflow status is unavailable."); });
-  render(React.createElement(Notices));
-  const d = await fTid("upload-workflow-summary"); expect(d.tagName).toBe("DETAILS"); expect(d).not.toHaveAttribute("open");
-  expect(d.querySelector("summary")).toHaveTextContent("Workflow: Needs Action · 1 blocker · 2 actions · 4 events");
-  fireEvent.click(screen.getAllByRole("button", { name: "Mark as read" })[0]); await wfCall(upd, "e1", "read");
-  for (const [inp, out] of WF_HUMANIZE_CASES) expect(humanize(inp)).toBe(out);
-}
-export async function assertWfPollingAdaptive(
-  fSt: ReturnType<typeof vi.fn>, useHook: () => { result?: unknown }, hasPending: (s?: WorkflowStatusResponse) => boolean,
-  key: readonly unknown[], staleMs: number, pendingMs: number, idleMs: number,
-) {
-  const adv = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-  fSt.mockResolvedValueOnce(mkWfSt({ primary_state: "processing" })).mockResolvedValue(mkWfSt());
-  renderHook(() => useHook()); await waitFor(() => expect(fSt).toHaveBeenCalledTimes(1));
-  await adv(pendingMs); expect(fSt).toHaveBeenCalledTimes(2); await adv(pendingMs); expect(fSt).toHaveBeenCalledTimes(2);
-  await adv(idleMs - pendingMs); expect(fSt).toHaveBeenCalledTimes(3);
-  fSt.mockReset(); fSt.mockResolvedValue(mkWfSt());
-  const { c, w } = qcWrap(), h = renderHook(() => useHook(), w); await waitFor(() => expect(fSt).toHaveBeenCalledTimes(1));
-  const obs = c.getQueryCache().find({ queryKey: key })?.observers[0];
-  expect(obs?.options.refetchOnWindowFocus).toBe(true); expect(obs?.options.staleTime).toBe(staleMs);
-  h.unmount(); renderHook(() => useHook(), w); await adv(100); expect(fSt).toHaveBeenCalledTimes(1);
-  expect([hasPending(undefined), hasPending(mkWfSt()), hasPending({} as WorkflowStatusResponse)]).toEqual([true, false, true]);
-  fSt.mockReset(); fSt.mockResolvedValue({});
-  const v = renderHook(() => useHook()) as unknown as { result: { current: { isError: boolean } } };
-  await waitFor(() => expect(fSt).toHaveBeenCalledTimes(1)); await adv(pendingMs); expect(fSt).toHaveBeenCalledTimes(2); expect(v.result.current.isError).toBe(false);
-}
-
 export async function assertBsVectorAndDate(api: AnyMock & { mockResolvedValue: (v: unknown) => unknown; mock: { calls: unknown[][] } }, Page: React.ComponentType) {
   const vector = balanceSheetVector(); api.mockResolvedValue(vector);
   await withMount(React.createElement(Page), async ({ container }) => {
@@ -648,8 +529,7 @@ export async function assertBsTransitCollapseCta(api: AnyMock, Page: React.Compo
   });
   mockBsApi(api, BS_COLLAPSE());
   await withMount(React.createElement(Page), async () => {
-    await see("Wallet"); clk(/Collapse/i); noTxt("Wallet"); has(["Opening balances not recorded", "✓ Balanced"]);
-    expect(lnk(/set opening balances/i)).toHaveAttribute("href", "/settings?tab=accounts");
+    await see("Wallet"); clk(/Collapse/i); noTxt("Wallet"); has(["✓ Balanced"]);
   });
   mockBsApi(api, BS_CTA()); render(React.createElement(Page)); await see("CTA Adjustment");
   expect(tid("equation-detail-cta")).toHaveTextContent("142.50"); expect(tid("balance-equation-detail").tagName.toLowerCase()).toBe("details");
@@ -715,14 +595,14 @@ export async function assertPkgGateTocLeapScope(api: AnyMock & { mock: { calls: 
   });
   api.mockImplementation(createPackageRouter() as never); setTestUrl("/reports?tab=package&period=1M&end=2024-02-29");
   await withPkg(Page, async () => {
-    await fHdg("Report Readiness");
+    await fHdg("Open points");
     const dated = (e: string) => api.mock.calls.map(([p]) => String(p)).filter((p) => p.includes(`end_date=${e}`));
     expDates(dated("2024-02-29")[0], "2024-02-29", "2024-02-01");
     clk("Previous period"); await waitFor(() => expect(dated("2024-01-31").length).toBeGreaterThan(0)); expDates(dated("2024-01-31")[0], "2024-01-31", "2024-01-01");
     clk("Next period"); clk("Next period"); await waitFor(() => expect(dated("2024-03-31").length).toBeGreaterThan(0)); expDates(dated("2024-03-31")[0], "2024-03-31", "2024-03-01");
     act(() => setTestUrl("/reports?tab=package&end=2026-04-30")); await waitFor(() => expect(dated("2026-04-30")).toHaveLength(1)); expDates(dated("2026-04-30")[0], "2026-04-30", "2025-05-01");
     const toc = screen.getByRole("navigation", { name: "Report package table of contents" });
-    for (const [l, h] of [["Report Readiness", "#package-readiness"], ["Balance Sheet ready", "#package-section-balance_sheet"], ["Traceability Summary", "#package-traceability-detail"]] as const) expect(lnk(l, toc)).toHaveAttribute("href", h);
+    for (const [l, h] of [["Open points", "#package-readiness"], ["Balance Sheet ready", "#package-section-balance_sheet"], ["Traceability Summary", "#package-traceability-detail"]] as const) expect(lnk(l, toc)).toHaveAttribute("href", h);
   });
 }
 export async function assertPkgSnapshotsExports(api: AnyMock, dl: AnyMock & { mockResolvedValue: (v: unknown) => unknown; mockRejectedValueOnce: (e: unknown) => unknown }, track: unknown, eventName: string, Page: React.ComponentType) {
@@ -745,7 +625,7 @@ export async function assertPkgSnapshotsExports(api: AnyMock, dl: AnyMock & { mo
   } finally { restore(); }
 }
 export async function assertPkgHkAbortGuard(api: AnyMock, Page: React.ComponentType) {
-  const sigs: AbortSignal[] = [], res: Array<() => void> = [], hkReady = makeReadiness({ state: "generated", label: "Generated", blocking_count: 0, blockers: [] });
+  const sigs: AbortSignal[] = [], res: Array<() => void> = [], hkReady = makeReadiness({ state: "ready", label: "Ready", blocking_count: 0, blockers: [] });
   api.mockImplementation(((p: string, o?: RequestInit) => {
     if (p.startsWith("/api/reports/package?") && !p.includes("framework_id=")) return Promise.resolve(makePackagePreview());
     if (p === "/api/reports/package/snapshots") return Promise.resolve([defaultSnapshot]);
@@ -755,11 +635,11 @@ export async function assertPkgHkAbortGuard(api: AnyMock, Page: React.ComponentT
   }) as never);
   render(React.createElement(Page)); await pkgFw("US-like"); await waitFor(() => expect(sigs.length).toBeGreaterThan(0));
   await pkgFw("HK-like"); await waitFor(() => expect(sigs.every((s) => s.aborted)).toBe(true));
-  await see("Current package state is generated.");
+  await see("Ready. Nothing is open.");
   expect(txt("HK-like selected for this package.")).toBeInTheDocument(); pkgClosedAudit("personal_hkfrs_like");
   await act(async () => { res.forEach((r) => r()); });
-  expect(txt("Current package state is generated.")).toBeInTheDocument();
-  expect(screen.queryByText("2 blockers must be resolved before package output is trusted.")).not.toBeInTheDocument();
+  expect(txt("Ready. Nothing is open.")).toBeInTheDocument();
+  expect(screen.queryByText("Some figures contradict each other, so do not rely on this package.")).not.toBeInTheDocument();
 }
 export async function assertPkgStandardPreselect(api: AnyMock & { mock: { calls: unknown[][] } }, Page: React.ComponentType) {
   const base = createPackageRouter();
@@ -779,17 +659,19 @@ export async function assertPkgStandardPreselect(api: AnyMock & { mock: { calls:
 export async function assertPkgSectionsAndAudit(api: AnyMock, Page: React.ComponentType) {
   api.mockImplementation(createPackageRouter() as never);
   await withPkg(Page, async () => {
-    expect((await fHdg("Report Readiness")).compareDocumentPosition(hdg("Balance Sheet")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    hasAny(["2 blockers must be resolved before package output is trusted.", "Pending source review", "SGD 100,000", "SGD 22,500", "ACME", "SHOP-RSU", "SGD 12,500", "exclude_restricted_holdings", "Basis of Preparation", "Valuation Basis", "manual_valuation_snapshots", "json, csv", "string", "4 evidence anchors", "Salary"]);
+    expect((await fHdg("Open points")).compareDocumentPosition(hdg("Balance Sheet")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    hasAny(["Some figures contradict each other, so do not rely on this package.", "Pending source review", "SGD 100,000", "SGD 22,500", "ACME", "SHOP-RSU", "SGD 12,500", "exclude_restricted_holdings", "Basis of Preparation", "Valuation Basis", "manual_valuation_snapshots", "json, csv", "string", "4 evidence anchors", "Salary"]);
     expect(txt("Export audit details").closest("details")).toHaveClass("print:hidden");
-    for (const a of ["pending_review", "balance_sheet.total_assets", "static_contract_note", "manual_only_source"]) pkgClosedAudit(a);
-    for (const sum of ["Readiness audit details", "Traceability audit details", "Export audit details"]) {
+    for (const a of ["balance_sheet.total_assets", "manual_only_source"]) pkgClosedAudit(a);
+    // A code of the program is nowhere on the page.
+    expect(screen.queryByText("static_contract_note")).toBeNull();
+    for (const sum of ["Traceability audit details", "Export audit details"]) {
       const d = txt(sum).closest("details"); expect(d).not.toHaveAttribute("open"); clkTxt(sum); expect(d).toHaveAttribute("open");
     }
   });
-  api.mockImplementation(createPackageRouter({ r: makeReadiness({ state: "generated", label: "Generated", blocking_count: 0, blockers: [] }), t: { ...defaultAppendix, status: "pending_review" } }) as never);
+  api.mockImplementation(createPackageRouter({ r: makeReadiness({ state: "ready", label: "Ready", blocking_count: 0, blockers: [] }), t: { ...defaultAppendix, status: "pending_review" } }) as never);
   await withPkg(Page, async () => {
-    await see("Current package state is generated.");
+    await see("Ready. Nothing is open.");
     expect(within(hdg("Traceability Summary").closest("section")!).queryByText("pending_review")).not.toBeInTheDocument();
   });
 }
@@ -841,7 +723,7 @@ export async function assertPkgFrozenVersion2(api: ApiCalls, Page: React.Compone
 export async function assertPkgSharedCacheAndHold(api: ApiCalls, pkgQuery: (a: never) => { queryKey: readonly unknown[] }, readFilters: (p: URLSearchParams) => { startDate: string; endDate: string }, Page: React.ComponentType) {
   api.mockImplementation(createPackageRouter() as never);
   const { w: w1 } = qcWrap(); setTestUrl("/reports");
-  await withMount(React.createElement(Page), async () => { await fLbl("Report readiness cockpit"); await waitFor(() => expect(evReqs(api, "/api/reports/package?")).toHaveLength(1)); await waitFor(() => noTxt("Checking")); }, w1);
+  await withMount(React.createElement(Page), async () => { await fLbl("Report package status"); await waitFor(() => expect(evReqs(api, "/api/reports/package?")).toHaveLength(1)); await waitFor(() => noTxt("Checking")); }, w1);
   setTestUrl("/reports?tab=package");
   await withPkg(Page, async () => { await fBtn(/Generate Snapshot/i); }, "US-like", w1);
   api.mockClear();
@@ -855,7 +737,7 @@ export async function assertPkgSharedCacheAndHold(api: ApiCalls, pkgQuery: (a: n
     expect(await fTxt(/The report below still shows/)).toHaveTextContent("Loading the package for 2024-04-01 to 2025-03-31. The report below still shows 2025-05-20 to 2026-05-20");
     dis(/Generate Snapshot/i); await act(async () => { rel(); }); await waitFor(() => expect(screen.queryByText(/The report below still shows/)).not.toBeInTheDocument());
     api.mockImplementation(((p: string, o?: RequestInit) => (p.startsWith("/api/reports/package?framework_id=personal_hkfrs_like") ? new Promise(() => {}) : s(p, o))) as never);
-    clk("HK-like"); await screen.findByRole("status", { name: "Loading report package" }); expect(screen.queryByRole("heading", { name: "Report Readiness" })).not.toBeInTheDocument();
+    clk("HK-like"); await screen.findByRole("status", { name: "Loading report package" }); expect(screen.queryByRole("heading", { name: "Open points" })).not.toBeInTheDocument();
   }, "US-like", w2);
   api.mockImplementation(s as never); const { c: c3, w: w3 } = qcWrap(); setTestUrl("/reports?tab=package");
   await withPkg(Page, async () => {

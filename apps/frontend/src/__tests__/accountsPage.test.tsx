@@ -38,5 +38,5 @@ describe("AccountsPanel", () => {
     await W(() => E(showToast).toHaveBeenCalledWith("Failed to delete account: Cannot delete account with transactions", "error"));
   });
 
-  it("modals, details, opening-balance nudge", async () => { X.mockAccountsNudgeRoutes(api); R(<AccountsPanel />); await X.runAccountsNudgeFlow(showToast); });
+  it("modals, details, opening balances", async () => { X.mockAccountsNudgeRoutes(api); R(<AccountsPanel />); await X.runAccountsNudgeFlow(showToast); });
 });

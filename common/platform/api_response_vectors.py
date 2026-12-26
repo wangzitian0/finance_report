@@ -124,7 +124,6 @@ def build_balance_sheet_vector() -> dict[str, Any]:
             }
         ],
         portfolio_warnings=[],
-        opening_balance_warnings=[],
         equation_delta=Decimal("0.00"),
         is_balanced=True,
     )

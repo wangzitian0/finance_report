@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
 
-from src.book import CATEGORIES, Category, read_book_rows, read_payers, read_stats, say
+from src.book import CATEGORIES, Category, list_open_points, read_book_rows, read_payers, read_stats, say
 from src.composition import rebuild_books
 from src.deps import Ctx, ReadCtx
 from src.ledger import AccountType
@@ -19,6 +20,7 @@ from src.schemas.book import (
     CategoryListResponse,
     CategoryResponse,
     JudgementRequest,
+    OpenPointListResponse,
     OtherSideResponse,
     PayerListResponse,
     PayerResponse,
@@ -50,6 +52,13 @@ async def list_categories() -> CategoryListResponse:
 async def stats(ctx: ReadCtx) -> BookStatsResponse:
     """How many movements are in the books, and how many of them wait for a category."""
     return BookStatsResponse.model_validate(await read_stats(ctx.db, ctx.user_id), from_attributes=True)
+
+
+@router.get("/open", response_model=OpenPointListResponse)
+async def open_points(ctx: ReadCtx) -> OpenPointListResponse:
+    """What is open in the books, of everything until today."""
+    items = await list_open_points(ctx.db, ctx.user_id, date.today(), await ctx.get_base_currency())
+    return OpenPointListResponse(items=items, total=len(items))
 
 
 @router.get("/payers", response_model=PayerListResponse)

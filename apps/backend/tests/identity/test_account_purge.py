@@ -32,7 +32,7 @@ from src.old_tables import (
     TransferPairLegRole,
     TransferPairReviewState,
 )
-from src.workflow.orm.models import WorkflowSyncState
+from src.old_tables import WorkflowSyncState
 from tests.factories import (
     AccountFactory,
     AtomicTransactionFactory,

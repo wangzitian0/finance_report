@@ -13,7 +13,6 @@ from src.ledger import (
     account_service,
     calculate_account_balance,
     calculate_account_balances,
-    get_opening_balance_readiness,
     suggest_natures_with_model,
 )
 from src.observability import get_logger
@@ -26,7 +25,6 @@ from src.schemas import (
 )
 from src.schemas.account import (
     AccountNatureSuggestionResponse,
-    OpeningBalanceReadinessResponse,
     OpeningBalanceRequest,
 )
 from src.schemas.journal import JournalEntryResponse
@@ -70,20 +68,6 @@ async def post_opening_balances(
         await db.flush()
         await db.refresh(entry, ["lines"])
         return JournalEntryResponse.model_validate(entry)
-
-
-@router.get("/opening-balance-readiness", response_model=OpeningBalanceReadinessResponse)
-async def get_opening_balance_readiness_status(
-    ctx: ReadCtx,
-) -> OpeningBalanceReadinessResponse:
-    """Readiness nudge (#949): is the balance sheet at risk of being incomplete?
-
-    Returns ``needs_opening_balance=True`` when the user has posted activity but no
-    opening-balance entry on or before its earliest date, so the UI can warn before
-    they ship a silently-incomplete balance sheet.
-    """
-    readiness = await get_opening_balance_readiness(ctx.db, ctx.user_id)
-    return OpeningBalanceReadinessResponse.model_validate(readiness)
 
 
 @router.post("/nature-suggestions", response_model=AccountNatureSuggestionResponse)

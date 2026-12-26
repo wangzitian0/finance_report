@@ -11,7 +11,6 @@ from src.routers import (
     reports,
     statements,
     user_settings,
-    workflow,
 )
 
 __all__ = [
@@ -25,5 +24,4 @@ __all__ = [
     "reports",
     "statements",
     "user_settings",
-    "workflow",
 ]

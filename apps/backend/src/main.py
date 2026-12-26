@@ -66,7 +66,6 @@ from src.routers import (
     reports,
     statements,
     user_settings,
-    workflow,
 )
 from src.runtime import (
     ADVISORY_DEPENDENCIES,
@@ -482,6 +481,5 @@ for _router in (
     user_settings.router,
     portfolio.router,
     pricing.router,
-    workflow.router,
 ):
     app.include_router(_router, responses=COMMON_ERROR_RESPONSES)

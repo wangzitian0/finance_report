@@ -397,7 +397,8 @@ BROKER = {**_broker_file(MARCH, _holding("NVDA", "50", "6000.00")), "institution
     [
         (_file([PAY, SHOP]), None),
         (_file([PAY, MISREAD]), "march.pdf leaves SGD 1000.00 open: its rows do not lead to the printed closing."),
-        (_file([PAY, SHOP], opening_balance=None, closing_balance=None), "march.pdf prints no balance."),
+        # A file that prints no balance is not an open point: its own page says so.
+        (_file([PAY, SHOP], opening_balance=None, closing_balance=None), None),
         pytest.param(BROKER, None, marks=pytest.mark.no_ledger_journey(reason="A broker file books no entry")),
     ],
     ids=["adds-up", "does-not-add-up", "prints-no-balance", "broker-only"],
@@ -406,10 +407,10 @@ async def test_the_box_of_the_reports_names_what_a_file_leaves_open(client, uplo
     statement = await upload(payload)
 
     package = await _get(client, "/reports/package?start_date=2026-01-01&end_date=2026-12-31&currency=SGD")
-    items = package["readiness"]["blockers"]
+    points = package["readiness"].get("open_points", [])
 
-    assert [
-        (item["reason"], item["action_href"], item["severity"]) for item in items if item["severity"] == "open"
-    ] == ([(left_open, f"/statements/{statement}", "open")] if left_open else [])
-    # Nothing is asked that only proved an approval.
-    assert not {"cash_balance_input_unproven", "unproven_package_input"} & {item["code"] for item in items}
+    assert [(point["says"], point["href"]) for point in points if point["kind"] == "file"] == (
+        [(left_open, f"/statements/{statement}")] if left_open else []
+    )
+    # What a file leaves open holds no report back.
+    assert package["readiness"]["blockers"] == []

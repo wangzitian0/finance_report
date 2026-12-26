@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import src.routers.chat as chat_router
 from src.advisor import AIAdvisorService
 from src.advisor.extension import service as advisor_service_module
-from src.workflow.extension.events import ensure_workflow_events_synced
 from tests.factories import seed_year_of_journal_entries
 from tests.query_budget import capture_sql
 
@@ -36,9 +35,8 @@ def advisor_warnings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 async def _seed_and_open_home(client, db: AsyncSession, user_id) -> None:
     await seed_year_of_journal_entries(db, user_id, first_day=date.today() - timedelta(days=364), entry_count=1000)
-    assert (await client.get("/workflow/status")).status_code == 200
-    await ensure_workflow_events_synced(db, user_id=user_id, base_currency="SGD")
     await db.commit()
+    assert (await client.get("/book/open")).status_code == 200
 
 
 async def test_advisor_context_6_sql_budgets_at_year_scale(
@@ -53,7 +51,7 @@ async def test_advisor_context_6_sql_budgets_at_year_scale(
     assert (
         response.status_code == 200
         and structured
-        and {i["confidence_tier"] for i in structured} >= {"blocked", "stale"}
+        and {i["confidence_tier"] for i in structured} >= {"review_required", "stale"}
         and len(sugg_stmts) < SQL_BUDGET
     )
 
@@ -76,7 +74,7 @@ async def test_advisor_context_6_sql_budgets_at_year_scale(
     )
     assert (
         context["monthly_income"] != "SGD 0.00"
-        and "[blocked]" in context["advisor_suggestions"]
+        and "[review_required]" in context["advisor_suggestions"]
         and "[stale]" in context["advisor_suggestions"]
         and len(ctx_stmts) < SQL_BUDGET
     )

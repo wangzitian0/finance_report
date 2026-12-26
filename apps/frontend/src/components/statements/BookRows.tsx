@@ -127,7 +127,7 @@ export function PayersToConfirm() {
   const { data } = useApiQuery(PAYERS_TO_CONFIRM_QUERY_KEY, "list_payers_book_payers_get", PAYERS_TO_CONFIRM_REQUEST);
   if (!data?.items.length) return null;
   return (
-    <section aria-label="What was this money?" className="card overflow-hidden">
+    <section id="payers" aria-label="What was this money?" className="card overflow-hidden">
       <div className="card-header">
         <h2 className="text-sm font-semibold">What was this money?</h2>
         <p className="text-xs text-muted">

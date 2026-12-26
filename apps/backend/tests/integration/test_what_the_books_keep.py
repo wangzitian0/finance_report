@@ -114,8 +114,6 @@ async def test_an_opening_balance_by_hand_is_in_the_balance_sheet_and_the_cash_f
         )
         assert Decimal(summary["net_cash_flow"]) == 0
         assert Decimal(flow["cash_bridge"].get("opening_stock_adjustment", "0")) == Decimal(stock)
-    readiness = await _get(client, "/accounts/opening-balance-readiness")
-    assert (readiness["has_opening_entry"], readiness["needs_opening_balance"]) == (True, False)
 
 
 async def _upload_bank(client: AsyncClient, account: str) -> str:

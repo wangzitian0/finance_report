@@ -43,9 +43,9 @@ user_cases:
   level: edge
   domain: extraction
 - id: UC-11
-  title: "Upload-to-Report Workflow Status & Event Tracking"
+  title: "The State of Each File and What Is Open"
   level: edge
-  domain: workflow
+  domain: book
 - id: UC-12
   title: "Physical Receipt & Screenshot Mobile Capture"
   level: edge

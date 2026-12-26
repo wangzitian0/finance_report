@@ -53,7 +53,6 @@ from src.reporting import (
     PersonalReportPackageTraceabilityResponse,
     PersonalReportPackageTraceabilitySummaryResponse,
     PersonalReportPackageTraceManifestEntry,
-    QualityActionItem as QualityActionItem,
     QualityGrade as QualityGrade,
     ReportLine,
     ReportLineId,
@@ -149,7 +148,6 @@ class NetWorthAllocationResponse(BaseModel):
     total_liabilities: Decimal
     net_worth: Decimal
     rows: list[NetWorthAllocationRow]
-    opening_balance_warnings: list[dict[str, str]] = default_list()
     portfolio_warnings: list[dict[str, str]] = default_list()
     excluded_holdings: list[ExcludedHoldingRow] = default_list()
 
@@ -267,7 +265,6 @@ __all__ = [
     "PersonalReportPackageTraceabilityResponse",
     "PersonalReportPackageTraceabilitySummaryResponse",
     "PersonalReportingFrameworkId",
-    "QualityActionItem",
     "QualityGrade",
     "ReportCoverageResponse",
     "ReportLine",

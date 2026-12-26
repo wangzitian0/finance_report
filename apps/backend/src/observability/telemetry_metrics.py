@@ -70,8 +70,6 @@ _HISTOGRAM_UNITS: dict[str, str] = {
 }
 
 CORE_LOOP_DEGRADED_STAGES = (
-    "advisor_report_readiness",
-    "advisor_workflow_status",
     "advisor_market_data_status",
     "advisor_portfolio_summary",
     "chat_suggestions",

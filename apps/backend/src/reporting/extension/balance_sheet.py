@@ -339,26 +339,6 @@ async def generate_balance_sheet(
     )
     aggregate_provenance = _combine_provenance([line.get("provenance") for line in (*assets, *liabilities, *equity)])
 
-    opening_balance_warnings: list[FxWarning] = []
-    if include_trust_signals:
-        from src.ledger import get_opening_balance_readiness
-
-        readiness = await get_opening_balance_readiness(db, user_id)
-        if readiness.get("needs_opening_balance"):
-            earliest = readiness.get("earliest_activity_date")
-            warning: FxWarning = {
-                "type": "missing_opening_balance",
-                "as_of_date": as_of_date.isoformat(),
-                "message": (
-                    "Activity is recorded without an opening balance, so account totals "
-                    "reflect only period movement, not the starting position. Record "
-                    "opening balances to trust this total."
-                ),
-            }
-            if earliest is not None:
-                warning["earliest_activity_date"] = earliest.isoformat()
-            opening_balance_warnings.append(warning)
-
     return {
         "as_of_date": as_of_date,
         "currency": target_currency,
@@ -375,7 +355,6 @@ async def generate_balance_sheet(
         "cta_adjustment": totals.cta_adjustment,
         "fx_warnings": fx_warnings,
         "portfolio_warnings": portfolio_warnings,
-        "opening_balance_warnings": opening_balance_warnings,
         "excluded_holdings": _excluded_holdings(excluded_valuation_lines),
         "equation_delta": totals.equation_delta,
         "is_balanced": totals.is_balanced,

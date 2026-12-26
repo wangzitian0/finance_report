@@ -373,7 +373,7 @@ export default function GuidedEvidenceForm({ initialSourceClass }: { initialSour
 
         {submitted && blockers.length > 0 && (
           <div className="alert-error" role="alert" data-testid="evidence-readiness-blocker">
-            Resolve the highlighted fields before saving. Missing a valuation basis or as-of date blocks report readiness.
+            Fill in the highlighted fields before saving. A value needs its date and how it was worked out.
           </div>
         )}
 

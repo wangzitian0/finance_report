@@ -241,7 +241,7 @@ async def test_one_answer_about_a_payer_settles_all_of_its_rows(client: AsyncCli
 
 
 async def test_the_report_package_is_made_from_the_book(client: AsyncClient, db, asked: list[str]) -> None:
-    """The package says which money nobody knows, and is ready once a person has said it."""
+    """The package lists which money nobody knows without being held back, and drops it once a person has said it."""
     dates = "start_date=2026-01-01&end_date=2026-02-28&as_of_date=2026-02-28"
     for name in ("january", "february"):
         await _upload(client, f"{name}.csv", FILES[name][1], "DBS")
@@ -250,14 +250,14 @@ async def test_the_report_package_is_made_from_the_book(client: AsyncClient, db,
     assert confirmed.status_code == 200, confirmed.text
 
     package = await _get(client, f"/reports/package?{dates}")
-    [asks] = package["readiness"]["blockers"]
-    assert (asks["code"], asks["count"]) == ("transactions_to_confirm", 1)
-    assert "XK 4471 (40.00 SGD)" in asks["reason"]
+    assert (package["readiness"]["state"], package["readiness"]["blockers"]) == ("ready", [])
+    [asks] = package["readiness"]["open_points"]
+    assert (asks["kind"], asks["says"]) == ("payer", "XK 4471: SGD 40.00 paid, and no file says what for.")
 
     said = await client.put("/book/judgements", json={"about": "out XK", "category": "UTILITIES"})
     assert said.status_code == 204, said.text
     package = await _get(client, f"/reports/package?{dates}")
-    assert (package["readiness"]["state"], package["readiness"]["blockers"]) == ("ready", [])
+    assert (package["readiness"]["state"], package["readiness"].get("open_points", [])) == ("ready", [])
     assert Decimal(package["sections"]["income_statement"]["net_income"]) == Decimal("310.00")
 
 

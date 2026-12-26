@@ -13,7 +13,7 @@ describe("Honest empty-ledger indicators (#2955, #3254)", () => {
       />,
     );
     expect(screen.getByText(/Grade C · Attention Needed/i)).toBeInTheDocument();
-    expect(screen.getByText(/Upload statements or fix discrepancies/i)).toBeInTheDocument();
+    expect(screen.getByText(/Some checks did not pass/i)).toBeInTheDocument();
     expect(screen.queryByText(/All book checks verified/i)).toBeNull();
   });
 });

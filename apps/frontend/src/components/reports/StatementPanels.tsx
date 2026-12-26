@@ -10,7 +10,6 @@ import { AccountLineageDrawer, ExcludedHoldingsNote, type AccountLineageTarget }
 import {
   ExportCsvButton,
   FxWarningBanner,
-  OpeningBalanceWarningBanner,
   ReportPageShell,
   ReportToolbar,
 } from "@/components/reports/ReportShell";
@@ -230,7 +229,6 @@ export function BalanceSheetPanel({ filters }: { filters: ReportFilters }) {
       select: (data) => ({
         ...data,
         fx_warnings: normalizeFxWarningRows(data.fx_warnings),
-        opening_balance_warnings: normalizeFxWarningRows(data.opening_balance_warnings),
       }),
     },
   );
@@ -415,7 +413,6 @@ export function BalanceSheetPanel({ filters }: { filters: ReportFilters }) {
       }
     >
       <FxWarningBanner warnings={report?.fx_warnings} />
-      <OpeningBalanceWarningBanner warnings={report?.opening_balance_warnings} />
 
       {report && report.is_balanced === false && (
         <div

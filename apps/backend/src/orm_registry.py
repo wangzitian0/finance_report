@@ -37,7 +37,6 @@ import src.platform
 import src.portfolio
 import src.pricing
 import src.reporting
-import src.workflow
 
 for _pkg in (
     src.platform,
@@ -50,7 +49,6 @@ for _pkg in (
     src.portfolio,
     src.reporting,
     src.advisor,
-    src.workflow,
 ):
     _pkg.register_orm()
 

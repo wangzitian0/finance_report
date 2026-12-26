@@ -14,7 +14,6 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.book import read_stats
 from src.advisor.base.guardrails import redact_sensitive
 from src.extraction import list_user_statement_summaries
 from src.llm import AgentRunContext, AgentTool
@@ -220,17 +219,6 @@ async def get_statements_overview(
     return _serialize_tool_payload({"statements": items})
 
 
-async def get_category_status(ctx: AgentRunContext[AdvisorToolDeps]) -> str:
-    """Read how many movements are in the books, and how many of them have no category yet."""
-    deps = ctx.deps
-    try:
-        async with _open_read_db(deps) as db:
-            stats = await read_stats(db, deps.user_id)
-    except (ValueError, DomainError) as exc:
-        return _serialize_tool_payload({"error": str(exc)})
-    return _serialize_tool_payload(stats)
-
-
 def build_advisor_tools() -> tuple[AgentTool[AdvisorToolDeps], ...]:
     """Return the read-only PydanticAI tool suite for AIAdvisorService."""
     return (
@@ -239,7 +227,6 @@ def build_advisor_tools() -> tuple[AgentTool[AdvisorToolDeps], ...]:
         AgentTool(get_cash_flow),
         AgentTool(get_portfolio_holdings),
         AgentTool(get_statements_overview),
-        AgentTool(get_category_status),
     )
 
 
@@ -250,6 +237,5 @@ __all__ = [
     "get_cash_flow",
     "get_income_statement",
     "get_portfolio_holdings",
-    "get_category_status",
     "get_statements_overview",
 ]

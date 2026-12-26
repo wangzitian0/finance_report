@@ -231,7 +231,7 @@ async def _seed_unclassified_ledger(db: AsyncSession, user_id: UUID) -> None:
 async def test_the_same_ledger_is_written_as_version_3_with_the_same_statements(
     client, db: AsyncSession, test_user
 ) -> None:
-    """Without the matrix every amount stays on the line main put it on, and every blocker stays."""
+    """Without the matrix every amount stays on the line main put it on, and what was open is listed."""
     await _seed_unclassified_ledger(db, test_user.id)
     before = _frozen("blocked_hk")["report_data"]
 
@@ -243,17 +243,16 @@ async def test_the_same_ledger_is_written_as_version_3_with_the_same_statements(
     for section in ("balance_sheet", "income_statement", "cash_flow"):
         now, then = document["sections"][section], before["sections"][section]
         # The cash-flow events name the accounts and entries of this run, so only the totals compare.
-        keys = ("summary",) if section == "cash_flow" else tuple(then)
+        # The warning about opening balances is gone from what is written now; a stored document keeps it.
+        keys = ("summary",) if section == "cash_flow" else tuple(k for k in then if k != "opening_balance_warnings")
         assert {key: now[key] for key in keys} == {key: then[key] for key in keys}, section
-    blockers = {blocker["code"]: blocker["count"] for blocker in document["readiness"]["blockers"]}
-    was = {blocker["code"]: blocker["count"] for blocker in before["readiness"]["blockers"]}
-    # A holding without an asset type was a policy gap. It now has its own blocker, which names it.
-    assert blockers.pop("position_asset_type_missing") == was.pop("unsupported_policy_domain") == 1
-    # An entry without a decision is an input like any other now.
-    assert was.pop("unproven_package_input") == 18
-    assert blockers == was
-    [named] = [b for b in document["readiness"]["blockers"] if b["code"] == "position_asset_type_missing"]
-    assert "UNTYPED" in named["reason"] and named["reason"].count("TYPED") == 1, named["reason"]
+    # What held the package back then is missing information, not a contradiction: it is listed, and nothing blocks.
+    readiness = document["readiness"]
+    assert (readiness["state"], readiness["blockers"]) == ("ready", [])
+    assert [point["says"] for point in readiness["open_points"]] == [
+        *(f"Say what kind of account {name} is." for name in ("Broker", "Car loan", "Checking", "Meals")),
+        "No file says what kind of asset UNTYPED is.",
+    ]
     note = next(n for n in document["sections"]["notes"]["notes"] if n["note_id"] == "holding-asset-type-unknown")
     assert "UNTYPED" in note["disclosure"]
 

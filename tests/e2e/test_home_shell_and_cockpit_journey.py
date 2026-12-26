@@ -20,7 +20,7 @@ async def test_everyday_user_shell(authenticated_page: Page) -> None:
     for target in ("Chat", "Audit", "More"):
         assert await nav.get_by_role("link", name=target, exact=True).is_visible(), f"sidebar target missing: {target}"
     assert await nav.get_by_role("button", name="Add").is_visible()
-    await page.get_by_role("button", name="Workflow events").wait_for()
+    await page.get_by_test_id("open-points-bell").wait_for()
     assert await nav.get_by_role("link", name="Journal").count() == 0
 
 

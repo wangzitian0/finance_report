@@ -11,7 +11,7 @@ import { useApiQuery } from "@/hooks/useApiQuery";
 import { ApiError, apiOperation } from "@/lib/api";
 import { apiOperationAllPages } from "@/lib/apiPages";
 import { formatCurrencyLocale } from "@/lib/audit/money";
-import { ATTENTION_RETURN_HREF, ATTENTION_RETURN_LABEL, isAttentionOrigin } from "@/lib/workflow/attentionNavigation";
+import { ATTENTION_RETURN_HREF, ATTENTION_RETURN_LABEL, isAttentionOrigin } from "@/lib/attentionNavigation";
 import { BankStatement, StatementRunHints, StatementRunKind, normalizeBankStatement } from "@/lib/types";
 import { PARSING_POLL_MS, currencyCodeOrDash } from "@/lib/statusLabels";
 import { formatPeriod } from "@/lib/date";

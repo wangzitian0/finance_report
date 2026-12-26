@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from src.book import Category
+from src.book import Category, OpenPoint
 
 
 class CategoryResponse(BaseModel):
@@ -79,3 +79,8 @@ class JudgementRequest(BaseModel):
 class BookStatsResponse(BaseModel):
     movements: int
     to_confirm: int
+
+
+class OpenPointListResponse(BaseModel):
+    items: list[OpenPoint] = Field(description="Files first, then payers, accounts and holdings.")
+    total: int

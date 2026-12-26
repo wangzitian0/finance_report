@@ -22,19 +22,6 @@ _NATURE_BY_CATEGORY: Mapping[str, AccountNature] = MappingProxyType(
 )
 
 
-#: The categories that place a line on their own, for each account type that a category can place.
-PLACING_CATEGORIES: Mapping[AccountType, frozenset[str]] = MappingProxyType(
-    {
-        account_type: frozenset(
-            category
-            for category, nature in _NATURE_BY_CATEGORY.items()
-            if ACCOUNT_TYPE_BY_NATURE[nature] is account_type
-        )
-        for account_type in _PROFIT_AND_LOSS
-    }
-)
-
-
 def category_nature(category: str | None, account_type: AccountType) -> AccountNature | None:
     """The nature of a line of ``category`` on an account of ``account_type``.
 
@@ -45,4 +32,4 @@ def category_nature(category: str | None, account_type: AccountType) -> AccountN
     return nature if nature is not None and ACCOUNT_TYPE_BY_NATURE[nature] is account_type else None
 
 
-__all__ = ["PLACING_CATEGORIES", "category_nature"]
+__all__ = ["category_nature"]

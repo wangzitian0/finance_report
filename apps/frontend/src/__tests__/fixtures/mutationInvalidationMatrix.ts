@@ -26,14 +26,6 @@ export const MUTATION_INVALIDATION_MATRIX: readonly MutationInvalidationRule[] =
         "embedding page owns which of its queries a price update refreshes.",
     },
     {
-      flow: "workflow.event-lifecycle",
-      file: "hooks/useWorkflowStatus.ts",
-      invalidates: [
-        ["workflow", "status"],
-        ["workflow", "events"],
-      ],
-    },
-    {
       flow: "assets.guided-evidence-create",
       file: "components/pricing/GuidedEvidenceForm.tsx",
       invalidates: [["valuation-snapshots"]],

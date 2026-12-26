@@ -377,7 +377,6 @@ async def assemble_framework_balance_sheet(
         "cta_adjustment": totals.cta_adjustment,
         "fx_warnings": raw_bs.get("fx_warnings", []),
         "portfolio_warnings": raw_bs.get("portfolio_warnings", []),
-        "opening_balance_warnings": raw_bs.get("opening_balance_warnings", []),
         # The classes that the scope leaves out; the package notes name each one (#2645).
         "excluded_holdings": raw_bs["excluded_holdings"],
         "equation_delta": totals.equation_delta,

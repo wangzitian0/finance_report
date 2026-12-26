@@ -8,7 +8,6 @@ import type {
   NetWorthTimeSeriesResponse,
   PortfolioHolding,
   BookStatsResponse,
-  WorkflowStatusResponse,
 } from "@/lib/types";
 import type { ReportFilters } from "@/hooks/useReportFilters";
 import { btn, clk as clkBtn, lnk, noTxt } from "./statementTestFixtures";
@@ -16,7 +15,7 @@ import { btn, clk as clkBtn, lnk, noTxt } from "./statementTestFixtures";
 export { btn, lnk, noTxt };
 export { clkBtn };
 type ApiMockFn = Mock;
-export type { InvestmentPerformanceReportSchedule, NetWorthTimeSeriesResponse, PortfolioHolding, ReportFilters, WorkflowStatusResponse };
+export type { InvestmentPerformanceReportSchedule, NetWorthTimeSeriesResponse, PortfolioHolding, ReportFilters };
 
 export const makeFetchMock = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   vi.fn().mockResolvedValue({
@@ -138,7 +137,7 @@ export const OPS = {
   BS: "balance_sheet_reports_balance_sheet_get", IS: "income_statement_reports_income_statement_get", CF: "cash_flow_reports_cash_flow_get",
   LIN: "account_lineage_reports_account_lineage_get", NW_TS: "net_worth_timeseries_reports_net_worth_timeseries_get", COV: "report_coverage_reports_coverage_get",
   CURR: "get_available_currencies_reports_currencies_get", BASE_CURR: "get_base_currency_users_me_settings_base_currency_get",
-  PUT_BASE_CURR: "update_base_currency_users_me_settings_base_currency_put", WF: "get_workflow_status_endpoint_workflow_status_get",
+  PUT_BASE_CURR: "update_base_currency_users_me_settings_base_currency_put",
   STMT_LIST: "list_statements_statements_get",
   BOOK_STATS: "stats_book_stats_get",
   SUG: "suggestions_chat_suggestions_get",
@@ -174,7 +173,7 @@ const OTEL_ERR_CASES: Array<[string, unknown, string?]> = [
 ];
 export const listOfAccounts = (items: Account[]) => ({ items, total: items.length });
 export const mockAccountsStd = (api: ApiMockFn, extra: Record<string, unknown> = {}) =>
-  mockApiMap(api, { get_opening_balance_readiness_status_accounts_opening_balance_readiness_get: { needs_opening_balance: false }, [OPS.ACC_LIST]: listOfAccounts([makeAccount({ id: "a1", name: "Cash" })]), [OPS.ACC_DEL]: undefined, ...extra });
+  mockApiMap(api, { [OPS.ACC_LIST]: listOfAccounts([makeAccount({ id: "a1", name: "Cash" })]), [OPS.ACC_DEL]: undefined, ...extra });
 export const OPENING_SUGGEST_CASES = [["2024-03-01", "2024-02-29"], ["2026-01-01", "2025-12-31"]] as const;
 export const OPENING_VALIDATION_CASES = [
   ["2026-03-01", "2026-03-01", "100.00", "Opening balances must be dated before the first report period starts."],
@@ -233,7 +232,6 @@ export function checkChatTable(container: HTMLElement) {
 export function mockAccountsNudgeRoutes(api: ApiMockFn) {
   let calls = 0;
   mockAccountsStd(api, {
-    get_opening_balance_readiness_status_accounts_opening_balance_readiness_get: { needs_opening_balance: true, earliest_activity_date: "2026-01-15" },
     [OPS.ACC_LIST]: () => {
       const items = [makeAccount({ id: "a1", name: "Cash", code: "1000", description: "Operating cash" })];
       if (++calls > 1) items.push(makeAccount({ id: "a2", name: "Savings", balance: "5000" }));
@@ -317,9 +315,8 @@ export async function runAccountsDeleteFlow(api: ApiMockFn, showToast: ReturnTyp
   await waitFor(() => probe.expectDeclaredInvalidated());
 }
 export async function runAccountsNudgeFlow(showToast: ReturnType<typeof vi.fn>) {
-  const nudge = await screen.findByText(/Your balance sheet may be incomplete/);
-  hasTxts(/since 2026-01-15/);
-  fireEvent.click(within(nudge.closest('[role="status"]') as HTMLElement).getByRole("button", { name: /Set opening balances/i }));
+  await screen.findByText("Cash");
+  clkBtn("Set opening balances");
   hasTxts("Opening Balance Modal");
   clkTxt("Mock Record Balances");
   expect(showToast).toHaveBeenCalledWith("Opening balances recorded", "success");
@@ -509,7 +506,10 @@ export async function runHomeCoverageBounds(api: ApiMockFn, renderHome: () => { 
   const v1 = renderHome(), bal = await screen.findByTestId("cockpit-card-balance-sheet");
   await waitFor(() => expect(within(bal).getByText("Change in period").nextElementSibling).toHaveTextContent("+SGD 1,500"));
   expect(within(bal).getByTestId("change-in-period-basis")).toHaveTextContent("Jul 1, 2026, when your cash opening balances are complete.");
-  checkCoveragePeriodNote("Jul 1, 2026 – Oct 22, 2026", true); chkLnk("Add an opening balance", "/settings?tab=accounts");
+  checkCoveragePeriodNote("Jul 1, 2026 – Oct 22, 2026", true);
+  // The note says where the records start and asks for nothing: a file prints its opening balance.
+  expect(screen.getByTestId("report-coverage-note")).toHaveTextContent(/^Starts .*, where the records of .* begin\.$/);
+  expect(screen.queryByRole("link", { name: "Add an opening balance" })).toBeNull();
   expect(bsDates()).toEqual(["2026-07-01", "2026-10-22"]); v1.unmount();
   api.mockClear(); setUrl("/?period=All&end=2026-10-22"); renderHome();
   await waitFor(() => checkCoveragePeriodNote("Jul 1, 2026 – Oct 22, 2026", true));

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import copy
 import json
 import typing
@@ -25,7 +24,6 @@ from src.reporting.extension.package_document import (
     PackageAssembler,
     _section_invariant_blockers,
     _valuation_section_contribution,
-    current_package_readiness,
 )
 from src.reporting.extension.report_traceability import (
     build_personal_report_package_traceability_payload as real_build_traceability,
@@ -86,7 +84,7 @@ def test_the_sections_of_a_package_that_disagree_block_it() -> None:
             restricted_fair_value_total_excludes=["Employer RSU (HKD 1,000.00)"],
         ),
     )
-    blockers = lambda c=(): _section_invariant_blockers(
+    blockers = lambda: _section_invariant_blockers(
         sections,
         cumulative_net_income=Decimal("25.00"),
         period_net_income=Decimal("25.00"),
@@ -94,72 +92,35 @@ def test_the_sections_of_a_package_that_disagree_block_it() -> None:
         end_date=p_end,
         as_of_date=p_end,
         currency="SGD",
-        contributions=c,
-        cash_inputs=PackageCashInputs.missing(),
     )
-    found = blockers((object(),))
-    assert {b.code for b in found} == {
+    assert {b.code for b in blockers()} == {
         "balance_sheet_equation_failed",
         "cash_flow_bridge_failed",
         "cash_flow_rollforward_failed",
-        "section_currency_mismatch",
-        "statement_net_income_mismatch",
-        "cash_balance_input_missing",
-        "restricted_holding_fx_unavailable",
-    }
-    assert "cash_balance_input_missing" not in {b.code for b in blockers()}
-
-    sections.balance_sheet.opening_balance_warnings, sections.balance_sheet.portfolio_warnings = [{}], [{}]
-    sections.investment_performance.data_freshness.stale, sections.investment_performance.as_of_date = True, p_start
-    assert {
-        "investment_market_data_stale",
-        "opening_balance_missing",
-        "portfolio_value_incomplete",
         "section_period_mismatch",
-    } <= {b.code for b in blockers()}
+        "statement_net_income_mismatch",
+    }
+
+    # Once the figures agree, what is missing or unsure blocks nothing: it is in the list of open points.
+    sections.balance_sheet.is_balanced, sections.balance_sheet.equation_delta = True, Decimal("0.00")
+    sections.income_statement.net_income = Decimal("25.00")
+    sections.cash_flow.cash_bridge.reconciles = True
+    sections.cash_flow.summary.ending_cash = Decimal("15.00")
+    sections.annualized_income_long_term.income.currency = "SGD"
+    sections.annualized_income_long_term.restricted_fair_value_total_currency = "SGD"
     sections.cash_flow.proof_state, sections.cash_flow.proof_reasons = (
         "unproven",
         ["cash_event_classification_ambiguous"],
     )
-    assert "cash_event_classification_ambiguous" not in {b.code for b in blockers()}
-    assert "cash_event_classification_ambiguous" in {b.code for b in blockers((object(),))}
-    sections.cash_flow.proof_reasons = ["opening_coverage_starts_after_period"]
-    assert next(b for b in blockers((object(),)) if b.code == "opening_coverage_starts_after_period").reason.startswith(
-        "Your statements start after the first day of this period."
-    )
+    sections.balance_sheet.portfolio_warnings = [{}]
+    sections.investment_performance.data_freshness.stale = True
+    assert blockers() == []
 
-    sections.cash_flow.cash_bridge.opening_gap_months = ["2026-02", "2026-03"]
-    gap_blocker = next(b for b in blockers() if b.code == "statement_continuity_gap")
-    assert (gap_blocker.count, gap_blocker.action_href) == (2, "/upload?month=2026-02")
+    sections.investment_performance.as_of_date = p_start
+    assert [b.code for b in blockers()] == ["section_period_mismatch"]
 
 
-def test_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
-    from src.reporting.extension import cash_flow as cash_flow_module
-    from src.reporting.extension.cash_flow import (
-        CASH_FLOW_PROOF_REASON_TEXT,
-        CASH_FLOW_UNPROVEN_FALLBACK_TEXT,
-        cash_flow_proof_reason_text,
-    )
-
-    emitted = {
-        n.args[0].value
-        for n in ast.walk(ast.parse(Path(cash_flow_module.__file__).read_text(encoding="utf-8")))
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and n.func.attr == "add"
-        and isinstance(n.func.value, ast.Name)
-        and n.func.value.id == "proof_reasons"
-        and n.args
-        and isinstance(n.args[0], ast.Constant)
-    }
-    assert len(emitted) >= 4 and emitted == set(CASH_FLOW_PROOF_REASON_TEXT)
-    texts = [cash_flow_proof_reason_text(c) for c in sorted(emitted)]
-    assert (
-        CASH_FLOW_UNPROVEN_FALLBACK_TEXT not in texts
-        and len(set(texts)) == len(texts)
-        and cash_flow_proof_reason_text("unknown_reason") == CASH_FLOW_UNPROVEN_FALLBACK_TEXT
-    )
-
+def test_reporting_2466_1_cash_inputs_and_contributions() -> None:
     missing = PackageCashInputs.missing()
     assert (
         not missing.is_complete
@@ -311,10 +272,6 @@ async def test_package_doc_13_and_2623_1(db, test_user, monkeypatch) -> None:
         base_currency="SGD",
     )
     await db.flush()
-    assert (
-        await current_package_readiness(db, user_id=test_user.id, as_of_date=date(2026, 7, 31), base_currency="SGD")
-    ).package_id == "personal-financial-report-package"
-
     trace_calls = bs_calls = 0
 
     async def count_trace(**kw):
