@@ -37,12 +37,8 @@ it("statusLabels (#1609 #1868 S5 #2728)", () => {
     expect(humanizeIdentifier(v)).toBe(e);
   for (const [s, v] of [
     ["ready", "success"],
-    ["generated", "success"],
     ["blocked", "error"],
-    ["stale", "error"],
-    ["processing", "warning"],
     ["draft", "muted"],
-    ["none", "info"],
   ] as const)
     expect(readinessVariant(s)).toBe(v);
   expect([

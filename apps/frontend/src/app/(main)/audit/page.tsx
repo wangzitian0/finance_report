@@ -6,29 +6,25 @@ import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 
 import {
-  ActionChecklist,
   InvariantChecksGrid,
-  NeedsConfirmationQueue,
+  OpenPointsSection,
   TemporalTimelineGrid,
   TrustScoreHero,
 } from "@/components/audit/AuditPanels";
 import { auditHubItems } from "@/components/navigation";
+import { openPointsTitle } from "@/components/OpenPoints";
 import { PayersToConfirm } from "@/components/statements/BookRows";
 import { LoadingState, PageHeader } from "@/components/ui";
-import { useApiQuery } from "@/hooks/useApiQuery";
-import { useAttentionQueue } from "@/hooks/useAttentionQueue";
 import { useDataQualityHealth } from "@/hooks/useDataQualityHealth";
-import { isWorkflowStatusResponse, useWorkflowStatusQuery } from "@/hooks/useWorkflowStatus";
-import { BOOK_STATS_QUERY_KEY, SHARED_STALE_MS } from "@/lib/sharedQueries";
-import { countLabel } from "@/lib/statusLabels";
+import { useOpenPoints } from "@/hooks/useOpenPoints";
 
 /**
  * `/audit`: three tabs, selected by `?tab=` (#2621 LE, #2646).
- *  - `needs-you`: the payers to confirm and the Needs Confirmation queue.
+ *  - `needs-you`: the list of open points, and the payers to confirm below it.
  *  - `health`: the trust score, the invariant checks and the 12-month timeline.
  *  - `books`: links to Journal and Statements.
- * With no valid `tab`, the page opens on `needs-you` when an item needs the user, and on `health`
- * when the queue is empty.
+ * With no valid `tab`, the page opens on `needs-you` when a point is open, and on `health` when
+ * nothing is.
  */
 const AUDIT_TABS = [
   { id: "needs-you", label: "Needs you" },
@@ -49,14 +45,14 @@ function isAuditTab(value: string | null | undefined): value is AuditTab {
 export default function AuditPage() {
   const searchParams = useSearchParams();
   const tabParam = searchParams?.get("tab");
-  const queue = useAttentionQueue();
+  const open = useOpenPoints();
 
-  // The badge counts the confidence queue, as the Home banner does: both read `useAttentionQueue`.
-  const needsYouCount = queue.items?.length ?? 0;
-  const countsSettled = queue.items !== null;
-  // A failed source opens `needs-you`: its error and its retry show there.
+  // The badge is the number of open points, as on Home and on the bell.
+  const needsYouCount = open.data?.total ?? 0;
+  const countsSettled = open.data !== undefined;
+  // A failed read opens `needs-you`: its error and its retry show there.
   const settledDefault: AuditTab | null =
-    !countsSettled ? null : needsYouCount > 0 || queue.failed ? "needs-you" : "health";
+    open.isPending ? null : needsYouCount > 0 || open.isError ? "needs-you" : "health";
   // The first settled default stays: a later count change or a retry of a failed source does not move the tab.
   const [defaultTab, setDefaultTab] = useState<AuditTab | null>(null);
   if (defaultTab === null && settledDefault !== null) setDefaultTab(settledDefault);
@@ -94,8 +90,8 @@ export default function AuditPage() {
         {activeTab === null && <LoadingState label="Loading the items that need you" />}
         {activeTab === "needs-you" && (
           <div className="space-y-6">
+            <OpenPointsSection />
             <PayersToConfirm />
-            <NeedsConfirmationQueue />
           </div>
         )}
         {activeTab === "health" && <HealthTab />}
@@ -105,37 +101,15 @@ export default function AuditPage() {
   );
 }
 
-/**
- * The hold of the audit-ready grade (#2646). A blocker of the workflow or a row without a category is an
- * open item: the books are not ready while one exists. `reason` is null when no item holds the
- * grade. `settled` is false while a read loads: the Health tab shows no grade until it is true.
- * A failed read holds the grade, because it cannot show that no open item exists.
- */
-function useAuditHold(): { settled: boolean; reason: string | null } {
-  const workflow = useWorkflowStatusQuery();
-  const stats = useApiQuery(BOOK_STATS_QUERY_KEY, "stats_book_stats_get", {}, { staleTime: SHARED_STALE_MS });
-  const reasons: string[] = [];
-  if (workflow.isError || stats.isError) {
-    reasons.push("The open items could not be read.");
-  }
-  if (isWorkflowStatusResponse(workflow.data) && workflow.data.primary_state === "blocked") {
-    reasons.push("A blocker holds your reports.");
-  }
-  const toConfirm = stats.data?.to_confirm ?? 0;
-  if (toConfirm > 0) {
-    reasons.push(`${countLabel(toConfirm, "transaction")} ${toConfirm === 1 ? "waits" : "wait"} for a category.`);
-  }
-  return { settled: !workflow.isPending && !stats.isPending, reason: reasons.length > 0 ? reasons.join(" ") : null };
-}
-
 function HealthTab() {
   const { data, isLoading, isError, refetch, isFetching } = useDataQualityHealth();
-  const hold = useAuditHold();
-  const heldReason = hold.reason;
+  const open = useOpenPoints();
+  // An open point holds the audit-ready grade, and so does a failed read: it cannot show that nothing is open.
+  const heldReason = open.isError ? "The open points could not be read." : open.data?.total ? `${openPointsTitle(open.data.total)}.` : null;
 
   return (
     <div className="space-y-8">
-      {isLoading || !hold.settled ? (
+      {isLoading || open.isPending ? (
         <div className="card space-y-4 p-8 text-center">
           <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-[var(--border)] border-t-[var(--accent)]" />
           <p className="text-sm text-muted">Checking account balances and monthly statement coverage...</p>
@@ -158,7 +132,6 @@ function HealthTab() {
             onRefresh={() => refetch()}
             heldReason={heldReason}
           />
-          <ActionChecklist actionItems={data.action_items} heldReason={heldReason} />
           <InvariantChecksGrid
             equationInvariant={data.equation_invariant}
             temporalInvariant={data.temporal_continuity_invariant}

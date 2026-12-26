@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,47 +11,34 @@ from src.advisor.extension import app_reads, service as advisor_service_module
 from tests.ai.conftest import (
     aret,
     fake_market_data_item,
+    fake_open_point,
     fake_portfolio_summary,
-    fake_readiness_payload,
-    fake_workflow_status,
 )
 
 BOUNDED_CONTEXT_KEYS = {
     "financial_summary",
-    "report_readiness",
-    "authority_coverage",
-    "workflow",
+    "open_points",
     "market_data",
     "portfolio",
     "cash_flow",
     "suggestions",
 }
-BOUNDED_SOURCE_REFS = BOUNDED_CONTEXT_KEYS - {"suggestions"} | {"book"}
+BOUNDED_SOURCE_REFS = BOUNDED_CONTEXT_KEYS - {"suggestions"}
 FINANCIAL_SUMMARY = {
     "monthly_income": "SGD 5000.00",
     "monthly_expenses": "SGD 3000.00",
     "top_expenses": "Dining: SGD 500.00",
-    "to_confirm_count": "1",
 }
 
 
 @pytest.fixture
 def bounded_context_fakes(test_user, monkeypatch: pytest.MonkeyPatch):
-    workflow_calls: list[dict | None] = []
-    payload = fake_readiness_payload("port_sentinel_blocker", 1, "/reports?tab=package")
-
-    async def fake_workflow(_db: AsyncSession, *, user_id, synced_package_readiness=None, base_currency=None):
+    def one_point(_db: AsyncSession, user_id, _until, _base):
         assert user_id == test_user.id
-        workflow_calls.append(synced_package_readiness)
-        return fake_workflow_status(blocking_count=1)
+        return aret([fake_open_point()])
 
     monkeypatch.setattr(app_reads, "_fx_pairs", lambda _db, _uid, *, include_default=True: aret([("USD", "SGD")]))
-    monkeypatch.setattr(
-        advisor_service_module,
-        "current_package_readiness",
-        lambda _db, *, user_id, base_currency=None: aret(SimpleNamespace(model_dump=lambda mode="json": payload)),
-    )
-    monkeypatch.setattr(advisor_service_module, "get_workflow_status", fake_workflow)
+    monkeypatch.setattr(advisor_service_module, "list_open_points", one_point)
     monkeypatch.setattr(
         advisor_service_module, "get_market_data_status", lambda _db, *, pairs, symbols: aret([fake_market_data_item()])
     )
@@ -62,7 +48,6 @@ def bounded_context_fakes(test_user, monkeypatch: pytest.MonkeyPatch):
         "get_portfolio_summary",
         lambda _s, _db, user_id, as_of_date=None, base_currency=None: aret(fake_portfolio_summary()),
     )
-    return {"workflow_calls": workflow_calls, "payload": payload}
 
 
 async def test_advisor_context_1_bounded_read_set_and_citations(
@@ -72,17 +57,9 @@ async def test_advisor_context_1_bounded_read_set_and_citations(
     context = await service.get_advisor_context(
         db, test_user.id, financial_context=dict(FINANCIAL_SUMMARY), base_currency="SGD"
     )
-    assert (
-        set(context),
-        context["report_readiness"]["blocking_count"],
-        context["authority_coverage"]["blocker_codes"],
-        bounded_context_fakes["workflow_calls"],
-        bool(context["suggestions"]),
-    ) == (
+    assert (set(context), context["open_points"], bool(context["suggestions"])) == (
         BOUNDED_CONTEXT_KEYS,
-        1,
-        ["port_sentinel_blocker"],
-        [{**bounded_context_fakes["payload"], "document_status": "draft"}],
+        {"count": 1, "first": fake_open_point().says},
         True,
     )
     assert all(

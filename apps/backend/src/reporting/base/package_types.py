@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, Field, model_serializer, model_validator
 
 from src.audit import DataProvenance
+from src.book import OpenPoint
 from src.ledger import AccountType
 from src.platform import CurrencyCode, default_list, default_obj, validate_internal_action_href
 from src.portfolio import InvestmentPerformanceReportScheduleResponse
@@ -70,7 +71,9 @@ class BalanceSheetResponse(BaseModel):
     cta_adjustment: Decimal = Decimal("0.00")
     fx_warnings: list[dict[str, str]] = default_list()
     portfolio_warnings: list[dict[str, str]] = default_list()
-    opening_balance_warnings: list[dict[str, str]] = default_list()
+    opening_balance_warnings: list[dict[str, str]] | None = Field(
+        default=None, exclude_if=_omit_none, description="Only in a package stored before this warning was removed."
+    )
     excluded_holdings: list[ExcludedHoldingRow] = default_list()
     equation_delta: Decimal
     is_balanced: bool
@@ -161,7 +164,14 @@ class PersonalReportPackageReadinessResponse(BaseModel):
     label: str
     action_href: ActionHref
     blocking_count: int
-    blockers: list[PersonalReportPackageReadinessBlocker] = default_list()
+    blockers: list[PersonalReportPackageReadinessBlocker] = Field(
+        default_factory=list, description="Figures that contradict each other. Only these block."
+    )
+    open_points: list[OpenPoint] = Field(
+        default_factory=list,
+        exclude_if=lambda points: not points,
+        description="What is open up to the report date. It does not block. Absent when nothing is open.",
+    )
     input_coverage: PersonalReportPackageInputCoverage = default_obj(PersonalReportPackageInputCoverage)
 
 

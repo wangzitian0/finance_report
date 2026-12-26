@@ -46,9 +46,8 @@ from tests.ai.conftest import (
     aboom,
     aret,
     fake_market_data_item,
+    fake_open_point,
     fake_portfolio_summary,
-    fake_readiness_payload,
-    fake_workflow_status,
 )
 from tests.factories import UserFactory
 
@@ -308,7 +307,7 @@ def test_prompt_states_the_rules_in_priority_order() -> None:
             "Do not invent a figure about the user",
             "A question about a general concept needs no data",
             "Accounting consistency",
-            "Blocked reports are not trusted",
+            "Open points do not stop a report",
             "structured suggestion fields",
         ),
         "5": ("Reply in Chinese", f"End every reply, also a decline, with: '{DISCLAIMER_EN}'"),
@@ -456,7 +455,6 @@ async def test_get_financial_context_handles_report_errors(
         context["monthly_income"],
         context["monthly_expenses"],
         context["top_expenses"],
-        context["movements_count"],
         context["balance_sheet_confidence_tier"],
         context["income_statement_confidence_tier"],
     ) == (
@@ -468,7 +466,6 @@ async def test_get_financial_context_handles_report_errors(
         "unavailable",
         "unavailable",
         "N/A",
-        "0",
         "UNAVAILABLE",
         "UNAVAILABLE",
     )
@@ -487,20 +484,8 @@ async def test_advisor_context_sources_and_degradation(
         "monthly_income": "SGD 5000.00",
         "monthly_expenses": "SGD 3000.00",
         "top_expenses": "Dining: SGD 500.00",
-        "to_confirm_count": "1",
     }
-    monkeypatch.setattr(
-        ai_advisor_service,
-        "current_package_readiness",
-        lambda _db, *, user_id, base_currency=None: aret(
-            SimpleNamespace(model_dump=lambda mode="json": fake_readiness_payload())
-        ),
-    )
-    monkeypatch.setattr(
-        ai_advisor_service,
-        "get_workflow_status",
-        lambda _db, *, user_id, synced_package_readiness=None, base_currency=None: aret(fake_workflow_status()),
-    )
+    monkeypatch.setattr(ai_advisor_service, "list_open_points", lambda *_a: aret([fake_open_point()] * 2))
     monkeypatch.setattr(
         ai_advisor_service, "get_market_data_status", lambda _db, *, pairs, symbols: aret([fake_market_data_item()])
     )
@@ -511,70 +496,43 @@ async def test_advisor_context_sources_and_degradation(
     )
 
     ctx = await service.get_advisor_context(db, test_user.id, financial_context=fin, base_currency="SGD")
-    assert (
-        ctx["report_readiness"]["state"],
-        ctx["report_readiness"]["trusted"],
-        ctx["authority_coverage"]["blocker_codes"],
-        ctx["workflow"]["event_counts"]["action_required"],
-        ctx["market_data"]["stale_count"],
-        ctx["portfolio"]["active_positions_count"],
-    ) == (
-        "blocked",
-        False,
-        ["pending_review"],
-        2,
+    assert (ctx["open_points"], ctx["market_data"]["stale_count"], ctx["portfolio"]["active_positions_count"]) == (
+        {"count": 2, "first": fake_open_point().says},
         1,
         1,
     )
-    assert {i["confidence_tier"] for i in ctx["suggestions"]} >= {
-        "blocked",
-        "review_required",
-        "stale",
-        "deterministic",
-    }
+    assert ctx["suggestions"][0]["basis"] == f"2 points are open. First: {fake_open_point().says}"
+    assert {i["confidence_tier"] for i in ctx["suggestions"]} == {"review_required", "stale", "deterministic"}
     assert all(i["basis"] and i["source_refs"] and i["next_action_href"].startswith("/") for i in ctx["suggestions"])
 
-    for name in ("current_package_readiness", "get_workflow_status", "get_market_data_status"):
-        monkeypatch.setattr(ai_advisor_service, name, lambda *_a, **_k: aboom(RuntimeError("source unavailable")))
+    monkeypatch.setattr(ai_advisor_service, "list_open_points", lambda *_a: aret([]))
+    monkeypatch.setattr(
+        ai_advisor_service, "get_market_data_status", lambda *_a, **_k: aboom(RuntimeError("source unavailable"))
+    )
     monkeypatch.setattr(
         ai_advisor_service.PortfolioService,
         "get_portfolio_summary",
         lambda *_a, **_k: aboom(RuntimeError("source unavailable")),
     )
     degraded = await service.get_advisor_context(
-        db,
-        test_user.id,
-        financial_context={**fin, "top_expenses": "N/A", "to_confirm_count": "0"},
-        base_currency="SGD",
+        db, test_user.id, financial_context={**fin, "top_expenses": "N/A"}, base_currency="SGD"
     )
     assert (
-        degraded["report_readiness"]["label"],
-        degraded["report_readiness"]["state"],
-        degraded["report_readiness"]["unavailable"],
-        degraded["report_readiness"]["trusted"],
-        degraded["workflow"]["primary_state"],
-        degraded["workflow"]["unavailable"],
         degraded["market_data"]["unavailable"],
         degraded["market_data"]["stale_count"],
         degraded["portfolio"]["unavailable"],
         degraded["portfolio"]["limitation"],
         degraded["suggestions"],
     ) == (
-        "Unavailable",
-        "unavailable",
-        True,
-        False,
-        "unavailable",
-        True,
         True,
         0,
         True,
         "Portfolio summary is unavailable.",
         [
             {
-                "basis": "Advisor context is partially unavailable (report_readiness, workflow, market_data, portfolio).",
+                "basis": "Advisor context is partially unavailable (market_data, portfolio).",
                 "confidence_tier": "unavailable",
-                "source_refs": ["report_readiness", "workflow", "market_data", "portfolio"],
+                "source_refs": ["market_data", "portfolio"],
                 "limitation": "Do not treat unavailable context sections as empty or healthy until source loaders recover.",
                 "next_action_href": "/reports",
             }
@@ -582,14 +540,14 @@ async def test_advisor_context_sources_and_degradation(
     )
 
 
-def test_prompt_consumes_structured_advisor_facts_without_trusting_blocked_state() -> None:
+def test_prompt_consumes_structured_advisor_facts_and_their_limitations() -> None:
     prompt = get_ai_advisor_prompt(
         {
             "total_assets": "SGD 100.00",
             "total_liabilities": "SGD 0.00",
             "equity": "SGD 100.00",
-            "advisor_context": '{"report_readiness":{"state":"blocked","trusted":false},"suggestions":[{"confidence_tier":"blocked","limitation":"review first"}]}',
-            "advisor_suggestions": "Report readiness is blocked [blocked]",
+            "advisor_context": '{"open_points":{"count":1},"suggestions":[{"limitation":"review first"}]}',
+            "advisor_suggestions": "1 point is open. [review_required]",
         },
         "en",
     )
@@ -597,9 +555,9 @@ def test_prompt_consumes_structured_advisor_facts_without_trusting_blocked_state
         s in prompt
         for s in (
             "Structured advisor facts",
-            "Blocked reports are not trusted",
+            "Open points do not stop a report",
             "stale, unreviewed, unsupported, or manual-trusted data must keep its limitation",
-            "Report readiness is blocked [blocked]",
+            "1 point is open. [review_required]",
         )
     )
     assert AIAdvisorService()._jsonable(
@@ -644,31 +602,32 @@ def test_grounding_metadata_and_confidence_rollup() -> None:
             "total_assets": "SGD 1200.00",
             "equity": "SGD 900.00",
             "monthly_expenses": "SGD 300.00",
-            "to_confirm_count": "2",
             "balance_sheet_confidence_tier": "TRUSTED",
             "income_statement_confidence_tier": "HIGH",
             "advisor_context": json.dumps(
                 {
+                    "open_points": {"count": 2},
                     "suggestions": [
                         {
-                            "basis": "Cash-flow context has 2 movement(s) without a category.",
+                            "basis": "2 points are open.",
                             "confidence_tier": "review_required",
-                            "source_refs": ["cash_flow", "book"],
-                            "limitation": "Money without a category is not complete.",
+                            "source_refs": ["open_points"],
+                            "limitation": "Open points do not stop a report.",
                             "next_action_href": "/audit",
                         }
-                    ]
+                    ],
                 }
             ),
         },
-        "What is my net worth and what should I review?",
+        # The income statement is cited for a question about it, no longer because a movement is open.
+        "What is my net worth and income, and what should I review?",
     )
     assert {c.source_ref for c in metadata.citations} >= {
         "balance_sheet.total_equity",
         "income_statement.current_month",
     } and {c.confidence_tier for c in metadata.citations} >= {"TRUSTED", "HIGH"}
     assert [a.model_dump() for a in metadata.actions] == [
-        {"kind": "category_review", "label": "Review 2", "href": "/audit", "count": 2}
+        {"kind": "open_points", "label": "2 open", "href": "/audit", "count": 2}
     ]
     assert (
         service._safe_chat_href("/reports?tab=balance-sheet&currency=SGD"),
@@ -693,7 +652,7 @@ def test_grounding_metadata_and_confidence_rollup() -> None:
 def test_build_chat_grounding_metadata_skips_citations_for_non_data_and_write_prompts() -> None:
     """Concept questions and write requests must not carry Financial Summary or review actions (#3219)."""
     service = AIAdvisorService()
-    ctx = {"total_assets": "SGD 1200.00", "to_confirm_count": "2"}
+    ctx = {"total_assets": "SGD 1200.00"}
     for msg in (
         "Tell me a joke about finance",
         "What is double-entry bookkeeping?",
@@ -966,7 +925,6 @@ async def test_advisor_2598_1_financial_context_derives_confidence_tiers_from_li
         ("generate_balance_sheet", bs),
         ("generate_income_statement", inc),
         ("get_category_breakdown", {"items": [{"category_name": "Rent", "total": "1200.00"}]}),
-        ("read_stats", SimpleNamespace(movements=1, to_confirm=0)),
     ):
         monkeypatch.setattr(ai_advisor_service, attr, lambda *_a, _v=val, **_k: aret(_v))
     context = await AIAdvisorService()._get_financial_summary_context(fake_db, uuid4(), base_currency="SGD")

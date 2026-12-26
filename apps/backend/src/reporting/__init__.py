@@ -17,7 +17,6 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "InvariantStatus",
         "MonthContinuityBucket",
         "PersonalDataQualityHealthResponse",
-        "QualityActionItem",
         "QualityGrade",
     ),
     "src.reporting.base.diagnostics": ("EquationDiagnosticCategory", "EquationDiagnosticResult"),
@@ -102,7 +101,6 @@ _MODULES: dict[str, tuple[str, ...]] = {
     ),
     "src.reporting.extension.package_document": (
         "PackageAssembler",
-        "current_package_readiness",
         "package_preview",
         "report_coverage",
     ),
@@ -149,7 +147,6 @@ __all__ = [
     "verify_three_statement_articulation",
     "PackageAssembler",
     "PackageSectionContribution",
-    "current_package_readiness",
     "get_effective_reporting_standard",
     "report_coverage",
     "package_preview",
@@ -205,7 +202,6 @@ __all__ = [
     "QualityGrade",
     "InvariantStatus",
     "MonthContinuityBucket",
-    "QualityActionItem",
     "ReportLine",
     "compute_personal_data_quality",
     "DEFAULT_INCLUDE_RESTRICTED",
@@ -277,7 +273,6 @@ if TYPE_CHECKING:
         InvariantStatus,
         MonthContinuityBucket,
         PersonalDataQualityHealthResponse,
-        QualityActionItem,
         QualityGrade,
     )
     from src.reporting.base.diagnostics import (
@@ -369,7 +364,6 @@ if TYPE_CHECKING:
     )
     from src.reporting.extension.package_document import (
         PackageAssembler,
-        current_package_readiness,
         package_preview,
         report_coverage,
     )

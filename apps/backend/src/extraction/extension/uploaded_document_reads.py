@@ -37,22 +37,6 @@ async def resolve_uploaded_document(
     ).scalar_one_or_none()
 
 
-async def get_uploaded_document_filenames(db: AsyncSession, document_ids: Iterable[UUID]) -> dict[UUID, str]:
-    """Bulk ``document_id -> original_filename`` for the given ids (missing ids are omitted).
-
-    Replaces a per-caller join against ``UploadedDocument`` with one extra query.
-    """
-    ids = list(document_ids)
-    if not ids:
-        return {}
-    rows = (
-        await db.execute(
-            select(UploadedDocument.id, UploadedDocument.original_filename).where(UploadedDocument.id.in_(ids))
-        )
-    ).all()
-    return {doc_id: filename for doc_id, filename in rows}
-
-
 KNOWN_STORAGE_PATHS_CHUNK_SIZE = 500
 
 

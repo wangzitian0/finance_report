@@ -3,16 +3,12 @@
 import Link from "next/link";
 import {
   AlertCircle,
-  AlertOctagon,
   AlertTriangle,
-  ArrowRight,
   ArrowUpRight,
   Check,
   CheckCircle2,
   Clock,
   CreditCard,
-  FileText,
-  GitMerge,
   History,
   Link2,
   RefreshCw,
@@ -21,17 +17,13 @@ import {
   Upload,
 } from "lucide-react";
 
-import { Badge, EmptyState, LoadingState, type BadgeVariant } from "@/components/ui";
-import { InfoHint, type GlossaryTerm } from "@/components/ui/InfoHint";
-import { humanizeWorkflowText } from "@/components/workflow/workflowFormat";
-import { useAttentionQueue } from "@/hooks/useAttentionQueue";
+import { EmptyState, LoadingState } from "@/components/ui";
+import { OpenPointList, openPointsTitle } from "@/components/OpenPoints";
 import { getGradeColor, getGradeLabel } from "@/hooks/useDataQualityHealth";
-import { type AttentionKind } from "@/lib/workflow/attention";
-import { withAttentionSource } from "@/lib/workflow/attentionNavigation";
+import { useOpenPoints } from "@/hooks/useOpenPoints";
 import type {
   InvariantStatus,
   MonthContinuityBucket,
-  QualityActionItem,
   QualityGrade,
 } from "@/lib/types";
 
@@ -43,15 +35,15 @@ interface TrustScoreHeroProps {
   isRefreshing?: boolean;
   onRefresh?: () => void;
   /**
-   * Why the books are not ready yet: a blocker or a row without a category (#2646). While it is set, the
-   * hero shows no audit-ready grade: the score checks the invariants, not the open items.
+   * Why the books are not ready yet: points are open (#2646). While it is set, the hero shows no
+   * audit-ready grade: the score checks the books, not the open points.
    */
   heldReason?: string | null;
 }
 
-/** The grade label, or the hold label while an open item holds the audit-ready grade. */
+/** The grade label, or the hold label while an open point holds the audit-ready grade. */
 export function heldGradeLabel(grade: QualityGrade, heldReason?: string | null): string {
-  return heldReason && grade === "A_AUDIT_READY" ? "Open items remain" : getGradeLabel(grade);
+  return heldReason && grade === "A_AUDIT_READY" ? "Points are open" : getGradeLabel(grade);
 }
 
 export function TrustScoreHero({ score, grade, asOfDate, currency, isRefreshing, onRefresh, heldReason }: TrustScoreHeroProps) {
@@ -105,12 +97,12 @@ export function TrustScoreHero({ score, grade, asOfDate, currency, isRefreshing,
               {held
                 ? heldReason
                 : score >= 95
-                ? "All book checks verified: Assets = Liabilities + Equity with continuous monthly statements."
+                ? "All book checks passed: assets equal liabilities plus equity, and no month is missing."
                 : score >= 80
-                  ? "Core accounting equation balanced; fill monthly statement gaps to complete audit readiness."
+                  ? "The books balance. Some checks below did not pass."
                   : grade === "D_OUT_OF_BALANCE"
-                    ? "Accounting discrepancies detected. Follow the action plan below to fix book checks."
-                    : "Upload statements or fix discrepancies in the action plan below to complete book verification."}
+                    ? "The books do not balance. The checks below say what differs."
+                    : "Some checks did not pass. The checks below say which."}
             </p>
           </div>
         </div>
@@ -141,118 +133,6 @@ export function TrustScoreHero({ score, grade, asOfDate, currency, isRefreshing,
   );
 }
 
-export function ActionChecklist({
-  actionItems,
-  heldReason,
-}: {
-  actionItems: QualityActionItem[];
-  /** See `TrustScoreHero`. While it is set, an empty checklist states the open items, not audit readiness. */
-  heldReason?: string | null;
-}) {
-  const items = actionItems ?? [];
-
-  if (items.length === 0 && heldReason) {
-    return (
-      <div className="card flex items-center gap-4 border-[var(--warning)] p-6">
-        <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--warning)] text-white">
-          <AlertTriangle className="h-6 w-6" aria-hidden="true" />
-        </span>
-        <div>
-          <p className="text-base font-bold">The checks pass. Open items remain.</p>
-          <p className="mt-0.5 text-sm text-muted">{heldReason}</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (items.length === 0) {
-    return (
-      <div className="card flex items-center gap-4 border-[var(--success)] bg-[color-mix(in_srgb,var(--success)_8%,transparent)] p-6">
-        <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--success)] text-white">
-          <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
-        </span>
-        <div>
-          <p className="text-base font-bold text-[var(--success)]">All Book Checks Pass · Audit Ready</p>
-          <p className="mt-0.5 text-sm text-muted">
-            All accounting balance checks and monthly statement continuity checks pass. No actions required.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-base font-semibold">Ordered Quality Boost Actions</h3>
-          <p className="text-xs text-muted">Complete prioritized actions to systematically increase your data trust score</p>
-        </div>
-        <span className="rounded-full bg-[var(--background-muted)] px-2.5 py-0.5 text-xs font-medium text-muted">
-          {items.length} action{items.length > 1 ? "s" : ""} pending
-        </span>
-      </div>
-
-      <div className="grid gap-3">
-        {items.map((item) => {
-          const isP0 = item.priority === "P0";
-          const isP1 = item.priority === "P1";
-          const ActionIcon =
-            item.action_type === "UPLOAD_STATEMENT"
-              ? Upload
-              : item.action_type === "OPEN_FILE"
-                ? FileText
-                : item.action_type === "CATEGORIZE_TRANSACTIONS"
-                  ? GitMerge
-                  : AlertOctagon;
-          const toneVar = isP0 ? "var(--error)" : isP1 ? "var(--warning)" : "var(--accent)";
-
-          return (
-            <div
-              key={item.id}
-              className={`card flex flex-col items-start justify-between gap-4 p-4 transition-colors sm:flex-row sm:items-center ${
-                isP0
-                  ? "border-[var(--error)] bg-[color-mix(in_srgb,var(--error)_4%,transparent)]"
-                  : isP1
-                    ? "border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_4%,transparent)]"
-                    : "border-[var(--border)] hover:border-[var(--accent)]"
-              }`}
-            >
-              <div className="flex items-start gap-3">
-                <span
-                  className="mt-0.5 flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg"
-                  style={{ backgroundColor: `color-mix(in srgb, ${toneVar} 15%, transparent)`, color: toneVar }}
-                >
-                  <ActionIcon className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${isP0 ? "bg-[var(--error)] text-white" : isP1 ? "bg-[var(--warning)] text-white" : "bg-[var(--background-muted)] text-muted"}`}>
-                      {item.priority}
-                    </span>
-                    <span className="font-semibold text-sm">{humanizeWorkflowText(item.title)}</span>
-                    {/* An action that does not change the score shows no boost (#2645). */}
-                    {item.score_boost > 0 && (
-                      <span className="rounded-full bg-[color-mix(in_srgb,var(--success)_15%,transparent)] px-2 py-0.5 text-[11px] font-bold text-[var(--success)]">
-                        +{item.score_boost}% Trust
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted max-w-xl">{humanizeWorkflowText(item.description)}</p>
-                </div>
-              </div>
-
-              <Link href={item.action_url} className="btn-primary inline-flex flex-shrink-0 items-center gap-1.5 self-end px-3.5 py-1.5 text-xs sm:self-center">
-                Resolve <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 export function InvariantChecksGrid({
   equationInvariant,
   temporalInvariant,
@@ -266,16 +146,16 @@ export function InvariantChecksGrid({
 }) {
   const cards = [
     { invariant: equationInvariant, icon: Scale, fallbackName: "Accounting Equation Balance", proofFormula: "Assets = Liabilities + Equity (Δ = 0.00)" },
-    { invariant: temporalInvariant, icon: History, fallbackName: "Temporal Continuity & Rollforward", proofFormula: "Statement Anchors + 3198 Gap Calibration" },
-    { invariant: categoryInvariant, icon: CreditCard, fallbackName: "Categories", proofFormula: "Movements Without a Category = 0" },
-    { invariant: lineageInvariant, icon: Link2, fallbackName: "Evidence Lineage & Traceability Anchors", proofFormula: "Immutable Source Document Anchoring" },
+    { invariant: temporalInvariant, icon: History, fallbackName: "Statements follow each other", proofFormula: "Each statement starts where the one before it ends" },
+    { invariant: categoryInvariant, icon: CreditCard, fallbackName: "Categories", proofFormula: "Every movement has a category" },
+    { invariant: lineageInvariant, icon: Link2, fallbackName: "Entries lead back to a file", proofFormula: "Every entry comes from an uploaded file" },
   ];
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <h3 className="text-base font-semibold">Book Checks & Balance Health</h3>
-        <span className="text-xs text-muted">Continuous real-time verification</span>
+        <span className="text-xs text-muted">Checked on every read</span>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         {cards.map(({ invariant, icon: Icon, fallbackName, proofFormula }) => {
@@ -294,16 +174,16 @@ export function InvariantChecksGrid({
                     <span className="flex h-8 w-8 items-center justify-center rounded-lg" style={{ backgroundColor: `color-mix(in srgb, ${toneVar} 15%, transparent)`, color: toneVar }}>
                       <Icon className="h-4 w-4" aria-hidden="true" />
                     </span>
-                    <span className="text-sm font-semibold">{humanizeWorkflowText(invariant?.name) || fallbackName}</span>
+                    <span className="text-sm font-semibold">{invariant?.name || fallbackName}</span>
                   </div>
                   <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium" style={{ backgroundColor: `color-mix(in srgb, ${toneVar} 15%, transparent)`, color: toneVar }}>
                     {isHealthy ? <><CheckCircle2 className="h-3 w-3" aria-hidden="true" />Verified</> : <><AlertTriangle className="h-3 w-3" aria-hidden="true" />Attention</>}
                   </span>
                 </div>
                 <p className="mt-3 text-xs font-mono text-muted">{proofFormula}</p>
-                <p className="mt-1 text-sm font-medium">{humanizeWorkflowText(invariant?.summary) || "Pending verification."}</p>
+                <p className="mt-1 text-sm font-medium">{invariant?.summary || "Not checked yet."}</p>
               </div>
-              {invariant?.detail && <p className="mt-3 border-t border-[var(--border)] pt-2 text-xs text-muted">{humanizeWorkflowText(invariant.detail)}</p>}
+              {invariant?.detail && <p className="mt-3 border-t border-[var(--border)] pt-2 text-xs text-muted">{invariant.detail}</p>}
             </div>
           );
         })}
@@ -320,7 +200,7 @@ export function TemporalTimelineGrid({ timeline }: { timeline: MonthContinuityBu
       <div className="flex flex-col justify-between gap-1 sm:flex-row sm:items-center">
         <div>
           <h3 className="text-base font-semibold">Monthly Statement Timeline</h3>
-          <p className="text-xs text-muted">12-month statement coverage & anchor-verified balance continuity</p>
+          <p className="text-xs text-muted">The last 12 months of statements</p>
         </div>
         <div className="flex items-center gap-3 text-[11px] text-muted">
           <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[var(--success)]" /> Continuous</span>
@@ -353,7 +233,7 @@ export function TemporalTimelineGrid({ timeline }: { timeline: MonthContinuityBu
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-xs font-semibold">{bucket.month}</span>
                   {isHealthy && (
-                    <span title={bucket.statement_count > 0 ? "Continuous verified statement" : "Zero-change continuity verified across adjacent anchors"} className="flex h-5 w-5 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]">
+                    <span title={bucket.statement_count > 0 ? "A statement covers this month" : "No movement in this month"} className="flex h-5 w-5 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]">
                       <Check className="h-3 w-3" />
                     </span>
                   )}
@@ -374,7 +254,7 @@ export function TemporalTimelineGrid({ timeline }: { timeline: MonthContinuityBu
                   ) : isGap ? (
                     <span className="font-medium text-[var(--warning)]">Missing Period</span>
                   ) : isHealthy ? (
-                    <span className="text-[var(--success)]">Zero-change verified</span>
+                    <span className="text-[var(--success)]">No movement</span>
                   ) : (
                     <span>No statements</span>
                   )}
@@ -403,37 +283,23 @@ export function TemporalTimelineGrid({ timeline }: { timeline: MonthContinuityBu
   );
 }
 
-/**
- * The one queue of items that need the person. Each row links in one step to what resolves it.
- * The rows of every source that loaded show, even when another source failed.
- */
-export function NeedsConfirmationQueue() {
-  const { items, failed, error, retry } = useAttentionQueue();
+/** The list of open points (`GET /book/open`). */
+export function OpenPointsSection() {
+  const { data, error, isError, refetch } = useOpenPoints();
 
   return (
-    <section id="needs-confirmation" data-testid="needs-confirmation-queue" className="space-y-3">
+    <section id="open-points" data-testid="open-points" className="space-y-3">
       <div>
-        <h2 className="text-sm font-semibold">Needs Confirmation</h2>
-        <p className="text-xs text-muted">The few things the system could not settle on its own. Everything else is already handled automatically.</p>
+        <h2 className="text-sm font-semibold">{data?.total ? openPointsTitle(data.total) : "Open points"}</h2>
+        <p className="text-xs text-muted">What no file says is booked and marked to confirm. No report waits for it.</p>
       </div>
-      {items === null && !error && <LoadingState label="Loading items that need confirmation" />}
-      {error && <EmptyState role="alert" title="Couldn't load the items that need confirmation" description={error} action={<button onClick={retry} className="btn-secondary text-sm">Retry</button>} />}
-      {items !== null && !failed && items.length === 0 && <EmptyState title="All clear" description="Nothing needs you right now." />}
-      {items !== null && items.length > 0 && (
-        <>
-          <div className="card divide-y divide-[var(--border)]">
-            {items.map((item) => (
-              <Link key={item.id} href={withAttentionSource(item.href)} className="flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-[var(--background-muted)]/50">
-                <div className="min-w-0">
-                  <span className="font-medium line-clamp-2 break-words">{item.title}</span>
-                  <p className="text-xs text-muted mt-0.5">{item.detail}</p>
-                  <p className="text-xs text-muted mt-1 max-w-prose">{item.reason}</p>
-                </div>
-                <ArrowRight className="h-4 w-4 flex-shrink-0 text-muted" aria-hidden="true" />
-              </Link>
-            ))}
-          </div>
-        </>
+      {!data && !isError && <LoadingState label="Loading the open points" />}
+      {isError && <EmptyState role="alert" title="Couldn't load the open points" description={error.message} action={<button onClick={() => void refetch()} className="btn-secondary text-sm">Retry</button>} />}
+      {data?.total === 0 && <EmptyState title="All clear" description="Nothing is open." />}
+      {data && data.total > 0 && (
+        <div className="card overflow-hidden">
+          <OpenPointList points={data.items} />
+        </div>
       )}
     </section>
   );

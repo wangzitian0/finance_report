@@ -10,28 +10,11 @@ import { compareAmounts } from "@/lib/audit/money";
  */
 export type StatusTone = "success" | "error" | "warning" | "muted" | "info";
 
-/**
- * Report-readiness state -> Badge color, the union of the two report-package
- * readiness state enums (`PersonalReportPackageReadinessResponse["state"]`
- * and `WorkflowReportReadinessState`). Was two near-duplicate
- * `readinessVariant` functions (reports/page.tsx, WorkflowNotifications.tsx)
- * that assigned CONFLICTING colors to their "unhandled" defaults — but the
- * two enums don't actually overlap on the states each treats as a default
- * (reports/page.tsx never sees `none`; the workflow status never sees
- * `draft`/`generated`), so every state below is mapped explicitly and no
- * default/fallback branch is needed (#1868 S5).
- */
-const READINESS_VARIANTS: Record<
-    "ready" | "generated" | "blocked" | "stale" | "processing" | "draft" | "none",
-    StatusTone
-> = {
+/** Badge color of the state of the report package. */
+const READINESS_VARIANTS: Record<"ready" | "blocked" | "draft", StatusTone> = {
     ready: "success",
-    generated: "success",
     blocked: "error",
-    stale: "error",
-    processing: "warning",
     draft: "muted",
-    none: "info",
 };
 
 export function readinessVariant(state: keyof typeof READINESS_VARIANTS): StatusTone {

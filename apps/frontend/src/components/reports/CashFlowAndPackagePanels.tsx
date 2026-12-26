@@ -280,11 +280,7 @@ export function CashFlowPanel({ filters }: { filters: ReportFilters }) {
         const drift = expectedEnding.minus(ending);
         const reconciles = drift.abs().lessThanOrEqualTo("0.01");
         const openingGapMonths = report?.cash_bridge?.opening_gap_months ?? [];
-        const hasGapAdjustment = (!openingStock.isZero() || openingGapMonths.length > 0) && !incompleteOpeningCoverage;
-        const uploadGapHref =
-          openingGapMonths.length > 0
-            ? `/upload?month=${encodeURIComponent(openingGapMonths[0])}`
-            : "/upload";
+        const hasMissingMonth = openingGapMonths.length > 0 && !incompleteOpeningCoverage;
         return (
           <div className="card p-5 mb-6" aria-label="Cash reconciliation">
             <p className="text-xs text-muted uppercase mb-3">Cash reconciliation</p>
@@ -300,15 +296,14 @@ export function CashFlowPanel({ filters }: { filters: ReportFilters }) {
               )}
               <span className="text-muted">=</span>
               <span>Ending cash <strong>{formatCurrencyLocale(ending, cur)}</strong></span>
-              <span className={`ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${reconciles && !unverified && !hasGapAdjustment ? "bg-[var(--success-muted)] text-[var(--success)]" : "bg-[var(--warning-muted)] text-[var(--warning)]"}`}>
-                {!reconciles ? "⚠ Does not tie" : incompleteOpeningCoverage ? "⚠ Coverage incomplete" : hasGapAdjustment ? "⚠ Opening gap adjustment (3198)" : unverified ? "⚠ Not yet verified" : "✓ Reconciles"}
+              <span className={`ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${reconciles && !unverified && !hasMissingMonth ? "bg-[var(--success-muted)] text-[var(--success)]" : "bg-[var(--warning-muted)] text-[var(--warning)]"}`}>
+                {!reconciles ? "⚠ Does not tie" : incompleteOpeningCoverage ? "⚠ Coverage incomplete" : hasMissingMonth ? "⚠ A month is missing" : unverified ? "⚠ Not yet verified" : "✓ Reconciles"}
               </span>
             </div>
-            {hasGapAdjustment && (
+            {hasMissingMonth && (
               <p className="mt-2 text-xs text-[var(--warning)]">
-                Includes an inter-statement gap plug (3198).{" "}
-                {openingGapMonths.length > 0 && `Missing month(s): ${openingGapMonths.join(", ")}. `}
-                <Link href={uploadGapHref} className="underline">Upload missing intermediate statements</Link> to replace this plug with verified cash flows.
+                No file covers {openingGapMonths.join(", ")}. The change in the balance over that time is counted as an opening balance adjustment.{" "}
+                <Link href={`/upload?month=${encodeURIComponent(openingGapMonths[0])}`} className="underline">Upload the missing statements</Link>
               </p>
             )}
             {!unclassifiedCash.isZero() && (

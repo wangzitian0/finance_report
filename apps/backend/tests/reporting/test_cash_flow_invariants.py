@@ -439,7 +439,7 @@ async def test_cash_flow_card_repayment_and_cash_fx_conversion_spread(db: AsyncS
     assert rep["proof_state"] == "proven"
 
 
-async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package(
+async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_is_an_open_point(
     db: AsyncSession, test_user: User
 ) -> None:
     """3198 gap plug dated on start_date goes to opening_stock_adjustment and always blocks Package readiness."""
@@ -533,17 +533,22 @@ async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package
     assert "opening_gap_months" not in cf["cash_bridge"]
     assert cf["cash_bridge"]["reconciles"] is True
 
-    readiness = await PackageAssembler().evaluate_readiness(
-        db,
-        user_id=test_user.id,
-        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
-        start_date=date(2026, 2, 1),
-        end_date=date(2026, 2, 28),
-        as_of_date=date(2026, 2, 28),
-        currency="SGD",
-    )
-    assert readiness.state.value == "blocked"
-    assert "statement_continuity_gap" in {b.code for b in readiness.blockers}
+    readiness = (
+        await PackageAssembler().assemble(
+            db,
+            user_id=test_user.id,
+            framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+            start_date=date(2026, 2, 1),
+            end_date=date(2026, 2, 28),
+            as_of_date=date(2026, 2, 28),
+            currency="SGD",
+        )
+    ).readiness
+    # No month is missing, so nobody is told to upload a file: the difference is named, and nothing blocks.
+    assert readiness.state.value == "ready"
+    assert f"{bank.name}: the printed balance and the rows with your own entries differ by SGD 50.00." in [
+        point.says for point in readiness.open_points
+    ]
 
 
 async def test_1199_card_repayment_liability_classifies_as_financing(db: AsyncSession, test_user: User) -> None:

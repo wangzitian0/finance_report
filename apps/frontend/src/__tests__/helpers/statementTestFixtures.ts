@@ -15,7 +15,7 @@ type ReqArg = { path?: Record<string, unknown>; query?: Record<string, unknown>;
 export const OP = {
   STMT: "get_statement_statements__statement_id__get",     RUNS: "list_statement_runs_statements__statement_id__runs_get",
   RUN_POST: "create_statement_run_statements__statement_id__runs_post",     SAY_ACCOUNT: "update_statement_statements__statement_id__patch", DEL_STMT: "delete_statement_statements__statement_id__delete",
-  ACCTS: "list_accounts_accounts_get",   STMTS: "list_statements_statements_get", WF_STAT: "get_workflow_status_endpoint_workflow_status_get", WF_EVT: "list_workflow_events_endpoint_workflow_events_get",
+  ACCTS: "list_accounts_accounts_get",   STMTS: "list_statements_statements_get",
   COV: "list_statement_coverage_statements_coverage_get",
   VAL_LIST: "list_manual_valuations_pricing_manual_valuations_get", VAL_POST: "create_manual_valuation_pricing_manual_valuations_post",
   SET_GET: "get_current_user_settings_users_me_settings_get",
@@ -242,7 +242,7 @@ const EV_TBL = { miss: [["Valuation basis", "Valuation basis is required"], ["As
 export const EV = { ...EV_FIX, ...EV_DATA, ...EV_TBL, base: BASE_EV_FORM, panel: "recent-evidence-panel", badge: "manual-trusted-badge", srcTxt: "Acme RSU grant (grant-2026.pdf p3)", saveErr: "Failed to save evidence: save failed", none: "No evidence recorded yet.", save: "Save evidence", sc: "Source class", val: "Value / amount", anc: "Source anchor (optional)", blk: "evidence-readiness-blocker", emp: /employer grant document/i };
 export const AI = { ...AI_FIX, ...AI_DATA, ...AI_EXTRA, clsLbl: "Enable AI classification", saveBtn: /Save changes/i, setErrMsg: "settings unavailable" };
 export const UP = { ...UP_FIX, ...UP_DATA, ...UP_TBL, warns: { r: `[Storage] Failed to read ${UP_FIX.k}:`, w: `[Storage] Failed to write ${UP_FIX.k}:`, rm: `[Storage] Failed to remove ${UP_FIX.k}:` }, pdf: (n = "s.pdf") => mkFile(n, "application/pdf"), csv: (n = "statement.csv", c = "a,b") => mkFile(n, "text/csv", c), png: (n = "statement.png") => mkFile(n, "image/png") };
-export const REV = { ...REV_FIX, ...REV_DATA, ...REV_TBL, backAtt: /Back to Needs Confirmation/i, attUrl: "/audit?tab=needs-you", lStmt: "Loading statement", fStmt: "Failed to load statement", acctLbl: "Account of this file", pdfH: "PDF Preview" };
+export const REV = { ...REV_FIX, ...REV_DATA, ...REV_TBL, backAtt: /Back to Needs you/i, attUrl: "/audit?tab=needs-you", lStmt: "Loading statement", fStmt: "Failed to load statement", acctLbl: "Account of this file", pdfH: "PDF Preview" };
 export const RUN = { ...RUN_FIX, ...RUN_EXTRA, ...RUN_TBL, panel: "run-again-panel", attemptsId: "parsing-attempts", stopped: "Auto-refresh Stopped", activeTxt: /A run is in progress/, tooManyKw: "Use at most 20 keywords.", kwLen: "Each keyword has at most 64 characters.", clsOk: "Classification started", parseOk: "Parsing started", t0: "2026-01-01T00:00:00Z", t530: "2026-01-01T00:05:30Z", t701: "2026-01-01T00:07:01Z", pa1: "parsing-attempt-1", pa2: "parsing-attempt-2", kwLst: "Keywords of attempt 2" };
 export const T = {
   ren, clk, fClk, chg, fChg, chgEl, see, has, noTxt, dis, en, wFor, tick, cnt, callsOf, dlg, noDlg, box, alrt, fAlrt, noAlrt, tid, fTid, txt, fTxt, fAllTxt, lbl, fLbl, noLbl, btn, fBtn, noBtn, lnk, hasLnk, fHasLnk, stRole, role, fRole, noRole, eq, mObj, txtIs, valIs, wValIs, wDis, wEn, wNoTxt, wCnt, wGt, wCall, hasOp, wOp, hasC, cN, hasCls, noCls, hasAttr, esc, sub, selOpt, deferred, memStorage, mockMM

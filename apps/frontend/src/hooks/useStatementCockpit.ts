@@ -58,7 +58,6 @@ const ZERO = "0";
 type Payload = {
   currency?: string;
   fx_warnings?: Array<Record<string, string>>;
-  opening_balance_warnings?: Array<Record<string, string>>;
 };
 
 // A statement payload with a missing list, total or currency must not break Home: the cards
@@ -79,7 +78,6 @@ function normalizeBalanceSheet<T extends Payload & Partial<Pick<BalanceSheetResp
     equity: data.equity ?? [],
     total_assets: data.total_assets ?? ZERO,
     total_liabilities: data.total_liabilities ?? ZERO,
-    opening_balance_warnings: normalizeFxWarningRows(data.opening_balance_warnings),
   };
 }
 

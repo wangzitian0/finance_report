@@ -181,17 +181,16 @@ async def run_sparse_then_fill(
                 currency=CURRENCY,
             )
             assert dq_step1["temporal_continuity_invariant"]["is_healthy"] is False
-            upload_actions = [
-                item
-                for item in dq_step1["action_items"]
-                if item["action_type"] == "UPLOAD_STATEMENT"
-            ]
-            assert any(
-                item["id"].startswith("upload_statement_")
-                and item["id"].endswith("2026-02")
-                and item["action_url"] == "/upload?month=2026-02"
-                for item in upload_actions
+            # The one list of open points names the account and each missing month, and links to the upload.
+            missing = (
+                "Sparse Fill Proof Savings: no file covers "
+                + ", ".join(f"2026-{m:02d}" for m in range(2, total))
+                + "."
             )
+            open_step1 = await get_json(client, "/book/open", reconnects=reconnects)
+            assert (missing, "/upload?month=2026-02") in [
+                (point["says"], point["href"]) for point in open_step1["items"]
+            ]
 
             bs_m1 = await get_json(
                 client,
@@ -257,10 +256,9 @@ async def run_sparse_then_fill(
                 as_of_date=year_end,
                 currency=CURRENCY,
             )
-            assert pkg_step1["readiness"]["state"] == "blocked"
-            assert "statement_continuity_gap" in {
-                b["code"] for b in pkg_step1["readiness"]["blockers"]
-            }
+            # A missing month is an open point: the package says it and is not held back.
+            assert pkg_step1["readiness"]["state"] == "ready"
+            assert missing in [p["says"] for p in pkg_step1["readiness"]["open_points"]]
             snap_step1 = await post_json(
                 client,
                 "/reports/package/snapshots",
@@ -272,10 +270,10 @@ async def run_sparse_then_fill(
                 },
                 expected_status=(200,),
             )
-            assert snap_step1["status"] == "draft"
-            assert snap_step1["readiness_state"] == "blocked"
+            assert snap_step1["status"] == "trusted"
+            assert snap_step1["readiness_state"] == "ready"
 
-            # Prove live UI renders the blocked package readiness card and 3198 cash-flow warning before gap fill.
+            # Prove the live UI names the missing months on the package and on the cash flow before gap fill.
             await page.goto(
                 get_url(
                     f"/reports?tab=package&start={YEAR_START}&end={year_end}&currency={CURRENCY}"
@@ -284,18 +282,16 @@ async def run_sparse_then_fill(
             )
             await page.get_by_role("button", name="US-like", exact=True).click()
             readiness_card = page.locator("#package-readiness")
-            await expect(readiness_card).to_contain_text(
-                "Statement continuity gap", timeout=30000
-            )
+            await expect(readiness_card).to_contain_text(missing, timeout=30000)
             await page.goto(
                 get_url(
                     f"/reports?tab=cash-flow&start={YEAR_START}&end={year_end}&currency={CURRENCY}"
                 ),
                 wait_until="domcontentloaded",
             )
-            await expect(
-                page.get_by_text("Opening gap adjustment (3198)")
-            ).to_be_visible(timeout=30000)
+            await expect(page.get_by_text("A month is missing")).to_be_visible(
+                timeout=30000
+            )
 
             # Step 2: one middle month arrives; one missing month and its plug go
             await _upload(middle)

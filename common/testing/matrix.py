@@ -184,7 +184,6 @@ E2E_ROWS: tuple[E2ERow, ...] = (
             "apps/frontend/src/components/AppNav.tsx",
             "apps/frontend/src/components/navigation.ts",
             "apps/frontend/src/components/shell/",
-            "apps/frontend/src/components/workflow/",
         ),
     ),
     _e2e(

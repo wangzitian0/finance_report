@@ -292,16 +292,18 @@ async def test_offline_fx_allows_db_inverse_and_blocks_missing_fx_end_to_end(
     assert bs["is_balanced"] is False
     assert any("missing_fx" in str(w.get("type", "")) for w in bs["fx_warnings"])
 
-    readiness = await PackageAssembler().evaluate_readiness(
-        db,
-        user_id=test_user_id,
-        framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
-        start_date=date(2025, 4, 1),
-        end_date=date(2025, 4, 30),
-        as_of_date=date(2025, 4, 30),
-        currency="SGD",
-        base_currency="SGD",
-    )
+    readiness = (
+        await PackageAssembler().assemble(
+            db,
+            user_id=test_user_id,
+            framework_id=PersonalReportingFrameworkId.US_GAAP_LIKE,
+            start_date=date(2025, 4, 1),
+            end_date=date(2025, 4, 30),
+            as_of_date=date(2025, 4, 30),
+            currency="SGD",
+            base_currency="SGD",
+        )
+    ).readiness
     assert readiness.state is PersonalReportPackageReadinessState.BLOCKED
     assert any(b.code == "missing_fx_rates" for b in readiness.blockers)
 

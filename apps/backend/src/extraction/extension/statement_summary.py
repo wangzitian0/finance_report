@@ -6,17 +6,11 @@ custody account from the ``StatementSummary`` conform via the source document.
 The ``StatementSummary`` conform is now written directly by the ingestion pipeline
 (``ExtractionService.parse_document`` + ``dual_write_layer2``), so the legacy
 ``BankStatement`` -> ``StatementSummary`` mirror (``sync_statement_summary``) is gone.
-
-Also holds ``get_statement_event_sources`` (consumed directly by the
-``workflow`` domain package), returning a plain read-model shape owned by
-extraction rather than leaking the ``StatementSummary`` ORM instance.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
-from datetime import datetime
 from decimal import Decimal
 from typing import Protocol
 from uuid import UUID
@@ -28,43 +22,6 @@ from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.platform import paginate
-
-
-@dataclass(frozen=True)
-class StatementEventSource:
-    """Extraction-owned statement read shape consumed by workflow derivation."""
-
-    id: UUID
-    user_id: UUID
-    uploaded_document_id: UUID | None
-    file_hash: str
-    status: str
-    created_at: datetime
-    updated_at: datetime | None
-
-
-async def get_statement_event_sources(db: AsyncSession, user_id: UUID) -> list[StatementEventSource]:
-    """Read model for workflow event derivation.
-
-    Returns every ``StatementSummary`` row for the user as the plain
-    ``StatementEventSource`` shape instead of leaking the ORM class or enum
-    types. Ordered by creation so workflow does not need a second sort.
-    """
-    result = await db.execute(
-        select(StatementSummary).where(StatementSummary.user_id == user_id).order_by(StatementSummary.created_at)
-    )
-    return [
-        StatementEventSource(
-            id=statement.id,
-            user_id=statement.user_id,
-            uploaded_document_id=statement.uploaded_document_id,
-            file_hash=statement.file_hash,
-            status=statement.status.value,
-            created_at=statement.created_at,
-            updated_at=statement.updated_at,
-        )
-        for statement in result.scalars().all()
-    ]
 
 
 async def list_user_statement_summaries(

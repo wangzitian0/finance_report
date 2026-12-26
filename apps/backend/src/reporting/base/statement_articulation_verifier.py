@@ -105,7 +105,7 @@ def verify_three_statement_articulation(
         failures.append(
             ArticulationCheckFailure(
                 code="statement_net_income_mismatch",
-                message="Statement net income differs from the ledger for its cumulative or selected period.",
+                message="The income in a statement is not the income in the books.",
                 severity="error",
                 delta=cumulative_delta if cumulative_delta != Decimal("0") else period_delta,
             )
@@ -125,7 +125,7 @@ def verify_three_statement_articulation(
         failures.append(
             ArticulationCheckFailure(
                 code="cash_flow_rollforward_failed",
-                message="Beginning cash plus net cash flow and opening balance adjustment does not equal ending cash.",
+                message="The cash at the start and what moved do not add up to the cash at the end.",
                 severity="error",
                 delta=cash_delta,
             )
@@ -134,7 +134,7 @@ def verify_three_statement_articulation(
         failures.append(
             ArticulationCheckFailure(
                 code="cash_flow_bridge_failed",
-                message="Cash flow bridge discrepancy or unclassified cash movement prevents reconciliation.",
+                message="The cash flow does not explain all of the change in cash.",
                 severity="error",
                 delta=cash_flow_discrepancy
                 if cash_flow_discrepancy not in (None, Decimal("0"))
@@ -145,7 +145,7 @@ def verify_three_statement_articulation(
         failures.append(
             ArticulationCheckFailure(
                 code="cash_flow_balance_sheet_mismatch",
-                message="Cash flow ending cash does not match balance sheet cash total.",
+                message="The cash at the end of the cash flow is not the cash on the balance sheet.",
                 severity="error",
                 delta=cash_flow_ending_cash - balance_sheet_cash_total,
             )
@@ -162,7 +162,7 @@ def verify_three_statement_articulation(
             failures.append(
                 ArticulationCheckFailure(
                     code="net_worth_rollforward_failed",
-                    message="Change in net worth does not reconcile to period net income and equity/valuation changes.",
+                    message="The change in net worth is not explained by income and values.",
                     severity="error",
                     delta=rollforward_diff,
                 )
@@ -173,7 +173,7 @@ def verify_three_statement_articulation(
         failures.append(
             ArticulationCheckFailure(
                 code="missing_fx_rates",
-                message=f"Missing FX rates block complete restatement: {', '.join(normalized_fx)}.",
+                message=f"There is no exchange rate for {', '.join(normalized_fx)}.",
                 severity="error",
                 delta=None,
             )

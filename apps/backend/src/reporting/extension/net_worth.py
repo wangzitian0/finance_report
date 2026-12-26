@@ -248,7 +248,6 @@ async def get_net_worth_allocation_schedule(
         "total_liabilities": total_liabilities,
         "net_worth": net_worth,
         "rows": rows,
-        "opening_balance_warnings": balance_sheet.get("opening_balance_warnings", []),
         "portfolio_warnings": balance_sheet.get("portfolio_warnings", []),
         "excluded_holdings": balance_sheet["excluded_holdings"],
     }

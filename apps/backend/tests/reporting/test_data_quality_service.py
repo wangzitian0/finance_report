@@ -67,7 +67,6 @@ async def test_compute_personal_data_quality_clean_and_defaults_to_base_currency
     assert empty_res.grade == QualityGrade.C_ATTENTION_NEEDED
     assert empty_res.temporal_continuity_invariant.is_healthy is False
     assert empty_res.lineage_anchors_invariant.is_healthy is False
-    assert any(a.action_type == "UPLOAD_STATEMENT" and a.action_url == "/upload" for a in empty_res.action_items)
 
     [acc] = await seed_accounts(db, test_user.id, ("DBS Checking", AccountType.ASSET))
     doc = UploadedDocument(
@@ -86,13 +85,12 @@ async def test_compute_personal_data_quality_clean_and_defaults_to_base_currency
     await db.flush()
 
     res = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 10, 1), currency="SGD")
-    assert (res.score, res.grade, res.currency, res.as_of_date, len(res.timeline), res.action_items) == (
+    assert (res.score, res.grade, res.currency, res.as_of_date, len(res.timeline)) == (
         100,
         QualityGrade.A_AUDIT_READY,
         "SGD",
         date(2026, 10, 1),
         12,
-        [],
     )
     assert all(
         inv.is_healthy
@@ -134,8 +132,6 @@ async def test_compute_personal_data_quality_imbalanced_and_multi_gap(
         and res.score <= 60
     )
     assert res.grade in (QualityGrade.C_ATTENTION_NEEDED, QualityGrade.D_OUT_OF_BALANCE)
-    p0 = [a for a in res.action_items if a.priority == "P0"]
-    assert len(p0) == 1 and (p0[0].action_type, p0[0].score_boost) == ("RESOLVE_EQUATION", 40)
 
     mock_diag.return_value = EquationDiagnosticResult(
         is_balanced=False,
@@ -190,12 +186,9 @@ async def test_compute_personal_data_quality_temporal_gap_and_pending_and_no_stm
     assert (
         feb.has_gap is True and feb.status == "GAP_DETECTED" and res.temporal_continuity_invariant.is_healthy is False
     )
-    assert "2026-02" in next(a for a in res.action_items if a.action_type == "UPLOAD_STATEMENT").title
 
     res_may = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 5, 31), currency="SGD")
     assert next(b for b in res_may.timeline if b.month == "2026-05").status == "PENDING_PROCESSING"
-    waiting = [a for a in res_may.action_items if a.action_type == "OPEN_FILE"]
-    assert len(waiting) == 1 and "1 File(s) Not in the Books" in waiting[0].title and waiting[0].action_url == "/upload"
 
 
 async def test_compute_personal_data_quality_ledger_entries_without_statements_is_not_100(
@@ -213,7 +206,6 @@ async def test_compute_personal_data_quality_ledger_entries_without_statements_i
             res_no_stmt.lineage_anchors_invariant,
         )
     )
-    assert any(a.action_type == "UPLOAD_STATEMENT" for a in res_no_stmt.action_items)
 
 
 async def test_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
@@ -235,10 +227,7 @@ async def test_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
         res.timeline[-1].status,
         res.timeline[-3].status,
     ) == (12, "2024-04", "2025-03", "HEALTHY", "HEALTHY")
-    assert (
-        next(b for b in res.timeline if b.month == "2025-02").status == "GAP_DETECTED"
-        and "2025-02" in res.temporal_continuity_invariant.detail
-    )
+    assert next(b for b in res.timeline if b.month == "2025-02").status == "GAP_DETECTED"
 
     doc = UploadedDocument(
         id=uuid4(),
@@ -283,8 +272,6 @@ async def test_reporting_2726_3_and_2822_1_timeline_anchor_and_pending_stage1(
         True,
         Decimal("0"),
     )
-    act_types = [a.action_type for a in res_pend.action_items]
-    assert "OPEN_FILE" in act_types and "RECONCILE_TRANSACTIONS" not in act_types
 
 
 async def test_reporting_2832_2_zero_change_gap_verified_and_material_gaps_ranked_by_delta(
@@ -328,7 +315,6 @@ async def test_reporting_2832_2_zero_change_gap_verified_and_material_gaps_ranke
     assert (
         next(b for b in res_zero.timeline if b.month == "2026-02").status == "HEALTHY"
         and res_zero.temporal_continuity_invariant.is_healthy is True
-        and not any(a.action_type == "UPLOAD_STATEMENT" for a in res_zero.action_items)
     )
 
     db.add_all(
@@ -380,23 +366,11 @@ async def test_reporting_2832_2_zero_change_gap_verified_and_material_gaps_ranke
         ]
     )
     await db.flush()
-    uploads = [
-        a
-        for a in (
-            await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 3, 31), currency="SGD")
-        ).action_items
-        if a.action_type == "UPLOAD_STATEMENT"
-    ]
-    assert (
-        len(uploads) == 2
-        and "DBS Multiplier (*3333)" in uploads[0].title
-        and "+4600.00 SGD" in uploads[0].description
-        and "92%" in uploads[0].description
-    )
-    assert (
-        "UOB Cash (*2222)" in uploads[1].title
-        and "+400.00 SGD" in uploads[1].description
-        and "8%" in uploads[1].description
+    # One month is missing for the two accounts whose balance moved; the dormant account does not make it two.
+    moved = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 3, 31), currency="SGD")
+    assert (moved.temporal_continuity_invariant.is_healthy, moved.temporal_continuity_invariant.delta) == (
+        False,
+        Decimal("1"),
     )
 
 
@@ -432,7 +406,7 @@ async def test_reporting_2832_3_tiny_plug_and_missing_boundary_balances_branches
     )
     await db.flush()
     res_tiny = await compute_personal_data_quality(db, test_user.id, as_of_date=date(2026, 3, 31), currency="SGD")
-    assert "minor cross-period rounding absorbed" in res_tiny.temporal_continuity_invariant.summary
+    assert "under 0.1%" in res_tiny.temporal_continuity_invariant.detail
 
     db.add_all(
         [

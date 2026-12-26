@@ -136,26 +136,6 @@ def test_pricing_manualvaluation_10_pricing_owns_the_manual_valuation_mapping() 
 
 
 @pytest.mark.no_db
-def test_workflow_cqrs_read_projection_invariants() -> None:
-    """workflow is an L3 CQRS read projection owning zero FKs to write tables and zero inbound write-domain edges."""
-    from common.meta.base.layering import CQRS_PROJECTION_PACKAGES, PACKAGE_LAYER
-
-    assert CQRS_PROJECTION_PACKAGES == frozenset({"workflow"})
-    assert PACKAGE_LAYER["workflow"] == "domain"
-
-    allowed_fk_targets = frozenset({"users", "workflow_sessions", "workflow_events", "workflow_sync_states"})
-    workflow_tables = [t for name, t in Base.metadata.tables.items() if name.startswith("workflow_")]
-    assert {t.name for t in workflow_tables} == {"workflow_sessions", "workflow_events", "workflow_sync_states"}
-    fk_violations = [
-        f"{t.name}.{fk.column.table.name}"
-        for t in workflow_tables
-        for fk in t.foreign_keys
-        if fk.column.table.name not in allowed_fk_targets
-    ]
-    assert fk_violations == [], f"Unexpected CQRS FK dependencies: {fk_violations}"
-
-
-@pytest.mark.no_db
 def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
     """Explicit orm_registry registers all 54 tables and cleaned package roots export zero ORM tables."""
     import importlib
@@ -189,7 +169,6 @@ def test_orm_registry_and_root_all_orm_export_guardrail() -> None:
         "portfolio",
         "pricing",
         "reporting",
-        "workflow",
     )
     leaks: list[str] = []
     for pkg_name in cleaned:

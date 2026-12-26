@@ -71,7 +71,7 @@ describe("CashFlowPage", () => {
     },
   );
 
-  it("renders amber 3198 gap badge instead of green Reconciles when opening_stock_adjustment is non-zero", async () => {
+  it("says that a month is missing instead of Reconciles, and links to its upload", async () => {
     api.mockResolvedValue(
       F.makeCashFlow({
         start_date: "2026-01-01",
@@ -95,10 +95,10 @@ describe("CashFlowPage", () => {
     );
     render(<ReportsPage />);
     const rec = await F.fLbl("Cash reconciliation");
-    expect(rec).toHaveTextContent(/Opening gap adjustment \(3198\)/i);
-    expect(rec).toHaveTextContent(/Missing month\(s\): 2025-02/i);
+    expect(rec).toHaveTextContent("⚠ A month is missing");
+    expect(rec).toHaveTextContent("No file covers 2025-02.");
     expect(rec).not.toHaveTextContent("✓ Reconciles");
-    expect(F.lnk("Upload missing intermediate statements")).toHaveAttribute(
+    expect(F.lnk("Upload the missing statements")).toHaveAttribute(
       "href",
       "/upload?month=2025-02",
     );
@@ -120,9 +120,9 @@ describe("CashFlowPage", () => {
     );
     render(<ReportsPage />);
     const rec = await F.fLbl("Cash reconciliation");
-    expect(rec).toHaveTextContent(/Opening gap adjustment \(3198\)/i);
+    expect(rec).toHaveTextContent("⚠ A month is missing");
     expect(rec).not.toHaveTextContent("✓ Reconciles");
-    expect(F.lnk("Upload missing intermediate statements")).toHaveAttribute(
+    expect(F.lnk("Upload the missing statements")).toHaveAttribute(
       "href",
       "/upload?month=2026-02",
     );

@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import {
-  AlertTriangle,
   CheckCircle2,
   DatabaseZap,
   LineChart,
@@ -10,7 +9,6 @@ import {
   ShieldAlert,
 } from "lucide-react";
 
-import { humanizeWorkflowText } from "@/components/workflow/workflowFormat";
 import routeMap from "@/lib/route-map.json";
 import { humanizeIdentifier } from "@/lib/statusLabels";
 import type { AdvisorSuggestion } from "@/lib/types";
@@ -57,7 +55,6 @@ export function safeAdvisorHref(href: string): string {
 
 function titleForSuggestion(suggestion: AdvisorSuggestion): string {
   const tier = suggestion.confidence_tier.toLowerCase();
-  if (tier.includes("blocked")) return "Readiness blocker";
   if (tier.includes("stale")) return "Refresh market data";
   if (tier.includes("review")) return "Needs review";
   if (tier.includes("deterministic")) return "Ready facts";
@@ -66,7 +63,6 @@ function titleForSuggestion(suggestion: AdvisorSuggestion): string {
 
 function iconForSuggestion(suggestion: AdvisorSuggestion) {
   const tier = suggestion.confidence_tier.toLowerCase();
-  if (tier.includes("blocked")) return AlertTriangle;
   if (tier.includes("stale")) return LineChart;
   if (tier.includes("review")) return ShieldAlert;
   if (tier.includes("deterministic")) return CheckCircle2;
@@ -76,8 +72,8 @@ function iconForSuggestion(suggestion: AdvisorSuggestion) {
 function promptForSuggestion(suggestion: AdvisorSuggestion): string {
   return [
     "Explain this Advisor Brief item using only the cited application facts.",
-    `Basis: ${humanizeWorkflowText(suggestion.basis)}`,
-    `Limitation: ${humanizeWorkflowText(suggestion.limitation)}`,
+    `Basis: ${suggestion.basis}`,
+    `Limitation: ${suggestion.limitation}`,
     `Sources: ${suggestion.source_refs?.join(", ") || "not provided"}`,
     `Next action: ${safeAdvisorHref(suggestion.next_action_href)}`,
   ].join("\n");
@@ -94,7 +90,7 @@ interface AdvisorBriefProps {
 export function AdvisorBrief({
   suggestions,
   title = "Advisor Brief",
-  description = "Application guidance from structured readiness, trust, workflow, market, portfolio, and cash-flow facts.",
+  description = "What your open points, market prices and holdings say right now.",
   compact = false,
   className = "",
 }: AdvisorBriefProps) {
@@ -104,8 +100,8 @@ export function AdvisorBrief({
     <section className={`card p-5 ${className}`} aria-label="Advisor Brief" data-testid="advisor-brief">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold">{humanizeWorkflowText(title)}</h2>
-          {!compact ? <p className="mt-2 max-w-3xl text-sm text-muted">{humanizeWorkflowText(description)}</p> : null}
+          <h2 className="text-lg font-semibold">{title}</h2>
+          {!compact ? <p className="mt-2 max-w-3xl text-sm text-muted">{description}</p> : null}
         </div>
         <Link
           href={`/chat?prompt=${encodeURIComponent("Summarize my current Advisor Brief and list the safest next action.")}`}
@@ -133,11 +129,11 @@ export function AdvisorBrief({
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-semibold">{humanizeWorkflowText(titleText)}</h3>
+                    <h3 className="text-sm font-semibold">{titleText}</h3>
                     <span className="badge badge-muted">{humanizeIdentifier(suggestion.confidence_tier)}</span>
                   </div>
-                  <p className="mt-2 break-words text-sm">{humanizeWorkflowText(suggestion.basis)}</p>
-                  <p className="mt-2 break-words text-xs text-muted">{humanizeWorkflowText(suggestion.limitation)}</p>
+                  <p className="mt-2 break-words text-sm">{suggestion.basis}</p>
+                  <p className="mt-2 break-words text-xs text-muted">{suggestion.limitation}</p>
                 </div>
               </div>
 
@@ -145,7 +141,7 @@ export function AdvisorBrief({
                 {suggestion.source_refs && suggestion.source_refs.length > 0 ? (
                   suggestion.source_refs.map((source, sourceIndex) => (
                     <span key={`${source}-${sourceIndex}`} className="badge badge-info">
-                      {humanizeIdentifier(humanizeWorkflowText(source))}
+                      {humanizeIdentifier(source)}
                     </span>
                   ))
                 ) : (

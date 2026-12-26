@@ -59,14 +59,9 @@ export interface FxWarning {
   [key: string]: string | undefined;
 }
 
-type WithFxWarnings<T, Extra extends keyof T = never> = Omit<T, "fx_warnings" | Extra> & {
-  fx_warnings?: FxWarning[];
-} & ([Extra] extends [never] ? unknown : { [K in Extra]?: FxWarning[] });
+type WithFxWarnings<T> = Omit<T, "fx_warnings"> & { fx_warnings?: FxWarning[] };
 
-export type BalanceSheetResponse = WithFxWarnings<
-  Schemas["BalanceSheetResponse"],
-  "opening_balance_warnings"
->;
+export type BalanceSheetResponse = WithFxWarnings<Schemas["BalanceSheetResponse"]>;
 export type IncomeStatementTrend = Schemas["IncomeStatementTrend"];
 export type IncomeStatementResponse = WithFxWarnings<Schemas["IncomeStatementResponse"]>;
 export type CashFlowItem = Schemas["CashFlowItem"];
@@ -301,7 +296,6 @@ function normalizePackagePayload(
       balance_sheet: {
         ...balance_sheet,
         fx_warnings: normalizeFxWarningRows(balance_sheet.fx_warnings),
-        opening_balance_warnings: normalizeFxWarningRows(balance_sheet.opening_balance_warnings),
       },
       income_statement: {
         ...income_statement,
@@ -333,21 +327,7 @@ export function normalizePersonalReportPackageSnapshot(
   };
 }
 
-export type WorkflowPrimaryState = Schemas["WorkflowPrimaryState"];
-export type WorkflowNextActionType = Schemas["WorkflowNextActionType"];
-export type WorkflowReportReadinessState = Schemas["WorkflowReportReadinessState"];
-export type WorkflowEventFamily = Schemas["WorkflowEventFamily"];
-export type WorkflowEventSeverity = Schemas["WorkflowEventSeverity"];
-export type WorkflowEventStatus = Schemas["WorkflowEventStatus"];
-export type WorkflowReportImpact = Schemas["WorkflowReportImpact"];
-export type WorkflowSessionStatus = Schemas["WorkflowSessionStatus"];
-export type WorkflowNextActionResponse = Schemas["WorkflowNextActionResponse"];
-export type WorkflowReportReadinessResponse = Schemas["WorkflowReportReadinessResponse"];
-export type WorkflowEventCountsResponse = Schemas["WorkflowEventCountsResponse"];
-export type WorkflowSessionSummaryResponse = Schemas["WorkflowSessionSummaryResponse"];
-export type WorkflowStatusResponse = Schemas["WorkflowStatusResponse"];
-export type WorkflowEventResponse = Schemas["WorkflowEventResponse"];
-export type WorkflowEventListResponse = Schemas["WorkflowEventListResponse"];
+export type OpenPoint = Schemas["OpenPoint"];
 export type AnnualizedIncomeScheduleIncome = Schemas["AnnualizedIncomeScheduleIncome"];
 export type AnnualizedIncomeScheduleHolding = Schemas["AnnualizedIncomeScheduleHolding"];
 export type AnnualizedIncomeScheduleNetWorthTreatment = Schemas["AnnualizedIncomeScheduleNetWorthTreatment"];
@@ -381,4 +361,3 @@ export type PersonalDataQualityHealthResponse = Schemas["PersonalDataQualityHeal
 export type QualityGrade = Schemas["QualityGrade"];
 export type InvariantStatus = Schemas["InvariantStatus"];
 export type MonthContinuityBucket = Schemas["MonthContinuityBucket"];
-export type QualityActionItem = Schemas["QualityActionItem"];

@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit.money import to_money
@@ -23,7 +23,7 @@ from src.ledger.orm.journal import (
 )
 from src.platform import require_base_currency
 
-__all__ = ["get_opening_balance_readiness", "initialize_opening_positions"]
+__all__ = ["initialize_opening_positions"]
 
 
 async def initialize_opening_positions(
@@ -198,33 +198,3 @@ async def initialize_opening_positions(
             journal_entry_id=entry.id if entry is not None and amount != 0 else None,
         )
     return entry
-
-
-async def get_opening_balance_readiness(db: AsyncSession, user_id: UUID) -> dict:
-    """An initialized account never masks another account's missing starting stock."""
-    positions = await list_opening_positions(db, user_id=user_id, as_of=date.max)
-    initialized = {p.account_id: p for p in positions}
-    opening_ids = {p.journal_entry_id for p in positions if p.journal_entry_id}
-    rows = (
-        await db.execute(
-            select(Account.id, func.min(JournalEntry.entry_date))
-            .join(JournalLine, JournalLine.account_id == Account.id)
-            .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
-            .where(
-                Account.user_id == user_id,
-                JournalEntry.user_id == user_id,
-                Account.is_system.is_(False),
-                Account.type.in_([AccountType.ASSET, AccountType.LIABILITY]),
-                active_journal_entry_filter(JournalEntry),
-                JournalEntry.id.notin_(opening_ids),
-            )
-            .group_by(Account.id)
-        )
-    ).all()
-    needs = any(aid not in initialized or initialized[aid].effective_date > first_date for aid, first_date in rows)
-    return {
-        "needs_opening_balance": needs,
-        "has_activity": bool(rows),
-        "has_opening_entry": bool(initialized),
-        "earliest_activity_date": min((row[1] for row in rows), default=None),
-    }

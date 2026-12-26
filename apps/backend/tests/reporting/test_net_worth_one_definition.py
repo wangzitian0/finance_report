@@ -242,12 +242,13 @@ async def test_reporting_net_worth_scope_9_10_13_14_missing_valuation_fx_rate(
     assert full_resp.status_code == 400 and "No FX rate available" in full_resp.text
 
     dq_gap = (await client.get(f"/reports/data-quality?as_of_date={AS_OF.isoformat()}&currency=SGD")).json()
-    assert "resolve_valuation_fx_rate" not in [i["id"] for i in dq_normal["action_items"]]
-    fx_items = [i for i in dq_gap["action_items"] if i["id"] == "resolve_valuation_fx_rate"]
-    assert [(i["action_type"], i["score_boost"], i["title"]) for i in fx_items] == [
-        ("RESOLVE_FX_RATE", 0, "A Restricted Holding Has No FX Rate")
-    ] and "No FX rate available for USD/SGD" in fx_items[0]["description"]
-    assert (dq_gap["score"], dq_gap["equation_invariant"]) == (dq_normal["score"], dq_normal["equation_invariant"])
+    # A restricted holding without a rate is said by the check itself; it changes neither the score nor the result.
+    assert "leaves restricted holdings out" not in dq_normal["equation_invariant"]["detail"]
+    assert "leaves restricted holdings out" in dq_gap["equation_invariant"]["detail"]
+    assert dq_gap["score"] == dq_normal["score"]
+    assert [dq_gap["equation_invariant"][key] for key in ("is_healthy", "delta")] == [
+        dq_normal["equation_invariant"][key] for key in ("is_healthy", "delta")
+    ]
 
     doc = await _assemble(db, test_user.id, include_restricted=False)
     sched = doc.sections.annualized_income_long_term
@@ -268,7 +269,8 @@ async def test_reporting_net_worth_scope_9_10_13_14_missing_valuation_fx_rate(
     assert (
         excl["message"].startswith("No FX rate available for USD/SGD")
         and any("Employer RSU (USD 1,000.00)" in n for n in sched.notes)
-        and "restricted_holding_fx_unavailable" in [b.code for b in doc.readiness.blockers]
+        # A holding without a rate is left out and named in the note; no figure contradicts another.
+        and doc.readiness.blockers == []
     )
 
 
@@ -359,12 +361,12 @@ def test_reporting_net_worth_scope_11_20_22_pure_disclosures_and_legacy_shape() 
 
 
 @pytest.mark.parametrize(
-    ("cause_name", "second_err", "expected_calls", "expected_title", "raises_match"),
+    ("cause_name", "second_err", "expected_calls", "raises_match"),
     [
-        ("NoObservationError", None, [True, False], "A Restricted Holding Has No FX Rate", None),
-        ("PricingError", None, [True, False], "A Restricted Holding Did Not Convert to SGD", None),
-        ("NoObservationError", ReportError("ledger FX rate missing"), [True, False], None, "ledger FX rate missing"),
-        (None, ValueError("unsupported period"), [True], None, "unsupported period"),
+        ("NoObservationError", None, [True, False], None),
+        ("PricingError", None, [True, False], None),
+        ("NoObservationError", ReportError("ledger FX rate missing"), [True, False], "ledger FX rate missing"),
+        (None, ValueError("unsupported period"), [True], "unsupported period"),
     ],
 )
 async def test_reporting_net_worth_scope_18_19_data_quality_fx_fallback_and_errors(
@@ -374,7 +376,6 @@ async def test_reporting_net_worth_scope_18_19_data_quality_fx_fallback_and_erro
     cause_name: str | None,
     second_err: Exception | None,
     expected_calls: list[bool],
-    expected_title: str | None,
     raises_match: str | None,
 ) -> None:
     import src.pricing as pricing
@@ -408,7 +409,7 @@ async def test_reporting_net_worth_scope_18_19_data_quality_fx_fallback_and_erro
     else:
         res = await service.compute_personal_data_quality(db, test_user.id, as_of_date=AS_OF, currency="SGD")
         assert (res.equation_invariant.is_healthy, res.equation_invariant.delta) == (False, Decimal("12.34"))
-        assert [i.title for i in res.action_items if i.id == "resolve_valuation_fx_rate"] == [expected_title]
+        assert "leaves restricted holdings out" in res.equation_invariant.detail
     assert calls == expected_calls
 
 
@@ -559,7 +560,7 @@ async def test_issue_2659_case_3_different_first_dates_for_mortgage_and_property
     ]
 
 
-async def test_data_quality_caliber_disagreed_and_fx_gap_action_item(db: AsyncSession, test_user, monkeypatch) -> None:
+async def test_data_quality_caliber_disagreed_and_fx_gap(db: AsyncSession, test_user, monkeypatch) -> None:
     """#2964: Restricted/FX fallback emits RESOLVE_FX_RATE action item, and disagreed calibers penalize quality."""
     from src.extraction import BankStatementStatus
     from src.pricing import NoObservationError
@@ -602,7 +603,7 @@ async def test_data_quality_caliber_disagreed_and_fx_gap_action_item(db: AsyncSe
 
     monkeypatch.setattr(dqs, "run_balance_sheet_diagnostics", diag_fx_then_balanced)
     quality = await dqs.compute_personal_data_quality(db, test_user.id, as_of_date=AS_OF, currency="SGD")
-    assert any(item.id == "resolve_valuation_fx_rate" for item in quality.action_items)
+    assert "leaves restricted holdings out" in quality.equation_invariant.detail
     assert quality.lineage_anchors_invariant.is_healthy is False
-    assert "disagreed" in quality.lineage_anchors_invariant.summary
+    assert "disagreed" in quality.lineage_anchors_invariant.detail
     assert quality.score < 100

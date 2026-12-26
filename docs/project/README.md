@@ -16,7 +16,6 @@ Tracked by [milestone "Usable: a year of real data on prod"](https://github.com/
 | Reports & framework policy | [`common/reporting/readme.md`](../../common/reporting/readme.md) |
 | Portfolio & asset lifecycle | [`common/portfolio/readme.md`](../../common/portfolio/readme.md) · [`common/pricing/readme.md`](../../common/pricing/readme.md) |
 | AI advisor & LLM runtime | [`common/advisor/readme.md`](../../common/advisor/readme.md) · [`common/llm/readme.md`](../../common/llm/readme.md) |
-| Workflow events | [`common/workflow/workflow-events.md`](../../common/workflow/workflow-events.md) |
 | Platform, identity & observability | [`common/platform/readme.md`](../../common/platform/readme.md) · [`common/identity/readme.md`](../../common/identity/readme.md) · [`common/observability/observability.md`](../../common/observability/observability.md) |
 | Testing & meta contracts | [`common/testing/ci-cd.md`](../../common/testing/ci-cd.md) · [`common/meta/readme.md`](../../common/meta/readme.md) |
 

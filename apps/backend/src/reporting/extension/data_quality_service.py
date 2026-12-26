@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -17,19 +16,14 @@ from src.extraction import (
     StatementDataQualityRow,
     list_active_statement_summaries_for_data_quality,
 )
-from src.ledger import (
-    account_service,
-    count_posted_journal_entries,
-    list_account_names_by_ids,
-)
+from src.ledger import account_service, count_posted_journal_entries
 from src.observability import get_logger
 from src.platform import require_base_currency
-from src.pricing import NoObservationError, PricingError
+from src.pricing import PricingError
 from src.reporting.base.data_quality_types import (
     InvariantStatus,
     MonthContinuityBucket,
     PersonalDataQualityHealthResponse,
-    QualityActionItem,
     QualityGrade,
 )
 from src.reporting.extension.diagnostics import run_balance_sheet_diagnostics
@@ -59,57 +53,6 @@ def _months_between_exclusive(start_month: str, end_month: str) -> list[str]:
     return months
 
 
-def _action(
-    action_id: str,
-    priority: Literal["P0", "P1", "P2"],
-    title: str,
-    description: str,
-    score_boost: int,
-    action_type: Literal[
-        "UPLOAD_STATEMENT",
-        "OPEN_FILE",
-        "CATEGORIZE_TRANSACTIONS",
-        "RESOLVE_EQUATION",
-        "RESOLVE_FX_RATE",
-    ],
-    action_url: str,
-) -> QualityActionItem:
-    return QualityActionItem(
-        id=action_id,
-        priority=priority,
-        title=title,
-        description=description,
-        score_boost=score_boost,
-        action_type=action_type,
-        action_url=action_url,
-    )
-
-
-@dataclass(frozen=True)
-class AccountGapDiagnostic:
-    """Materiality diagnostic for an adjacent statement pair on one account (#2832)."""
-
-    account_key: str
-    account_label: str
-    currency: str
-    prev_end: date
-    next_start: date
-    missing_months: tuple[str, ...]
-    delta: Decimal
-    abs_delta: Decimal
-    scale: Decimal
-    relative_ratio: Ratio
-    tier: Literal["zero_change", "tiny_plug", "material_gap"]
-
-
-@dataclass(frozen=True)
-class FxGap:
-    """An FX error of the full scope that the equation check worked around (#2645)."""
-
-    message: str
-    rate_missing: bool
-
-
 async def compute_personal_data_quality(
     db: AsyncSession,
     user_id: UUID,
@@ -118,12 +61,12 @@ async def compute_personal_data_quality(
     currency: str | None = None,
     base_currency: str | None = None,
 ) -> PersonalDataQualityHealthResponse:
-    """Compute complete financial data quality, invariants, timeline, and actions."""
+    """Compute complete financial data quality, invariants and timeline."""
     report_date = as_of_date or date.today()
     resolved_base = require_base_currency(base_currency or currency)
     report_currency = _normalize_currency(currency or resolved_base)
 
-    fx_gap: FxGap | None = None
+    without_restricted = False
     try:
         diag_result = await run_balance_sheet_diagnostics(
             db, user_id, as_of_date=report_date, currency=report_currency, base_currency=resolved_base
@@ -131,7 +74,7 @@ async def compute_personal_data_quality(
     except ReportError as exc:
         if not isinstance(exc.__cause__, PricingError):
             raise
-        fx_gap = FxGap(message=str(exc), rate_missing=isinstance(exc.__cause__, NoObservationError))
+        without_restricted = True
         diag_result = await run_balance_sheet_diagnostics(
             db,
             user_id,
@@ -149,13 +92,16 @@ async def compute_personal_data_quality(
             if equation_healthy
             else f"Balance sheet discrepancy detected: {diag_result.equation_delta} {report_currency}"
         ),
-        detail=diag_result.suggested_action,
+        detail=(
+            "A restricted holding did not convert to this currency, so this check leaves restricted holdings out."
+            if without_restricted
+            else diag_result.suggested_action
+        ),
         delta=diag_result.equation_delta,
     )
 
     raw_statements = await list_active_statement_summaries_for_data_quality(db, user_id)
     pending_statuses = {BankStatementStatus.UPLOADED, BankStatementStatus.PARSING, BankStatementStatus.PARSED}
-    pending_count = sum(1 for s in raw_statements if s.status in pending_statuses)
 
     earliest_statement_month: str | None = None
     latest_statement_month: str | None = None
@@ -182,11 +128,6 @@ async def compute_personal_data_quality(
         for y, m in (_shift_months(anchor_date.year, anchor_date.month, -i),)
     ]
 
-    account_ids = {s.account_id for s in raw_statements if s.account_id is not None}
-    account_names_by_id: dict[UUID, str] = (
-        await list_account_names_by_ids(db, user_id=user_id, account_ids=account_ids) if account_ids else {}
-    )
-
     statements_by_account: dict[str, list[StatementDataQualityRow]] = {}
     for st in raw_statements:
         if st.status != BankStatementStatus.APPROVED or st.period_start is None:
@@ -198,12 +139,12 @@ async def compute_personal_data_quality(
         )
         statements_by_account.setdefault(acc_key, []).append(st)
 
-    gap_diagnostics: list[AccountGapDiagnostic] = []
     zero_change_verified_months: set[str] = set()
     tiny_plug_months: set[str] = set()
     material_gap_months: set[str] = set()
+    material_gaps: list[str] = []
 
-    for acc_key, acc_stmts in statements_by_account.items():
+    for acc_stmts in statements_by_account.values():
         ordered = sorted(acc_stmts, key=lambda s: s.chain_sort_key)
         for s_prev, s_next in zip(ordered, ordered[1:], strict=False):
             if s_prev.period_end is None or s_next.period_start is None:
@@ -217,59 +158,21 @@ async def compute_personal_data_quality(
             if prev_close is None or next_open is None:
                 # A file that printed no balance proves nothing about the months between.
                 continue
-            delta = next_open - prev_close
-            abs_delta = abs(delta)
-            scale = max(abs(prev_close), abs(next_open), Decimal("100"))
-            rel_ratio = Ratio.fraction(abs_delta, scale)
-
-            if not has_date_gap and abs_delta <= account_service.CROSS_PERIOD_GAP_PLUG_TOLERANCE:
-                continue
+            abs_delta = abs(next_open - prev_close)
 
             if abs_delta <= account_service.CROSS_PERIOD_GAP_PLUG_TOLERANCE:
-                tier: Literal["zero_change", "tiny_plug", "material_gap"] = "zero_change"
-                zero_change_verified_months.update(missing_months)
-            elif rel_ratio.value < Decimal("0.001"):
-                tier = "tiny_plug"
+                if has_date_gap:
+                    zero_change_verified_months.update(missing_months)
+            elif Ratio.fraction(abs_delta, max(abs(prev_close), abs(next_open), Decimal("100"))).value < Decimal(
+                "0.001"
+            ):
                 tiny_plug_months.update(missing_months or (next_month,))
             else:
-                tier = "material_gap"
                 material_gap_months.update(missing_months or (next_month,))
-
-            st_acc_id = s_next.account_id or s_prev.account_id
-            label = (
-                account_names_by_id.get(st_acc_id) or s_next.institution or "Account"
-                if st_acc_id
-                else (s_next.institution or s_prev.institution or "Account")
-            )
-            if s_next.account_last4 and s_next.account_last4 not in label:
-                label = f"{label} (*{s_next.account_last4})"
-
-            gap_diagnostics.append(
-                AccountGapDiagnostic(
-                    account_key=acc_key,
-                    account_label=label,
-                    currency=(s_next.currency or s_prev.currency or report_currency).upper(),
-                    prev_end=s_prev.period_end,
-                    next_start=s_next.period_start,
-                    missing_months=missing_months or (next_month,),
-                    delta=delta,
-                    abs_delta=abs_delta,
-                    scale=scale,
-                    relative_ratio=rel_ratio,
-                    tier=tier,
-                )
-            )
-
-    material_gaps = sorted(
-        (g for g in gap_diagnostics if g.tier == "material_gap"),
-        key=lambda g: (g.abs_delta, g.relative_ratio.value),
-        reverse=True,
-    )
-    tiny_gaps = [g for g in gap_diagnostics if g.tier == "tiny_plug"]
+                material_gaps.append((missing_months or (next_month,))[0])
 
     month_buckets: list[MonthContinuityBucket] = []
     total_gaps = 0
-    first_gap_month: str | None = None
 
     for m_key in window_months:
         st_list = statements_by_month.get(m_key, [])
@@ -297,7 +200,6 @@ async def compute_personal_data_quality(
             is_gap = in_span and not is_verified
             if is_gap:
                 total_gaps += 1
-                first_gap_month = first_gap_month or m_key
                 status_missing: ContinuityStatus = "GAP_DETECTED"
             else:
                 status_missing = "HEALTHY" if in_span and is_verified else "NO_DATA"
@@ -315,7 +217,6 @@ async def compute_personal_data_quality(
 
     if material_gaps and total_gaps == 0:
         total_gaps = len(material_gaps)
-        first_gap_month = material_gaps[0].missing_months[0]
 
     stats = await read_stats(db, user_id)
     posted_entry_count = await count_posted_journal_entries(db, user_id)
@@ -324,53 +225,29 @@ async def compute_personal_data_quality(
 
     temporal_healthy = total_gaps == 0 and not has_unanchored_activity and not is_empty_ledger
     temporal_delta = total_gaps if not has_unanchored_activity else 1
-    gap_code = account_service.UNEXPLAINED_GAP_EQUITY_CODE
     if temporal_healthy:
-        if tiny_gaps:
-            tiny_total = sum((g.abs_delta for g in tiny_gaps), Decimal("0"))
-            temporal_summary = (
-                f"Statement anchors verified (minor cross-period rounding absorbed in {gap_code} Gap Equity)"
-            )
-            temporal_detail = (
-                f"Minor cross-period variance ({tiny_total:.2f}) is within 0.1% materiality and absorbed in "
-                f"Unexplained Statement Gap Equity ({gap_code}); no missing statement upload required."
-            )
+        if tiny_plug_months:
+            temporal_summary = "Each statement starts near where the one before it ends"
+            temporal_detail = "The differences are under 0.1% of the balance. No statement is missing for them."
         elif zero_change_verified_months:
-            temporal_summary = "Continuous multi-period cash rollforward verified (zero-change gaps verified)"
-            temporal_detail = (
-                "Intermediate months with zero balance change between statements are automatically verified without "
-                "requiring redundant statement uploads."
-            )
+            temporal_summary = "The balances follow each other across the months without a statement"
+            temporal_detail = "Nothing moved in those months, so no statement is needed for them."
         else:
-            temporal_summary = "Continuous multi-period cash rollforward verified (zero gaps detected)"
-            temporal_detail = "All consecutive statements roll forward without missing periods."
+            temporal_summary = "Each statement starts where the one before it ends"
+            temporal_detail = "No month is missing."
     elif is_empty_ledger:
         temporal_summary = "No statements uploaded yet"
-        temporal_detail = "Upload your first bank or card statement to establish period rollforward continuity."
+        temporal_detail = "Upload your first bank or card statement."
     elif has_unanchored_activity:
-        temporal_summary = "No uploaded bank statements cover existing ledger activity"
-        temporal_detail = "Upload bank statements so transaction history has verified period rollforward."
-    elif material_gaps:
-        top_gap = material_gaps[0]
-        gap_period_str = (
-            top_gap.missing_months[0]
-            if len(top_gap.missing_months) == 1
-            else f"{top_gap.missing_months[0]}..{top_gap.missing_months[-1]}"
-        )
-        temporal_summary = f"{total_gaps} missing month gap(s) detected in financial timeline"
-        temporal_detail = (
-            f"Statement missing for {gap_period_str} on {top_gap.account_label} "
-            f"(unexplained movement {top_gap.delta:+.2f} {top_gap.currency}, {top_gap.relative_ratio.format_percent()} of balance; "
-            f"currently parked in {gap_code} Unexplained Statement Gap Equity). "
-            "Upload statement to improve Income Statement and Cash Flow precision."
-        )
+        temporal_summary = "No statement covers the entries in your books"
+        temporal_detail = "Upload the bank statements for them."
     else:
-        temporal_summary = f"{total_gaps} missing month gap(s) detected in financial timeline"
-        temporal_detail = f"Statement missing for {first_gap_month}. Upload statement to complete timeline continuity."
+        temporal_summary = "Some months have no statement"
+        temporal_detail = "The timeline below shows them."
 
     temporal_status = InvariantStatus(
         is_healthy=temporal_healthy,
-        name="Temporal Continuity & Rollforward",
+        name="Statements follow each other",
         summary=temporal_summary,
         detail=temporal_detail,
         delta=Decimal(temporal_delta),
@@ -382,10 +259,10 @@ async def compute_personal_data_quality(
         category_summary = "Every movement has a category"
         category_detail = "Nothing waits in To Confirm."
     elif stats.to_confirm > 0:
-        category_summary = f"{stats.to_confirm} transaction(s) wait for a category"
+        category_summary = "Some movements have no category"
         category_detail = "They are in the reports as To Confirm, because their text does not say what they were."
     else:
-        category_summary = f"{category_delta} ledger entry(s) have no uploaded statement behind them"
+        category_summary = "Some entries have no uploaded statement behind them"
         category_detail = "Upload bank statements, so that the reports can be checked against them."
 
     category_status = InvariantStatus(
@@ -415,18 +292,18 @@ async def compute_personal_data_quality(
         lineage_summary = "No source statements anchored yet"
         lineage_detail = "Upload your first statement to anchor report figures to source evidence."
     elif has_unanchored_activity:
-        lineage_summary = "Transactions exist without uploaded source statement anchors"
-        lineage_detail = "Upload source statements to anchor ledger transactions to immutable evidence."
+        lineage_summary = "Some entries have no uploaded statement behind them"
+        lineage_detail = "Upload the bank statements for them."
     elif caliber_disagreed_count > 0 and unlinked_count == 0:
-        lineage_summary = f"{caliber_disagreed_count} statement(s) have disagreed extraction calibers"
+        lineage_summary = "Two readings of a file did not agree"
         lineage_detail = "Two independent readings of a file disagreed. Compare its rows with the file."
     else:
-        lineage_summary = f"{unlinked_count} statement(s) missing immutable source file link"
-        lineage_detail = "Re-upload missing original document to anchor report evidence."
+        lineage_summary = "A statement has no stored file"
+        lineage_detail = "Upload the file again."
 
     lineage_status = InvariantStatus(
         is_healthy=lineage_healthy,
-        name="Evidence Lineage & Traceability Anchors",
+        name="Entries lead back to a file",
         summary=lineage_summary,
         detail=lineage_detail,
         delta=Decimal(lineage_delta),
@@ -455,132 +332,6 @@ async def compute_personal_data_quality(
         else QualityGrade.D_OUT_OF_BALANCE
     )
 
-    action_items: list[QualityActionItem] = []
-    if not equation_healthy:
-        action_items.append(
-            _action(
-                "resolve_equation_delta",
-                "P0",
-                "Resolve Balance Sheet Imbalance",
-                diag_result.suggested_action,
-                40,
-                "RESOLVE_EQUATION",
-                "/journal",
-            )
-        )
-    if fx_gap is not None:
-        action_items.append(
-            _action(
-                "resolve_valuation_fx_rate",
-                "P1",
-                (
-                    "A Restricted Holding Has No FX Rate"
-                    if fx_gap.rate_missing
-                    else f"A Restricted Holding Did Not Convert to {report_currency}"
-                ),
-                (
-                    f"The full net worth cannot convert a restricted or illiquid valuation: {fx_gap.message}. "
-                    + (
-                        "The rate sync adds the rate; "
-                        if fx_gap.rate_missing
-                        else "The stored rate does not convert this amount; "
-                    )
-                    + f"you can also record the valuation in {report_currency}."
-                ),
-                0,
-                "RESOLVE_FX_RATE",
-                "/portfolio?panel=evidence",
-            )
-        )
-    if pending_count > 0:
-        action_items.append(
-            _action(
-                "open_waiting_files",
-                "P1",
-                f"{pending_count} File(s) Not in the Books",
-                "These files were read but are not in the books. Each says why on its page.",
-                min(20, pending_count * 5),
-                "OPEN_FILE",
-                "/upload",
-            )
-        )
-
-    if is_empty_ledger:
-        action_items.append(
-            _action(
-                "upload_first_statement",
-                "P1",
-                "Upload Your First Bank Statement",
-                "Upload at least one bank or card statement to verify cash continuity and source lineage.",
-                max(0, 100 - total_score),
-                "UPLOAD_STATEMENT",
-                "/upload",
-            )
-        )
-    elif has_unanchored_activity:
-        action_items.append(
-            _action(
-                "upload_statements_for_ledger",
-                "P1",
-                "Upload Bank Statements to Anchor Ledger Activity",
-                "Ledger entries exist without uploaded bank statement evidence. Upload statements to verify rollforward and lineage.",
-                min(30, 100 - total_score),
-                "UPLOAD_STATEMENT",
-                "/upload",
-            )
-        )
-    elif material_gaps:
-        total_unexplained = sum((g.abs_delta for g in material_gaps), Decimal("0"))
-        for gap_diag in material_gaps:
-            first_m = gap_diag.missing_months[0]
-            period_label = first_m if len(gap_diag.missing_months) == 1 else f"{first_m}..{gap_diag.missing_months[-1]}"
-            share_pct = (
-                Ratio.fraction(gap_diag.abs_delta, total_unexplained)
-                if total_unexplained > 0
-                else Ratio.from_percent(100)
-            ).to_percent(dp=0)
-            action_items.append(
-                _action(
-                    f"upload_statement_{gap_diag.account_key}_{first_m}",
-                    "P1" if gap_diag.relative_ratio.value >= Decimal("0.01") else "P2",
-                    f"Upload Statement for {period_label} ({gap_diag.account_label})",
-                    (
-                        f"Missing statement for {period_label} on {gap_diag.account_label} leaves "
-                        f"{gap_diag.delta:+.2f} {gap_diag.currency} ({gap_diag.relative_ratio.to_percent()}% of balance) in "
-                        f"3198 Unexplained Statement Gap Equity. Uploading it resolves {share_pct}% "
-                        "of unexplained cash flow and P&L variance."
-                    ),
-                    10,
-                    "UPLOAD_STATEMENT",
-                    f"/upload?month={first_m}",
-                )
-            )
-    elif total_gaps > 0 and first_gap_month is not None:
-        action_items.append(
-            _action(
-                f"upload_statement_{first_gap_month}",
-                "P1",
-                f"Upload Statement for {first_gap_month}",
-                f"Missing statement for {first_gap_month} breaks temporal cash rollforward continuity.",
-                10,
-                "UPLOAD_STATEMENT",
-                f"/upload?month={first_gap_month}",
-            )
-        )
-
-    if stats.to_confirm > 0:
-        action_items.append(
-            _action(
-                "confirm_transactions",
-                "P2",
-                f"Say What {stats.to_confirm} Transaction(s) Were",
-                "One answer covers every transaction of the same payer.",
-                min(15, max(2, 20 - category_pts)),
-                "CATEGORIZE_TRANSACTIONS",
-                "/audit",
-            )
-        )
-
     return PersonalDataQualityHealthResponse(
         score=total_score,
         grade=grade,
@@ -591,5 +342,4 @@ async def compute_personal_data_quality(
         category_invariant=category_status,
         lineage_anchors_invariant=lineage_status,
         timeline=month_buckets,
-        action_items=action_items,
     )

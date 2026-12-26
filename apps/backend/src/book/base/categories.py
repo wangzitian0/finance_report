@@ -5,8 +5,10 @@ One table. The question to the model is written from it, and so is the account t
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 
 from src.ledger import AccountNature, AccountType
 
@@ -128,6 +130,14 @@ CATEGORIES: dict[Category, Definition] = {
         "the text names no party and no purpose: a cheque number, 'deposit', 'wire', 'miscellaneous'"
     ),
 }
+
+#: The categories that place a line on their own, for each account type that a category can place.
+PLACING_CATEGORIES: Mapping[AccountType, frozenset[str]] = MappingProxyType(
+    {
+        side: frozenset(code.value for code, of in CATEGORIES.items() if of.type is side and of.nature is not None)
+        for side in (AccountType.INCOME, AccountType.EXPENSE)
+    }
+)
 
 #: The text itself says that both sides are the owner's.
 OWN_MOVE = frozenset({Category.TRANSFER, Category.CARD_REPAYMENT})

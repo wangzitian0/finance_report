@@ -107,7 +107,6 @@ async def test_dbs_statement_full_journey(authenticated_page_unique: Page) -> No
     ).json()
     assert (
         money_amount(report["total_assets"]) == DBS_EXPECTED_CLOSING_BALANCE
-        and report.get("opening_balance_warnings") == []
         and money_amount(report["equation_delta"]) == Decimal("0.00")
         and report["is_balanced"] is True
     )

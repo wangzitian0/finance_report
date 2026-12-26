@@ -6,16 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.book import OpenPoint
 from src.config import settings
-from src.workflow import (
-    WorkflowEventCountsResponse,
-    WorkflowNextActionResponse,
-    WorkflowNextActionType,
-    WorkflowPrimaryState,
-    WorkflowReportReadinessResponse,
-    WorkflowReportReadinessState,
-    WorkflowStatusResponse,
-)
 
 
 async def aret(val):
@@ -26,42 +18,11 @@ async def aboom(exc):
     raise exc
 
 
-def fake_readiness_payload(blocker_code: str = "pending_review", count: int = 2, action_href: str = "/audit") -> dict:
-    return {
-        "package_id": "personal-financial-report-package",
-        "state": "blocked",
-        "label": "Blocked",
-        "action_href": action_href,
-        "blocking_count": count,
-        "blockers": [
-            {
-                "code": blocker_code,
-                "label": "Blocker",
-                "severity": "blocking",
-                "count": count,
-                "reason": "Review required.",
-                "action_href": action_href,
-            }
-        ],
-        "input_coverage": {"manifest_decision_count": 1, "authoritative_input_count": 1, "unproven_input_count": count},
-    }
-
-
-def fake_workflow_status(blocking_count: int = 2) -> WorkflowStatusResponse:
-    return WorkflowStatusResponse(
-        primary_state=WorkflowPrimaryState.NEEDS_ACTION,
-        next_action=WorkflowNextActionResponse(
-            type=WorkflowNextActionType.OPEN_FILE,
-            count=2,
-            href="/audit",
-            label="Open the file",
-            summary="A file is not in the books yet.",
-        ),
-        report_readiness=WorkflowReportReadinessResponse(
-            state=WorkflowReportReadinessState.BLOCKED, blocking_count=blocking_count, href="/reports?tab=package"
-        ),
-        event_counts=WorkflowEventCountsResponse(unread=1, action_required=2, blocked=0),
-        active_session=None,
+def fake_open_point() -> OpenPoint:
+    return OpenPoint(
+        kind="payer",
+        says="XK-LTD: SGD 20.00 paid, and no file says what for.",
+        href="/audit?tab=needs-you#payers",
     )
 
 

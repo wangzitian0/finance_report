@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.ledger import (
     JournalEntryStatus,
     ValidationError,
-    get_opening_balance_readiness,
     initialize_opening_positions,
     list_opening_positions,
     validate_journal_balance,
@@ -66,7 +65,6 @@ async def test_zero_projection_date_and_immutability(db, test_user) -> None:
     by_acc = {p.account_id: p for p in positions}
     assert by_acc[first.id].effective_date == entry.entry_date == date(2026, 1, 1)
     assert by_acc[second.id].amount == 0 and by_acc[second.id].journal_entry_id is None
-    assert (await get_opening_balance_readiness(db, test_user.id))["needs_opening_balance"] is False
     await db.commit()
     with pytest.raises(DBAPIError):
         async with db.begin_nested():

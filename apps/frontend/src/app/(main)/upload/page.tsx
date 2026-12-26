@@ -9,7 +9,6 @@ import { Trash2 } from "lucide-react";
 import StatementUploader from "@/components/statements/StatementUploader";
 import GuidedEvidenceForm from "@/components/pricing/GuidedEvidenceForm";
 import { StatementCoverageCard } from "@/components/statements/StatementCoverageCard";
-import { WorkflowNotices } from "@/components/workflow/WorkflowNotifications";
 import { AuditBackLink } from "@/components/ui/SmartBackLink";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
@@ -115,9 +114,6 @@ export default function UploadPage() {
       <div className="mb-3">
         <StatementUploader kind={isReceiptMode ? "receipt" : "statement"} onUploadComplete={refreshStatements} onError={setActionError} />
       </div>
-
-      {/* #2648: one workflow line under the upload control; the details fold under it. */}
-      <WorkflowNotices />
 
       {error && <Alert variant="error" className="mb-4">{error}</Alert>}
 

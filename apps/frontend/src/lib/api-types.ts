@@ -36,7 +36,6 @@ type _P<T> = { parameters: _NP } & T & Partial<Record<Exclude<_M, keyof T>, neve
 export interface paths {
   "/accounts": _P<{ get: _O["list_accounts_accounts_get"]; post: _O["create_account_accounts_post"] }>;
   "/accounts/nature-suggestions": _P<{ post: _O["suggest_account_natures_accounts_nature_suggestions_post"] }>;
-  "/accounts/opening-balance-readiness": _P<{ get: _O["get_opening_balance_readiness_status_accounts_opening_balance_readiness_get"] }>;
   "/accounts/opening-balances": _P<{ post: _O["post_opening_balances_accounts_opening_balances_post"] }>;
   "/accounts/{account_id}": _P<{ put: _O["update_account_accounts__account_id__put"]; delete: _O["delete_account_accounts__account_id__delete"] }>;
   "/auth/login": _P<{ post: _O["login_auth_login_post"] }>;
@@ -45,6 +44,7 @@ export interface paths {
   "/auth/register": _P<{ post: _O["register_auth_register_post"] }>;
   "/book/categories": _P<{ get: _O["list_categories_book_categories_get"] }>;
   "/book/judgements": _P<{ put: _O["put_judgement_book_judgements_put"] }>;
+  "/book/open": _P<{ get: _O["open_points_book_open_get"] }>;
   "/book/payers": _P<{ get: _O["list_payers_book_payers_get"] }>;
   "/book/rows": _P<{ get: _O["list_rows_book_rows_get"] }>;
   "/book/stats": _P<{ get: _O["stats_book_stats_get"] }>;
@@ -98,9 +98,6 @@ export interface paths {
   "/users/me/settings": _P<{ get: _O["get_current_user_settings_users_me_settings_get"]; patch: _O["patch_current_user_settings_users_me_settings_patch"] }>;
   "/users/me/settings/base-currency": _P<{ get: _O["get_base_currency_users_me_settings_base_currency_get"]; put: _O["update_base_currency_users_me_settings_base_currency_put"] }>;
   "/users/me/settings/reporting-standard": _P<{ get: _O["get_reporting_standard_users_me_settings_reporting_standard_get"]; put: _O["update_reporting_standard_users_me_settings_reporting_standard_put"] }>;
-  "/workflow/events": _P<{ get: _O["list_workflow_events_endpoint_workflow_events_get"] }>;
-  "/workflow/events/{event_id}": _P<{ patch: _O["update_workflow_event_status_endpoint_workflow_events__event_id__patch"] }>;
-  "/workflow/status": _P<{ get: _O["get_workflow_status_endpoint_workflow_status_get"] }>;
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -305,7 +302,7 @@ export interface components {
       net_worth_adjustment_gain_loss: string;
       opening_balance_warnings?: {
         [key: string]: string;
-      }[];
+      }[] | null;
       portfolio_warnings?: {
         [key: string]: string;
       }[];
@@ -916,9 +913,6 @@ export interface components {
       excluded_holdings?: _S["ExcludedHoldingRow"][];
       include_restricted: boolean;
       net_worth: string;
-      opening_balance_warnings?: {
-        [key: string]: string;
-      }[];
       portfolio_warnings?: {
         [key: string]: string;
       }[];
@@ -959,11 +953,16 @@ export interface components {
       granularity: _S["NetWorthGranularity"];
       points: _S["NetWorthTimeSeriesPoint"][];
     };
-    OpeningBalanceReadinessResponse: {
-      earliest_activity_date?: string | null;
-      has_activity: boolean;
-      has_opening_entry: boolean;
-      needs_opening_balance: boolean;
+    OpenPoint: {
+      amount?: string | null;
+      currency?: string | null;
+      href: string;
+      kind: "file" | "payer" | "account" | "holding";
+      says: string;
+    };
+    OpenPointListResponse: {
+      items: _S["OpenPoint"][];
+      total: number;
     };
     OpeningBalanceRequest: {
       balances: {
@@ -996,7 +995,6 @@ export interface components {
       times: number;
     };
     PersonalDataQualityHealthResponse: {
-      action_items: _S["QualityActionItem"][];
       as_of_date: string;
       category_invariant: _S["InvariantStatus"];
       currency: string;
@@ -1145,6 +1143,7 @@ export interface components {
       blocking_count: number;
       input_coverage?: _S["PersonalReportPackageInputCoverage"];
       label: string;
+      open_points?: _S["OpenPoint"][];
       package_id: string;
       state: _S["PersonalReportPackageReadinessState"];
     };
@@ -1330,15 +1329,6 @@ export interface components {
       secondary_value: string;
       threshold: string;
     };
-    QualityActionItem: {
-      action_type: "UPLOAD_STATEMENT" | "OPEN_FILE" | "CATEGORIZE_TRANSACTIONS" | "RESOLVE_EQUATION" | "RESOLVE_FX_RATE";
-      action_url: string;
-      description: string;
-      id: string;
-      priority: "P0" | "P1" | "P2";
-      score_boost: number;
-      title: string;
-    };
     QualityGrade: "A_AUDIT_READY" | "B_BALANCED_GAPS" | "C_ATTENTION_NEEDED" | "D_OUT_OF_BALANCE";
     QuarantinedTransactionPreview: {
       amount: string;
@@ -1515,77 +1505,6 @@ export interface components {
     VoidJournalEntryRequest: {
       reason: string;
     };
-    WorkflowEventCountsResponse: {
-      action_required: number;
-      blocked: number;
-      unread: number;
-    };
-    WorkflowEventFamily: "source.uploaded" | "source.parsing.started" | "source.parsing.completed" | "source.parsing.failed" | "record.validation.passed" | "record.validation.failed" | "ledger.auto_posted" | "review.required" | "review.completed" | "reconciliation.blocked" | "report.processing" | "report.ready" | "report.blocked" | "report.generated";
-    WorkflowEventListResponse: {
-      items: _S["WorkflowEventResponse"][];
-      sessions?: _S["WorkflowSessionSummaryResponse"][];
-      total: number;
-    };
-    WorkflowEventResponse: {
-      action_href: string;
-      created_at: string;
-      dedupe_key: string;
-      family: _S["WorkflowEventFamily"];
-      id: string;
-      occurred_at: string;
-      report_impact: _S["WorkflowReportImpact"];
-      session_id?: string | null;
-      severity: _S["WorkflowEventSeverity"];
-      source_id: string;
-      source_type: string;
-      status: _S["WorkflowEventStatus"];
-      summary: string;
-      title: string;
-      updated_at: string;
-      user_id: string;
-    };
-    WorkflowEventSeverity: "info" | "success" | "warning" | "action_required" | "blocked";
-    WorkflowEventStatus: "unread" | "read" | "archived";
-    WorkflowEventStatusUpdate: {
-      status: _S["WorkflowEventStatus"];
-    };
-    WorkflowNextActionResponse: {
-      count: number;
-      href: string;
-      label: string;
-      summary: string;
-      type: _S["WorkflowNextActionType"];
-    };
-    WorkflowNextActionType: "upload" | "wait" | "open_file" | "resolve_blocker" | "open_report" | "none";
-    WorkflowPrimaryState: "empty" | "processing" | "needs_action" | "blocked" | "ready";
-    WorkflowReportImpact: "none" | "processing" | "ready" | "blocked" | "stale";
-    WorkflowReportReadinessResponse: {
-      blocking_count: number;
-      href: string;
-      state: _S["WorkflowReportReadinessState"];
-    };
-    WorkflowReportReadinessState: "none" | "processing" | "ready" | "blocked" | "stale";
-    WorkflowSessionStatus: "active" | "generated" | "archived";
-    WorkflowSessionSummaryResponse: {
-      event_counts: _S["WorkflowEventCountsResponse"];
-      id: string;
-      last_event_at?: string | null;
-      primary_state: _S["WorkflowPrimaryState"];
-      report_href?: string | null;
-      report_readiness: _S["WorkflowReportReadinessResponse"];
-      source_count: number;
-      started_at: string;
-      status: _S["WorkflowSessionStatus"];
-      summary: string;
-      title: string;
-    };
-    WorkflowStatusResponse: {
-      active_session?: _S["WorkflowSessionSummaryResponse"] | null;
-      event_counts: _S["WorkflowEventCountsResponse"];
-      next_action: _S["WorkflowNextActionResponse"];
-      primary_state: _S["WorkflowPrimaryState"];
-      report_readiness: _S["WorkflowReportReadinessResponse"];
-    };
   };
   responses: never;
   parameters: never;
@@ -1608,7 +1527,6 @@ export interface operations {
   };
   create_account_accounts_post: _Op<_S["AccountResponse"], _NP, _S["AccountCreate"], 201>;
   suggest_account_natures_accounts_nature_suggestions_post: _OpN<_S["AccountNatureSuggestionResponse"]>;
-  get_opening_balance_readiness_status_accounts_opening_balance_readiness_get: _OpN<_S["OpeningBalanceReadinessResponse"]>;
   post_opening_balances_accounts_opening_balances_post: _Op<_S["JournalEntryResponse"], _NP, _S["OpeningBalanceRequest"], 201>;
   update_account_accounts__account_id__put: {
     parameters: _PP<{
@@ -1647,6 +1565,7 @@ export interface operations {
     requestBody: _B<_S["JudgementRequest"]>;
     responses: _R204;
   };
+  open_points_book_open_get: _OpN<_S["OpenPointListResponse"]>;
   list_payers_book_payers_get: {
     parameters: _QP<{
         to_confirm?: boolean;
@@ -2165,21 +2084,4 @@ export interface operations {
   update_base_currency_users_me_settings_base_currency_put: _Op<_S["BaseCurrencyResponse"], _NP, _S["BaseCurrencyUpdate"]>;
   get_reporting_standard_users_me_settings_reporting_standard_get: _OpN<_S["ReportingStandardResponse"]>;
   update_reporting_standard_users_me_settings_reporting_standard_put: _Op<_S["ReportingStandardResponse"], _NP, _S["ReportingStandardUpdate"]>;
-  list_workflow_events_endpoint_workflow_events_get: {
-    parameters: _QP<{
-        status?: _S["WorkflowEventStatus"] | null;
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["WorkflowEventListResponse"]>;
-  };
-  update_workflow_event_status_endpoint_workflow_events__event_id__patch: {
-    parameters: _PP<{
-        event_id: string;
-      }>;
-    requestBody: _B<_S["WorkflowEventStatusUpdate"]>;
-    responses: _R<_S["WorkflowEventResponse"]>;
-  };
-  get_workflow_status_endpoint_workflow_status_get: _OpN<_S["WorkflowStatusResponse"]>;
 }

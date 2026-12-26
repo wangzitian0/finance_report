@@ -210,9 +210,7 @@ from src.extraction.extension.statement_runs import (
     start_user_extract_run,
 )
 from src.extraction.extension.statement_summary import (
-    StatementEventSource,
     get_active_statement_by_id,
-    get_statement_event_sources,
     has_duplicate_statement_hash,
     list_statements_page,
     list_user_statement_summaries,
@@ -229,7 +227,6 @@ from src.extraction.extension.tenant_statistics import analyze_tenant_tables
 from src.extraction.extension.transaction_membership import effective_statement_transaction_filter
 from src.extraction.extension.uploaded_document_reads import (
     get_known_storage_paths,
-    get_uploaded_document_filenames,
 )
 
 __all__ = [
@@ -312,7 +309,6 @@ __all__ = [
     "StatementExtractionResult",
     "StatementPostingDependencies",
     "StatementSourceType",
-    "StatementEventSource",
     "StatementSummaryView",
     "TransactionDirection",
     "UploadedDocumentView",
@@ -360,12 +356,10 @@ __all__ = [
     "get_parsing_prompt",
     "get_current_statement_extraction_result",
     "get_active_statement_by_id",
-    "get_statement_event_sources",
     "has_duplicate_statement_hash",
     "list_statements_page",
     "list_user_statement_summaries",
     "resolve_uploaded_documents_for_statements",
-    "get_uploaded_document_filenames",
     "heartbeat_run",
     "HintsNotApplicable",
     "hints_apply_to_file_type",

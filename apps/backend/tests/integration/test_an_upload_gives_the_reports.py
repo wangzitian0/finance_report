@@ -33,15 +33,15 @@ ROWS = [
 FILE = _bank_csv(*MARCH, "1000.00", "1380.00", ROWS)
 
 
-async def _to_confirm(client: AsyncClient, statement: str) -> tuple[list[str], dict | None]:
-    """The marked rows of the statement, and what the reports say about them."""
+async def _to_confirm(client: AsyncClient, statement: str) -> tuple[list[str], list[str]]:
+    """The marked rows of the statement, and the payers that the reports list as open."""
     shown = await _get(client, f"/statements/{statement}")
     assert shown["status"] == "approved"
-    open_items = {item["code"]: item for item in (await _get(client, PACKAGE))["readiness"]["blockers"]}
+    points = (await _get(client, PACKAGE))["readiness"].get("open_points", [])
     # The file says what its account holds, and the account of the best guesses is the product's own.
-    assert "account_nature_unclassified" not in open_items
+    assert [p["says"] for p in points if p["kind"] == "account"] == []
     rows = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
-    return sorted(row["text"] for row in rows if row["to_confirm"]), open_items.get("transactions_to_confirm")
+    return sorted(row["text"] for row in rows if row["to_confirm"]), [p["says"] for p in points if p["kind"] == "payer"]
 
 
 @pytest.mark.parametrize("unsure", ["it-guesses", "it-says-nothing"])
@@ -55,11 +55,9 @@ async def test_a_first_file_with_a_row_that_nobody_is_sure_of(client: AsyncClien
 
     assert await _flows(client) == _money("500.00", "120.00", "380.00")
     assert (await _balances(client))["DBS"] == Decimal("1380.00")
-    marked, open_item = await _to_confirm(client, statement)
+    marked, open_payers = await _to_confirm(client, statement)
     assert marked == ["XK-4471"]
-    assert open_item is not None
-    assert (open_item["count"], open_item["action_href"]) == (1, "/audit")
-    assert "XK-4471 (20.00 SGD)" in open_item["reason"]
+    assert open_payers == ["XK-4471: SGD 20.00 paid, and no file says what for."]
 
 
 async def test_the_mark_goes_when_a_person_decides(client: AsyncClient, model_names_rows) -> None:
@@ -68,7 +66,7 @@ async def test_the_mark_goes_when_a_person_decides(client: AsyncClient, model_na
 
     await _say(client, statement, "XK-4471", "SHOPPING")
 
-    assert await _to_confirm(client, statement) == ([], None)
+    assert await _to_confirm(client, statement) == ([], [])
     assert await _flows(client) == _money("500.00", "120.00", "380.00")
 
 
@@ -131,18 +129,18 @@ async def test_a_file_says_what_its_account_is(client: AsyncClient, model_names_
     await _upload(client, "card.csv", FIRST_BILL, "Citi")
     await _upload(client, "dbs.csv", FILE, "DBS")
 
-    async def asked_about() -> str:
-        blockers = (await _get(client, PACKAGE))["readiness"]["blockers"]
-        return next((item["reason"] for item in blockers if item["code"] == "account_nature_unclassified"), "")
+    async def asked_about() -> list[str]:
+        points = (await _get(client, PACKAGE))["readiness"].get("open_points", [])
+        return [point["says"] for point in points if point["kind"] == "account"]
 
     own = {item["name"]: item for item in (await _get(client, "/accounts"))["items"]}
     assert [(own[name]["nature"], own[name]["suggested_nature"]) for name in ("DBS", "Citi")] == [
         (None, "cash"),
         (None, "credit_card"),
     ]
-    assert await asked_about() == ""
+    assert await asked_about() == []
 
     condo = await _account(client, "Condo", "ASSET")
     await _post_entry(client, "2026-03-10", condo, await _account(client, "My own money", "EQUITY"), "900.00")
 
-    assert (await asked_about()).endswith(" right lines: Condo.")
+    assert await asked_about() == ["Say what kind of account Condo is."]

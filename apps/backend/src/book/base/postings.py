@@ -71,6 +71,25 @@ _MEMOS = {
 }
 
 
+def gap_months(gap_start: str | None, gap_end: str | None) -> list[str]:
+    """The months that lie between the two days that the lines of an unexplained difference carry."""
+    if not gap_start or not gap_end:
+        return []
+    try:
+        start_d = date.fromisoformat(gap_start) + timedelta(days=1)
+        end_d = date.fromisoformat(gap_end) - timedelta(days=1)
+    except ValueError:
+        return []
+    if start_d > end_d:
+        return []
+    months: list[str] = []
+    year, month = start_d.year, start_d.month
+    while date(year, month, 1) <= end_d and len(months) < 120:
+        months.append(f"{year:04d}-{month:02d}")
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return months
+
+
 def signed(event: Event) -> Decimal:
     return event.first.amount if event.first.money_in else -event.first.amount
 

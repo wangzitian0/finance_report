@@ -162,7 +162,8 @@ async def test_reporting_dashboard_fixture_exact_totals(db: AsyncSession, chart_
             "allocation_source_type": "ledger_account",
         }
     ]
-    assert any(w.get("type") == "missing_opening_balance" for w in bs["opening_balance_warnings"])
+    # No account is warned about a missing opening balance any more: the files print one.
+    assert "opening_balance_warnings" not in bs
     assert (
         inc["total_income"],
         inc["total_expenses"],

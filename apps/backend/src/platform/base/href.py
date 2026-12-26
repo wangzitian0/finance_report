@@ -1,4 +1,4 @@
-"""Internal action link check shared by the reporting and workflow schemas."""
+"""Internal action link check of the report package."""
 
 from __future__ import annotations
 

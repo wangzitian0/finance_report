@@ -1,8 +1,11 @@
 """``book`` — from the rows of all statements to the entries that the reports add up."""
 
-from src.book.base.categories import CATEGORIES, Category
+from src.book.base.categories import CATEGORIES, PLACING_CATEGORIES, Category
+from src.book.base.open_points import OpenPoint
+from src.book.base.postings import gap_months
 from src.book.base.resolution import payer
 from src.book.extension.accounts import settle_accounts
+from src.book.extension.open_points import list_open_points
 from src.book.extension.payers import ask_payers, subject
 from src.book.extension.rebuild import lock_book, rebuild
 from src.book.extension.words import (
@@ -18,12 +21,16 @@ from src.book.extension.words import (
 
 __all__ = [
     "CATEGORIES",
+    "PLACING_CATEGORIES",
     "BookRow",
     "BookStats",
     "Category",
+    "OpenPoint",
     "PayerTotal",
     "ask_payers",
     "files_to_look_at",
+    "gap_months",
+    "list_open_points",
     "lock_book",
     "payer",
     "read_book_rows",

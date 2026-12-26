@@ -235,42 +235,51 @@ class OpenFile:
     statement_id: UUID
     # What the file leaves open, as one sentence that starts with its name.
     says: str
+    # The money that the rows leave open, where that is what is open.
+    amount: Decimal | None = None
+    currency: str | None = None
 
 
 async def list_open_files(db: AsyncSession, user_id: UUID, until: date) -> list[OpenFile]:
-    """The files up to ``until`` that leave something open: not in the books, rows that do not lead to the printed
-    closing, or no printed balance."""
+    """The files up to ``until`` that leave something open: could not be read, not in the books, or rows that do not
+    lead to the printed closing. In this order."""
     found = await db.execute(
         select(StatementSummary, UploadedDocument.original_filename)
         .join(UploadedDocument, UploadedDocument.id == StatementSummary.uploaded_document_id)
         .where(
             StatementSummary.user_id == user_id,
-            StatementSummary.status.in_((BankStatementStatus.PARSED, BankStatementStatus.APPROVED)),
+            StatementSummary.status.in_(
+                (BankStatementStatus.REJECTED, BankStatementStatus.PARSED, BankStatementStatus.APPROVED)
+            ),
             or_(StatementSummary.period_end.is_(None), StatementSummary.period_end <= until),
             or_(
-                StatementSummary.status == BankStatementStatus.PARSED,
+                StatementSummary.status != BankStatementStatus.APPROVED,
                 StatementSummary.balance_validated.is_not(True),
             ),
         )
-        .order_by(UploadedDocument.original_filename, StatementSummary.id)
+        .order_by(
+            StatementSummary.status != BankStatementStatus.REJECTED,
+            StatementSummary.status != BankStatementStatus.PARSED,
+            UploadedDocument.original_filename,
+            StatementSummary.id,
+        )
     )
     files = []
     for statement, name in found.all():
-        if statement.status is BankStatementStatus.PARSED:
-            says = f"is not in the books yet. {statement.validation_error or ''}".rstrip()
+        if statement.status is BankStatementStatus.REJECTED:
+            files.append(OpenFile(statement.id, f"{name} could not be read."))
+        elif statement.status is BankStatementStatus.PARSED:
+            says = f"{name} is not in the books yet. {statement.validation_error or ''}".rstrip()
+            files.append(OpenFile(statement.id, says))
         else:
-            balances = stated_balances(statement, await resolve_statement_transactions(db, statement))
             left = [
-                f"{of['currency']} {of['closing_balance'] - of['rows_lead_to']:.2f}"
-                for of in balances
+                (of["currency"], of["closing_balance"] - of["rows_lead_to"])
+                for of in stated_balances(statement, await resolve_statement_transactions(db, statement))
                 if None not in (of["closing_balance"], of["rows_lead_to"])
                 and to_money(of["closing_balance"] - of["rows_lead_to"])
             ]
             if left:
-                says = f"leaves {', '.join(left)} open: its rows do not lead to the printed closing."
-            elif balances and all(None in (of["opening_balance"], of["closing_balance"]) for of in balances):
-                says = "prints no balance."
-            else:
-                continue
-        files.append(OpenFile(statement.id, f"{name} {says}"))
+                open_ = ", ".join(f"{currency} {amount:.2f}" for currency, amount in left)
+                says = f"{name} leaves {open_} open: its rows do not lead to the printed closing."
+                files.append(OpenFile(statement.id, says, left[0][1], left[0][0]))
     return files

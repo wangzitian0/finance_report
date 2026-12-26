@@ -29,13 +29,6 @@ class OpeningBalanceRequest(BaseModel):
     memo: MemoStr = "Opening balances"
 
 
-class OpeningBalanceReadinessResponse(BaseModel):
-    needs_opening_balance: bool
-    has_activity: bool
-    has_opening_entry: bool
-    earliest_activity_date: date | None = None
-
-
 class AccountNatureSuggestionResponse(BaseModel):
     """What one request for model suggestions did. No account is classified by it."""
 
@@ -69,6 +62,5 @@ __all__ = [
     "DescStr",
     "MemoStr",
     "NameStr",
-    "OpeningBalanceReadinessResponse",
     "OpeningBalanceRequest",
 ]

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Download, FileJson, Printer, Save } from "lucide-react";
 
+import { OpenPointList, openPointsTitle } from "@/components/OpenPoints";
 import { TraceabilityLineEvidence } from "@/components/reports/package/evidence";
 import { SkeletonBlock } from "@/components/ui";
 import { ExcludedHoldingsNote } from "@/components/reports/AccountLineageDrawer";
@@ -40,7 +41,7 @@ export function packageTocLinks(contract: PersonalReportPackageContractResponse,
   const links: PackageTocLink[] = [{ id: "package-framework-selection", label: "Reporting Framework" }];
   if (includeOutputSections) {
     links.push(
-      { id: "package-readiness", label: "Report Readiness" },
+      { id: "package-readiness", label: "Open points" },
     );
   }
   links.push(...contract.sections.map((s) => ({ id: sectionAnchorId(s.section_id), label: s.label, status: s.status })));
@@ -138,7 +139,7 @@ export function PackageSetupGuidance() {
         {[
           ["1", "Choose a framework", "Select US-like or HK-like before package output is loaded."],
           ["2", "Choose the period", "Set the start and end dates. Account balances are shown at the period end."],
-          ["3", "Review readiness", "Package blockers appear before statements and schedules."],
+          ["3", "Check what is open", "Open points are listed before the statements and schedules."],
         ].map(([step, title, description]) => (
           <div key={step} className="rounded border border-[var(--border)] p-3">
             <p className="font-mono text-xs text-muted">Step {step}</p>
@@ -245,18 +246,22 @@ export function PackageFrameworkSelection({
   );
 }
 
+/** One sentence on the package. Only figures that contradict each other make it "blocked". */
+export function packageSentence(state: PersonalReportPackageReadinessResponse["state"], openCount: number): string {
+  if (state === "blocked") return "Some figures contradict each other, so do not rely on this package.";
+  if (state === "draft") return "There is nothing to report on yet.";
+  return openCount ? `Ready. ${openPointsTitle(openCount)}.` : "Ready. Nothing is open.";
+}
+
 export function PackageReadinessSection({ readiness }: { readiness: PersonalReportPackageReadinessResponse }) {
   const blockers = readiness.blockers ?? [];
+  const points = readiness.open_points ?? [];
   return (
     <section id="package-readiness" className="card p-5 mb-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h2 className="font-semibold">Report Readiness</h2>
-          <p className="mt-2 text-sm text-muted">
-            {readiness.state === "blocked"
-              ? `${readiness.blocking_count} blocker${readiness.blocking_count === 1 ? "" : "s"} must be resolved before package output is trusted.`
-              : `Current package state is ${readiness.label.toLowerCase()}.`}
-          </p>
+          <h2 className="font-semibold">Open points</h2>
+          <p className="mt-2 text-sm text-muted">{packageSentence(readiness.state, points.length)}</p>
         </div>
         <Link className="badge badge-muted" href={readiness.action_href}>{readiness.label}</Link>
       </div>
@@ -266,34 +271,18 @@ export function PackageReadinessSection({ readiness }: { readiness: PersonalRepo
             <article key={`${b.code}:${b.action_href}`} className="border border-[var(--border)] rounded p-3">
               <div className="flex items-start justify-between gap-3">
                 <p className="font-medium">{b.label}</p>
-                <Link className="badge badge-muted" href={b.action_href}>{b.severity === "open" ? "Open the file" : b.count}</Link>
+                <Link className="badge badge-muted" href={b.action_href}>Open</Link>
               </div>
               <p className="mt-3 text-sm text-muted">{b.reason}</p>
             </article>
           ))}
         </div>
       ) : null}
-      <details className="mt-5 rounded border border-[var(--border)] p-3 text-sm print:hidden">
-        <summary className="cursor-pointer font-medium">Readiness audit details</summary>
-        <dl className="mt-3 grid gap-3 md:grid-cols-2">
-          <div><dt className="text-xs text-muted">Package state</dt><dd className="mt-1 font-mono text-xs">{readiness.state}</dd></div>
-          <div><dt className="text-xs text-muted">Action href</dt><dd className="mt-1 font-mono text-xs">{readiness.action_href}</dd></div>
-        </dl>
-        {blockers.length ? (
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            {blockers.map((b) => (
-              <article key={`${b.code}:${b.action_href}`} className="min-w-0 rounded border border-[var(--border)] p-3">
-                <p className="break-all font-mono text-xs">{b.code}</p>
-                <dl className="mt-2 space-y-1 text-xs">
-                  <div className="flex justify-between gap-3"><dt className="text-muted shrink-0">Blocker code</dt><dd className="min-w-0 break-all font-mono text-right">{b.code}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-muted shrink-0">Severity</dt><dd className="font-mono text-right">{b.severity}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-muted shrink-0">Action href</dt><dd className="min-w-0 break-all font-mono text-right">{b.action_href}</dd></div>
-                </dl>
-              </article>
-            ))}
-          </div>
-        ) : null}
-      </details>
+      {points.length > 0 && (
+        <div className="mt-5 rounded border border-[var(--border)]">
+          <OpenPointList points={points} first={10} />
+        </div>
+      )}
     </section>
   );
 }
@@ -384,7 +373,7 @@ export function PackageSectionCards({
         </dl>
         {cf.cash_bridge?.opening_gap_months && cf.cash_bridge.opening_gap_months.length > 0 && (
           <p className="mt-2 text-xs text-[var(--warning)]">
-            Opening gap adjustment (3198). Missing month(s): {cf.cash_bridge.opening_gap_months.join(", ")}.
+            No file covers {cf.cash_bridge.opening_gap_months.join(", ")}. The change over that time is counted as an opening balance adjustment.
           </p>
         )}
         {incompleteOpeningCoverage && (
@@ -684,25 +673,13 @@ export function PackageTraceabilitySection({
         <h2 className="font-semibold">Traceability Summary</h2>
         <span className="badge badge-muted">{humanizeIdentifier(appendix.status)}</span>
       </div>
-      <dl className="mt-5 grid gap-3 text-sm md:grid-cols-3">
+      <dl className="mt-5 grid gap-3 text-sm md:grid-cols-2">
         <div><dt className="text-xs text-muted">Report lines with evidence</dt><dd className="mt-1 font-semibold">{linesWithEvidence}</dd></div>
-        <div><dt className="text-xs text-muted">Completeness warnings</dt><dd className="mt-1 font-semibold">{appendix.completeness_warnings.length}</dd></div>
         <div><dt className="text-xs text-muted">Appendix status</dt><dd className="mt-1 font-semibold">{humanizeIdentifier(appendix.status)}</dd></div>
       </dl>
       <div className="mt-5 grid items-start gap-4 lg:grid-cols-2">
         {appendix.lines.map((line) => (
           <TraceabilityLineCard key={line.line_id} line={line} document={document} />
-        ))}
-      </div>
-      <div className="mt-5 grid lg:grid-cols-2 gap-4">
-        {appendix.completeness_warnings.map((w) => (
-          <article key={w.code} className="border border-[var(--border)] rounded p-3">
-            <div className="flex items-start justify-between gap-3">
-              <p className="font-medium">{w.label}</p>
-              <span className="badge badge-muted">{humanizeIdentifier(w.state)}</span>
-            </div>
-            {w.remediation ? <p className="mt-3 text-sm text-muted">{w.remediation}</p> : null}
-          </article>
         ))}
       </div>
       <details className="mt-5 rounded border border-[var(--border)] p-3 text-sm print:hidden">
@@ -733,7 +710,6 @@ export function PackageTraceabilitySection({
                   <td className="py-3">
                     <div className="flex flex-col gap-2">
                       <span className="font-mono text-xs text-muted">{line.anchor_count ?? 0} anchors</span>
-                      {line.blocker_codes?.length ? <span className="font-mono text-xs text-muted">{line.blocker_codes.join(", ")}</span> : null}
                     </div>
                   </td>
                 </tr>

@@ -159,11 +159,6 @@ export function AccountsPanel() {
     queryFn: () => apiOperation("list_accounts_accounts_get", { query: { include_balance: true } }),
   });
 
-  const { data: readiness } = useQuery({
-    queryKey: ["opening-balance-readiness"],
-    queryFn: () => apiOperation("get_opening_balance_readiness_status_accounts_opening_balance_readiness_get"),
-  });
-
   const deleteMutation = useMutation({
     mutationFn: (accountId: string) =>
       apiOperation("delete_account_accounts__account_id__delete", { path: { account_id: accountId } }),
@@ -205,20 +200,6 @@ export function AccountsPanel() {
           </div>
         }
       />
-
-      {readiness?.needs_opening_balance && (
-        <Alert variant="warning" className="mb-4">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <span>
-              Your balance sheet may be incomplete — you have activity
-              {readiness.earliest_activity_date ? ` since ${readiness.earliest_activity_date}` : ""} but no opening balances recorded. Set your starting balances so reports tie out from day one.
-            </span>
-            <Button variant="secondary" onClick={() => setIsOpeningBalanceOpen(true)} className="shrink-0">
-              Set opening balances
-            </Button>
-          </div>
-        </Alert>
-      )}
 
       {accounts.length > 0 && <UnclassifiedAccounts />}
 
@@ -314,7 +295,6 @@ export function AccountsPanel() {
         onSuccess={() => {
           showToast("Opening balances recorded", "success");
           queryClient.invalidateQueries({ queryKey: ["accounts"] });
-          queryClient.invalidateQueries({ queryKey: ["opening-balance-readiness"] });
         }}
         accounts={accounts}
       />

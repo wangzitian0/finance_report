@@ -89,7 +89,7 @@ async def test_reporting_2664_1_balanced_usd_entry_without_fx_rate_row_never_rep
     assert dq_body["equation_invariant"]["is_healthy"] is True and Decimal(
         str(dq_body["equation_invariant"]["delta"])
     ) == Decimal("0.00")
-    assert all("Unclassified discrepancy" not in item["description"] for item in dq_body["action_items"])
+    assert "Unclassified discrepancy" not in dq_resp.text
 
     monkeypatch.setattr(md_service, "resolve_stored_fx_rate", lambda *_a: _async_val(None))
     db.add(

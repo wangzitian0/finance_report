@@ -96,40 +96,6 @@ async def test_balance_sheet_multicurrency_cta_and_equity_variance(db: AsyncSess
     assert bs_hkd["equation_delta"] == Decimal("0.00")
 
 
-async def test_opening_balance_gate_warning_and_clearing(db: AsyncSession, test_user) -> None:
-    cash, income = await seed_accounts(db, test_user.id, ("Bank", AccountType.ASSET), ("Salary", AccountType.INCOME))
-    await post_pair(
-        db,
-        test_user.id,
-        date(2026, 3, 1),
-        "confirmed",
-        cash,
-        income,
-        "1000.00",
-        source_type=JournalEntrySourceType.USER_CONFIRMED,
-        commit=True,
-    )
-    bs_warn = await generate_balance_sheet(db, test_user.id, as_of_date=AS_OF, currency="SGD")
-    assert any(w.get("type") == "missing_opening_balance" for w in bs_warn["opening_balance_warnings"])
-    assert (await get_net_worth_allocation_schedule(db, test_user.id, as_of_date=AS_OF, currency="SGD"))[
-        "opening_balance_warnings"
-    ]
-
-    await initialize_opening_positions(
-        db,
-        test_user.id,
-        entry_date=date(2026, 1, 1),
-        balances={cash.id: Decimal("500.00")},
-        currency="SGD",
-        base_currency="SGD",
-        memo="Opening",
-    )
-    await db.commit()
-    assert (await generate_balance_sheet(db, test_user.id, as_of_date=AS_OF, currency="SGD"))[
-        "opening_balance_warnings"
-    ] == []
-
-
 async def test_balance_sheet_provenance_and_allocation_metadata(db: AsyncSession, test_user) -> None:
     cash, wallet, salary = await seed_accounts(
         db, test_user.id, ("Cash", AccountType.ASSET), ("Wallet", AccountType.ASSET), ("Salary", AccountType.INCOME)
