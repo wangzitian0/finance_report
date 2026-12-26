@@ -472,7 +472,6 @@ async def test_credit_card_with_processing_repayment_is_proven_across_cash_flow_
     client, db: AsyncSession, test_user
 ) -> None:
     """Liability card + 1199 Processing repayment with zero non-system cash assets ties at 0.00 and proven."""
-    from src.audit import SqlTraceRecordRepository, TraceEmitter
     from src.audit.money import Money
     from src.extraction import (
         ExtractedTransactionFact,
@@ -481,10 +480,8 @@ async def test_credit_card_with_processing_repayment_is_proven_across_cash_flow_
         StatementBalanceFact,
         StatementEvidenceType,
         StatementExtractionResult,
-        extraction_trace_policy_registry,
         persist_statement_extraction_result,
     )
-    from src.extraction.extension.extraction_trace import build_extraction_trace_records
     from src.ledger import Entry, ProcessingAccount, post_entry
 
     proc_cfg = ProcessingAccount()
@@ -552,13 +549,7 @@ async def test_credit_card_with_processing_repayment_is_proven_across_cash_flow_
             intake_mode="pdf", method=ExtractionMethod.DETERMINISTIC, provider="test", model="test@1"
         ),
     )
-    traces = build_extraction_trace_records(
-        res, user_id=test_user.id, execution_id=f"test:{stmt.id}:res", occurred_at=datetime.now(UTC)
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
-    await persist_statement_extraction_result(
-        db, statement=stmt, result=res, source_trace_record_id=traces[0].record_id
-    )
+    await persist_statement_extraction_result(db, statement=stmt, result=res)
     await post_entry(
         db,
         user_id=test_user.id,
@@ -612,7 +603,8 @@ async def test_cash_flow_opening_gap_months_3198_lists_missing_intermediate_mont
     client, db: AsyncSession, test_user
 ) -> None:
     """3198 cross-period gap plug surfaces missing intermediate YYYY-MM months and omits when adjacent."""
-    from src.ledger import Direction, account_service, initialize_opening_positions, submit_system_journal_entry
+    from src.ledger import Direction, account_service, initialize_opening_positions
+    from tests.ledger._ledger_helpers import post_entry as submit_system_journal_entry
 
     bank, gap_equity = await seed_accounts(
         db,
@@ -680,7 +672,6 @@ async def test_cash_flow_opening_gap_months_3198_lists_missing_intermediate_mont
             },
         ],
         base_currency="SGD",
-        operation="cross-period-gap",
     )
     await submit_system_journal_entry(
         db,
@@ -706,7 +697,6 @@ async def test_cash_flow_opening_gap_months_3198_lists_missing_intermediate_mont
             },
         ],
         base_currency="SGD",
-        operation="cross-period-gap-adjacent",
     )
     await db.commit()
 

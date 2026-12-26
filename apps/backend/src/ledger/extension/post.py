@@ -1,4 +1,4 @@
-"""``post_entry`` — deterministic system commands through the anchored port."""
+"""``post_entry`` — post a balanced :class:`Entry` as a system entry."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger.base.types.entry import Entry
-from src.ledger.extension.anchored_posting import submit_system_journal_entry
+from src.ledger.extension.posting import submit_system_journal_entry
 from src.ledger.orm.journal import JournalEntry
 from src.platform import require_base_currency
 
@@ -22,9 +22,8 @@ async def post_entry(
     entry: Entry,
     base_currency: str | None = None,
     source_id: UUID | None = None,
-    operation: str = "typed-post-entry",
 ) -> JournalEntry:
-    """Persist a balanced :class:`Entry` under a deterministic system decision."""
+    """Persist a balanced :class:`Entry` as a posted system entry."""
     base_currency = require_base_currency(base_currency)
     lines_data = [
         {
@@ -45,7 +44,6 @@ async def post_entry(
         memo=memo,
         lines_data=lines_data,
         base_currency=base_currency,
-        operation=operation,
         source_id=source_id,
     )
     await db.refresh(posted, ["lines"])

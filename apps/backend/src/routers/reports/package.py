@@ -31,7 +31,6 @@ from src.schemas import (
     PersonalReportPackageDocumentLifecycle,
     PersonalReportPackageGenerateRequest,
     PersonalReportPackageLineDetailsPage,
-    PersonalReportPackageManifestEntriesPage,
     PersonalReportPackagePreview,
     PersonalReportPackageSnapshotResponse,
     PersonalReportPackageSnapshotSummary,
@@ -134,39 +133,6 @@ async def list_personal_report_package_line_details(
             "offset": pagination.offset,
             "details": details,
         }
-    )
-
-
-@router.get("/package/manifest-entries", response_model=PersonalReportPackageManifestEntriesPage)
-async def list_personal_report_package_manifest_entries(
-    start_date: date | None = Query(default=None),
-    end_date: date | None = Query(default=None),
-    as_of_date: date | None = Query(default=None),
-    currency: str | None = Query(default=None, min_length=3, max_length=3),
-    *,
-    ctx: ReadCtx,
-    pagination: Pagination,
-) -> PersonalReportPackageManifestEntriesPage:
-    """Return one page of the preview input manifest."""
-    report_start, report_end, report_as_of, target_currency = await _package_period(
-        ctx, start_date=start_date, end_date=end_date, as_of_date=as_of_date, currency=currency
-    )
-    entries, total = await _pkg.PackageAssembler().manifest_entries_page(
-        ctx.db,
-        user_id=ctx.user_id,
-        start_date=report_start,
-        end_date=report_end,
-        as_of_date=report_as_of,
-        currency=target_currency,
-        limit=pagination.limit,
-        offset=pagination.offset,
-        base_currency=await ctx.get_base_currency(),
-    )
-    return PersonalReportPackageManifestEntriesPage(
-        entries=entries,
-        total=total,
-        limit=pagination.limit,
-        offset=pagination.offset,
     )
 
 

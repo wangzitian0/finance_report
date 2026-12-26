@@ -6,7 +6,6 @@ checked again after each test (``conftest.py``).
 """
 
 import base64
-import hashlib
 import json
 import secrets
 from datetime import UTC, date, datetime, time, timedelta
@@ -743,24 +742,16 @@ async def test_balance_sheet_amount_drills_down_to_its_source_pdf(client: AsyncC
     ]
     salary = next(item for item in behind["lines"] if Decimal(item["amount"]) == Decimal("5000.00"))
 
-    trail = await _get(
-        client,
-        f"/statements/evidence-lineage?entity_type=journal_line&entity_id={salary['journal_line_id']}"
-        "&direction=upstream",
-    )
-    assert trail["blockers"] == []
-    documents = [node for node in trail["nodes"] if node["node_kind"] == "source_document"]
-    assert len(documents) == 1
-    assert (documents[0]["properties"]["original_filename"], documents[0]["properties"]["file_hash"]) == (
-        "may.pdf",
-        hashlib.sha256(pdf).hexdigest(),
-    )
-    assert documents[0]["properties"]["statement_id"] == uploaded.json()["id"]
-    original = await client.get(f"/statements/{documents[0]['properties']['statement_id']}/document")
-    assert (original.status_code, original.headers["content-type"], original.content) == (200, "application/pdf", pdf)
-    facts = [node for node in trail["nodes"] if node["node_kind"] == "atomic_fact"]
-    assert len(facts) == 1
-    assert (facts[0]["properties"]["txn_date"], Decimal(facts[0]["properties"]["amount"])) == (
+    row = salary["source"]
+    assert (row["statement_id"], row["filename"]) == (uploaded.json()["id"], "may.pdf")
+    assert (row["date"], row["direction"], Decimal(row["amount"]), row["text"]) == (
         "2026-05-02",
+        "IN",
         Decimal("5000.00"),
+        "Salary",
     )
+    # The line of the printed opening balance has no row, and still names its file.
+    [printed] = [item for item in behind["lines"] if Decimal(item["amount"]) == Decimal("1000.00")]
+    assert (printed["source"]["filename"], printed["source"]["date"]) == ("may.pdf", None)
+    original = await client.get(f"/statements/{row['statement_id']}/document")
+    assert (original.status_code, original.headers["content-type"], original.content) == (200, "application/pdf", pdf)

@@ -13,9 +13,9 @@ from src.ledger import (
     ValidationError,
     account_service,
 )
-from src.ledger.orm.journal import JournalEntry
 from src.ledger.extension import accounting
-from src.ledger.extension.anchored_posting import submit_system_journal_entry
+from src.ledger.extension.posting import submit_system_journal_entry
+from src.ledger.orm.journal import JournalEntry
 from tests.ledger._ledger_helpers import make_account
 
 

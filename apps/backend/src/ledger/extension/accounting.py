@@ -7,13 +7,13 @@ from uuid import UUID
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import TraceEmitter, TraceScope, current_authoritative_trace_decision_projection
 from src.audit.money import to_money
 from src.audit.money.currency import normalize_currency_code
 from src.ledger.base.validators import ValidationError
-from src.ledger.extension.anchored_posting import submit_system_journal_entry, void_journal_entry
+from src.ledger.extension.posting import submit_system_journal_entry
 from src.ledger.extension.opening_positions import list_opening_positions, record_opening_position
 from src.ledger.extension.read_ports import OPENING_SUPERSEDED_VOID_REASON
+from src.ledger.extension.repository import void_journal_entry
 from src.ledger.orm.account import Account, AccountType
 from src.ledger.orm.journal import (
     Direction,
@@ -36,8 +36,6 @@ async def initialize_opening_positions(
     base_currency: str | None = None,
     memo: str = "Opening balances",
     fx_rates: dict[str, Decimal] | None = None,
-    source_decision_id: UUID | None = None,
-    trace_emitter: TraceEmitter | None = None,
     allow_supersede: bool = False,
     preserve_account_currency_equity: bool = False,
 ) -> JournalEntry | None:
@@ -74,15 +72,6 @@ async def initialize_opening_positions(
         raise ValidationError("Opening balances cannot target system accounts")
     if any(not a.is_active for a in accounts.values()):
         raise ValidationError("Opening balances require active accounts")
-    if source_decision_id is not None:
-        if trace_emitter is None:
-            raise ValidationError("Source-backed opening requires a composed trace emitter")
-        projection = current_authoritative_trace_decision_projection(TraceScope.tenant(user_id)).subquery()
-        if (
-            await db.scalar(select(projection.c.decision_id).where(projection.c.decision_id == source_decision_id))
-            is None
-        ):
-            raise ValidationError("Opening source decision is not currently authoritative")
     positions = {p.account_id: p for p in await list_opening_positions(db, user_id=user_id, as_of=date.max)}
     new = {}
     existing_entries = set()
@@ -97,8 +86,6 @@ async def initialize_opening_positions(
             raise ValidationError("Opening balance currency does not match the currency of account")
         previous = positions.get(aid)
         if previous:
-            if previous.state != "authoritative":
-                raise ValidationError("Existing opening evidence needs review before replacement")
             if (previous.effective_date, previous.amount, previous.currency) == (entry_date, amount, code):
                 if previous.journal_entry_id:
                     existing_entries.add(previous.journal_entry_id)
@@ -197,7 +184,6 @@ async def initialize_opening_positions(
             memo=memo,
             lines_data=lines,
             base_currency=normalized_base,
-            operation="opening-balance",
         )
         await db.refresh(entry, ["lines"])
     for aid, amount in new.items():
@@ -210,8 +196,6 @@ async def initialize_opening_positions(
             currency=accounts[aid].currency,
             fx_rate=rates[aid],
             journal_entry_id=entry.id if entry is not None and amount != 0 else None,
-            source_decision_id=source_decision_id,
-            trace_emitter=trace_emitter,
         )
     return entry
 
@@ -219,7 +203,7 @@ async def initialize_opening_positions(
 async def get_opening_balance_readiness(db: AsyncSession, user_id: UUID) -> dict:
     """An initialized account never masks another account's missing starting stock."""
     positions = await list_opening_positions(db, user_id=user_id, as_of=date.max)
-    initialized = {p.account_id: p for p in positions if p.state == "authoritative"}
+    initialized = {p.account_id: p for p in positions}
     opening_ids = {p.journal_entry_id for p in positions if p.journal_entry_id}
     rows = (
         await db.execute(
@@ -238,7 +222,6 @@ async def get_opening_balance_readiness(db: AsyncSession, user_id: UUID) -> dict
         )
     ).all()
     needs = any(aid not in initialized or initialized[aid].effective_date > first_date for aid, first_date in rows)
-    needs = needs or any(p.state != "authoritative" for p in positions)
     return {
         "needs_opening_balance": needs,
         "has_activity": bool(rows),

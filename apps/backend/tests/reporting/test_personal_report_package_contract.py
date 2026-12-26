@@ -9,11 +9,10 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import JournalEntrySourceType, TraceDecisionRef, TraceEmitter, VersionedTraceRef
-from src.audit.orm.trace_record import TraceRecordRow
+from src.audit import JournalEntrySourceType
 from src.config import settings
 from src.deps import PaginationParams
 from src.extraction import (
@@ -36,7 +35,6 @@ from src.ledger import (
     JournalLineContribution,
     ResolvedJournalContribution,
 )
-from src.ledger.extension.anchored_posting import submit_system_journal_entry
 from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.platform import DomainError
 from src.portfolio.orm.portfolio import CostBasisMethod, DividendIncome, ManagedPosition, PositionStatus
@@ -71,6 +69,7 @@ from src.schemas import (
     PersonalReportPackageTraceabilityResponse,
 )
 from tests.factories import AccountFactory, UserFactory
+from tests.ledger._ledger_helpers import post_entry as submit_system_journal_entry
 from tests.reporting._report_fixtures import (
     _package_contract_fixture,
     _package_document,
@@ -243,18 +242,8 @@ def test_package_snapshot_document_version_guards(lifecycle, match_msg):
 @pytest.mark.parametrize(
     ("overrides", "match_msg"),
     [
-        (
-            {"status": "trusted", "lifecycle": "preview", "package_decision_id": str(uuid4())},
-            "only a frozen package document",
-        ),
-        (
-            {"status": "trusted", "snapshot_id": None, "package_decision_id": None},
-            "requires snapshot and TraceRecord decision ids",
-        ),
-        (
-            {"status": "draft", "lifecycle": "preview", "package_decision_id": str(uuid4())},
-            "preview package cannot persist",
-        ),
+        ({"status": "trusted", "lifecycle": "preview"}, "only a frozen package document"),
+        ({"status": "trusted", "snapshot_id": None}, "requires a snapshot id"),
     ],
 )
 def test_package_document_lifecycle_validation(overrides, match_msg):
@@ -337,12 +326,10 @@ async def test_package_preview_routes_through_the_single_assembler_and_legacy_re
     assert exc_info.value.status_code == 400
 
 
-async def _install_trace_anchored_package_fixture(
-    db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch, *, fault_after_trace_flush: bool = False
-) -> None:
+async def _install_ready_package_fixture(db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch) -> None:
     asset, income = (
-        await AccountFactory.create_async(db, user_id=test_user.id, name="Anchored cash", type=AccountType.ASSET),
-        await AccountFactory.create_async(db, user_id=test_user.id, name="Anchored income", type=AccountType.INCOME),
+        await AccountFactory.create_async(db, user_id=test_user.id, name="Package cash", type=AccountType.ASSET),
+        await AccountFactory.create_async(db, user_id=test_user.id, name="Package income", type=AccountType.INCOME),
     )
     # A package is only trusted when every account has a confirmed nature (#3508).
     asset.nature, income.nature = AccountNature.CASH, AccountNature.OPERATING_INCOME
@@ -350,19 +337,18 @@ async def _install_trace_anchored_package_fixture(
         db,
         user_id=test_user.id,
         entry_date=date(2025, 6, 30),
-        memo="Package authority",
+        memo="Package income",
         lines_data=[
             {"account_id": asset.id, "direction": Direction.DEBIT, "amount": Decimal("100.00"), "currency": "SGD"},
             {"account_id": income.id, "direction": Direction.CREDIT, "amount": Decimal("100.00"), "currency": "SGD"},
         ],
         base_currency="SGD",
-        operation=f"pkg-{uuid4().hex[:8]}",
     )
     await db.commit()
     fixture = _package_document(
         readiness_state="blocked",
         blocking_count=1,
-        section_label="Anchored",
+        section_label="Ready",
         lifecycle=PersonalReportPackageDocumentLifecycle.PREVIEW,
         snapshot_id=None,
         frozen_at=None,
@@ -374,26 +360,11 @@ async def _install_trace_anchored_package_fixture(
         fixture.sections.income_statement.total_expenses,
         fixture.sections.income_statement.net_income,
     ) = Decimal("100.00"), Decimal("0.00"), Decimal("100.00"), Decimal("0.00"), Decimal("100.00")
-    ed = await db.get(TraceRecordRow, entry.decision_anchor_id)
     (
         fixture.sections.traceability_appendix.lines[0].ledger_anchor.identifiers,
         fixture.sections.traceability_appendix.lines[0].ledger_anchor.details,
-    ) = (
-        [f"journal_entry:{entry.id}"],
-        [
-            {
-                "identifier": f"journal_entry:{entry.id}",
-                "review_state": "current_authoritative_decision",
-                "decision_id": str(entry.decision_anchor_id),
-            }
-        ],
-    )
+    ) = [f"journal_entry:{entry.id}"], [{"identifier": f"journal_entry:{entry.id}"}]
     orig_contrib = PackageAssembler._contributions
-
-    class FaultEmitter(TraceEmitter):
-        async def emit_many(self, records):
-            await super().emit_many(records)
-            raise RuntimeError("fault_after_package_trace_flush")
 
     monkeypatch.setattr("src.routers.reports.PackageAssembler", PackageAssembler)
     monkeypatch.setattr(PackageAssembler, "_sections", AsyncMock(return_value=fixture.sections))
@@ -410,21 +381,11 @@ async def _install_trace_anchored_package_fixture(
                     account_id=asset.id,
                     all_account_ids=(asset.id,),
                 ),
-                state="authoritative",
-                decision=TraceDecisionRef(
-                    decision_id=entry.decision_anchor_id,
-                    target=VersionedTraceRef(ed.target_kind, ed.target_id, ed.target_version),
-                    assertion=VersionedTraceRef(ed.assertion_kind, ed.assertion_id, ed.assertion_version),
-                ),
                 input_refs=(f"account:{asset.id}", f"journal_entry:{entry.id}"),
-                reason_code=None,
             ),
         )
 
     monkeypatch.setattr(PackageAssembler, "_contributions", fixture_contributions)
-    monkeypatch.setattr(
-        "src.reporting.extension.package_document.TraceEmitter", FaultEmitter
-    ) if fault_after_trace_flush else None
 
 
 async def test_package_generate_creates_draft_or_trusted_snapshot(
@@ -453,7 +414,7 @@ async def test_package_generate_creates_draft_or_trusted_snapshot(
         "traceability_appendix",
         Decimal("100.00"),
     )
-    await _install_trace_anchored_package_fixture(db, test_user, monkeypatch)
+    await _install_ready_package_fixture(db, test_user, monkeypatch)
     trusted = await generate_personal_report_package_snapshot(RequestContext(db, test_user.id), request=_PKG_REQ)
     latest = (
         (
@@ -468,12 +429,7 @@ async def test_package_generate_creates_draft_or_trusted_snapshot(
         .scalars()
         .all()
     )
-    assert (trusted.status, trusted.readiness_state, len(trusted.document.input_manifest), [r.id for r in latest]) == (
-        "trusted",
-        "ready",
-        1,
-        [trusted.id],
-    ) and trusted.document.package_decision_id is not None
+    assert (trusted.status, trusted.readiness_state, [r.id for r in latest]) == ("trusted", "ready", [trusted.id])
 
 
 async def test_extraction_disposition_7_frozen_package_persists_policy_snapshot(
@@ -481,7 +437,7 @@ async def test_extraction_disposition_7_frozen_package_persists_policy_snapshot(
 ):
     monkeypatch.setattr(settings, "enable_ai_classification", False)
     monkeypatch.setattr(settings, "git_commit_sha", "a" * 40)
-    await _install_trace_anchored_package_fixture(db, test_user, monkeypatch)
+    await _install_ready_package_fixture(db, test_user, monkeypatch)
     snapshot = await generate_personal_report_package_snapshot(RequestContext(db, test_user.id), request=_PKG_REQ)
     policy = snapshot.document.statement_disposition_policy
     note = next(n for n in snapshot.document.sections.notes.notes if n.note_id == "statement-disposition-policy")
@@ -508,29 +464,6 @@ async def test_extraction_disposition_7_frozen_package_persists_policy_snapshot(
             n for n in reopened.document.sections.notes.notes if n.note_id == "statement-disposition-policy"
         ).disclosure
         == note.disclosure
-    )
-
-
-async def test_reporting_package_document_5_trace_and_snapshot_rollback_together(
-    db: AsyncSession, test_user: User, monkeypatch: pytest.MonkeyPatch
-):
-    await _install_trace_anchored_package_fixture(db, test_user, monkeypatch, fault_after_trace_flush=True)
-    user_id = test_user.id
-    with pytest.raises(RuntimeError, match="fault_after_package_trace_flush"):
-        await generate_personal_report_package_snapshot(RequestContext(db, user_id), request=_PKG_REQ)
-    q = select(func.count(TraceRecordRow.id)).where(
-        TraceRecordRow.scope_id == str(user_id), TraceRecordRow.target_kind == "personal_report_package"
-    )
-    assert await db.scalar(q) > 0
-    await db.rollback()
-    assert (
-        await db.scalar(q) == 0
-        and await db.scalar(
-            select(func.count(ReportSnapshot.id)).where(
-                ReportSnapshot.user_id == user_id, ReportSnapshot.report_type == ReportType.PACKAGE
-            )
-        )
-        == 0
     )
 
 
@@ -771,14 +704,10 @@ async def test_package_traceability_returns_dynamic_current_user_identifiers(db:
         and d["source_id"] == str(manual.id)
         and d["amount"] == "500000.00"
         and d["currency"] == "SGD"
-        and d["review_state"] == "unproven"
-        and d["reason_code"] == "missing_observation_decision"
         for d in ta["source_anchor"]["details"]
     )
     assert any(
-        d["journal_entry_id"] == str(entry.id)
-        and d["source_kind"] == "journal_line"
-        and d["review_state"] == "unproven"
+        d["journal_entry_id"] == str(entry.id) and d["source_kind"] == "journal_line"
         for d in ta["ledger_anchor"]["details"]
     )
     assert inv_line["source_anchor"]["identifiers"] == [] and all(
@@ -856,18 +785,12 @@ async def test_traceability_renders_only_ledger_owned_source_membership(account_
         entry_id=uuid4(),
         entry_date=date(2026, 5, 31),
         lines=(jl,),
-        state="unproven",
-        reason_code="missing_current_decision_anchor",
-        decision=None,
     )
     contrib = PackageSectionContribution(
         contribution_type="ledger_command",
         section_ids=("balance_sheet", "income_statement", "traceability_appendix"),
         payload=j,
-        state=j.state,
-        decision=j.decision,
         input_refs=j.input_refs,
-        reason_code=j.reason_code,
     )
     target = {
         line["line_id"]: line
@@ -881,15 +804,11 @@ async def test_traceability_renders_only_ledger_owned_source_membership(account_
         target["source_anchor"].get("identifiers", []) == []
         and target["ledger_anchor"]["identifiers"] == [f"journal_line:{jl.line_id}"]
         and len(target["ledger_anchor"]["details"]) == 1
-        and "unproven_package_input" in target["blocker_codes"]
     )
-    assert (
-        target["ledger_anchor"]["details"][0]["source_type"],
-        target["ledger_anchor"]["details"][0]["review_state"],
-    ) == ("decision_anchored_journal", "unproven")
+    assert target["ledger_anchor"]["details"][0]["source_type"] == "journal_entry"
 
 
-async def test_ledger_decision_boundary(db: AsyncSession, test_user: User):
+async def test_traceability_names_ledger_lines_and_no_source_file(db: AsyncSession, test_user: User):
     rdate, unk_id = date(2026, 5, 31), uuid4()
     bank, income = (
         await AccountFactory.create_async(db, user_id=test_user.id, name="Evidence Trace Bank", type=AccountType.ASSET),
@@ -965,12 +884,8 @@ async def test_ledger_decision_boundary(db: AsyncSession, test_user: User):
             )
         )
         and ti["source_anchor"].get("identifiers", []) == []
-        and "unproven_package_input" in ti["blocker_codes"]
     )
     assert any(d["journal_entry_id"] == str(entry.id) for d in ti["ledger_anchor"]["details"]) and any(
-        d["source_kind"] == "journal_line"
-        and d["journal_entry_id"] == str(unk_entry.id)
-        and d["amount"] == "88.00"
-        and d["reason_code"] == "missing_current_decision_anchor"
+        d["source_kind"] == "journal_line" and d["journal_entry_id"] == str(unk_entry.id) and d["amount"] == "88.00"
         for d in ti["ledger_anchor"]["details"]
     )

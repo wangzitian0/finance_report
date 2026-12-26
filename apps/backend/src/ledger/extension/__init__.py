@@ -1,8 +1,8 @@
-"""``ledger.extension`` — impure edges: anchored commands + private SQL persistence.
+"""``ledger.extension`` — impure edges: commands + private SQL persistence.
 
 Depends on ``src.database``-backed ORM models and an ``AsyncSession``. This is
 where the package reaches I/O and persistence. ``post_entry`` is the typed posting
-verb; all new financial facts enter through the decision-anchored command boundary.
+verb.
 """
 
 from __future__ import annotations
@@ -13,21 +13,7 @@ from src.ledger.extension.accounting import (
     get_opening_balance_readiness,
     initialize_opening_positions,
 )
-from src.ledger.extension.anchored_posting import (
-    AnchoredJournalCommand,
-    BalancedPostingCommand,
-    JournalCommandLine,
-    SystemJournalCommandSpec,
-    current_anchored_journal_entries,
-    ledger_trace_policy_registry,
-    submit_anchored_journal_entries,
-    submit_anchored_journal_entry,
-    submit_balanced_posting_command,
-    submit_manual_journal_entry,
-    submit_system_journal_entries,
-    submit_system_journal_entry,
-    validate_manual_journal_entry_for_post,
-)
+from src.ledger.extension.posting import submit_manual_journal_entry, submit_system_journal_entry
 from src.ledger.extension.contribution import list_journal_contributions
 from src.ledger.extension.currencies import used_currencies
 from src.ledger.extension.fx_revaluation import RevaluationError, calculate_unrealized_fx_gains
@@ -86,7 +72,6 @@ from src.ledger.extension.reporting_reads import (
     list_account_source_types,
     list_active_ledger_lines_with_accounts,
     list_active_ledger_lines_with_accounts_and_entries,
-    list_anchored_pnl_lines_with_accounts,
     list_cash_eligible_asset_account_ids,
     list_cash_event_rows,
     list_foreign_currency_translation_lines,
@@ -132,7 +117,6 @@ __all__ = [
     "list_account_source_types",
     "list_active_ledger_lines_with_accounts",
     "list_active_ledger_lines_with_accounts_and_entries",
-    "list_anchored_pnl_lines_with_accounts",
     "list_cash_eligible_asset_account_ids",
     "list_cash_event_rows",
     "list_foreign_currency_translation_lines",
@@ -141,12 +125,6 @@ __all__ = [
     "list_unclassified_accounts_with_activity",
     "list_user_accounts",
     "AccountNotFoundError",
-    "AnchoredJournalCommand",
-    "BalancedPostingCommand",
-    "JournalCommandLine",
-    "SystemJournalCommandSpec",
-    "current_anchored_journal_entries",
-    "ledger_trace_policy_registry",
     "list_journal_contributions",
     "list_journal_entries_page",
     "list_reversal_entry_ids",
@@ -184,13 +162,8 @@ __all__ = [
     "NAMED_BY_TAG",
     "TO_CONFIRM_TAG",
     "post_entry",
-    "submit_anchored_journal_entries",
-    "submit_anchored_journal_entry",
-    "submit_balanced_posting_command",
     "submit_manual_journal_entry",
-    "submit_system_journal_entries",
     "submit_system_journal_entry",
-    "validate_manual_journal_entry_for_post",
     "post_journal_entry",
     "initialize_opening_positions",
     "used_currencies",

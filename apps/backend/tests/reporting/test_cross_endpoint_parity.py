@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from hashlib import sha256
 
@@ -10,13 +10,11 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.audit.money import Money
 from src.book import settle_accounts
 from src.composition import compose_statement_posting_dependencies
 from src.extraction import (
     BankStatementStatus,
-    book_read_statement,
     ExtractedTransactionFact,
     ExtractionMethod,
     SourceProvenance,
@@ -24,12 +22,13 @@ from src.extraction import (
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
-    extraction_trace_policy_registry,
+    book_read_statement,
     persist_statement_extraction_result,
 )
-from src.extraction.extension.custody_binding import resolve_bank_custody_account
-from src.extraction.extension.extraction_trace import build_extraction_trace_records
-from src.extraction.extension.custody_binding import resolve_secondary_currency_custody_account
+from src.extraction.extension.custody_binding import (
+    resolve_bank_custody_account,
+    resolve_secondary_currency_custody_account,
+)
 from src.extraction.orm.statement_summary import StatementSummary
 from src.ledger import (
     AccountType,
@@ -96,13 +95,7 @@ async def _authoritative_bank_statement(
         ),
         statement_currency=primary_currency,
     )
-    traces = build_extraction_trace_records(
-        src_res, user_id=user_id, execution_id=f"parity:{stmt.id}", occurred_at=datetime.now(UTC)
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
-    await persist_statement_extraction_result(
-        db, statement=stmt, result=src_res, source_trace_record_id=traces[0].record_id
-    )
+    await persist_statement_extraction_result(db, statement=stmt, result=src_res)
     return stmt
 
 
@@ -359,10 +352,8 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
     client, db, test_user
 ) -> None:
     """Credit card statement custody must post as Liability on Balance Sheet, not negative Asset or Cash Flow cash."""
-    from datetime import UTC, datetime
     from pathlib import Path
 
-    from src.audit import SqlTraceRecordRepository, TraceEmitter
     from src.extraction import (
         BankStatementStatus,
         ExtractedTransactionFact,
@@ -373,10 +364,8 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
         StatementExtractionResult,
         StatementSourceType,
         create_statement_account,
-        extraction_trace_policy_registry,
         persist_statement_extraction_result,
     )
-    from src.extraction.extension.extraction_trace import build_extraction_trace_records
     from src.extraction.orm.layer1 import UploadedDocument
     from src.extraction.orm.layer2 import AtomicTransaction
     from src.extraction.orm.statement_summary import StatementSummary
@@ -448,13 +437,7 @@ async def test_credit_card_statement_posts_positive_liability_and_excludes_from_
             intake_mode="pdf", method=ExtractionMethod.DETERMINISTIC, provider="test", model="test@1"
         ),
     )
-    traces = build_extraction_trace_records(
-        res, user_id=uid, execution_id=f"test:{stmt.id}:res", occurred_at=datetime.now(UTC)
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
-    await persist_statement_extraction_result(
-        db, statement=stmt, result=res, source_trace_record_id=traces[0].record_id
-    )
+    await persist_statement_extraction_result(db, statement=stmt, result=res)
 
     txn = AtomicTransaction(
         user_id=uid,
@@ -621,13 +604,7 @@ async def test_brokerage_statement_with_cash_movements_ties_cash_flow_and_packag
             intake_mode="pdf", method=ExtractionMethod.DETERMINISTIC, provider="test", model="test@1"
         ),
     )
-    traces = build_extraction_trace_records(
-        res, user_id=uid, execution_id=f"test:{stmt.id}:res", occurred_at=datetime.now(UTC)
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
-    await persist_statement_extraction_result(
-        db, statement=stmt, result=res, source_trace_record_id=traces[0].record_id
-    )
+    await persist_statement_extraction_result(db, statement=stmt, result=res)
     await initialize_opening_positions(
         db,
         uid,

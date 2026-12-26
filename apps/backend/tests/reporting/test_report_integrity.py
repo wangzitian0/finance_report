@@ -304,7 +304,6 @@ async def test_opening_cash_flow_edge_cases_and_csv_disclosure(db, test_user) ->
     import csv
     from io import StringIO
 
-    from src.ledger import list_opening_positions
     from src.reporting.extension.package_document import PackageAssembler
 
     bank, income, equity, usd_bank, usd_inc, empty_bank, mid_bank, mid_inc = await seed_accounts(
@@ -377,7 +376,6 @@ async def test_opening_cash_flow_edge_cases_and_csv_disclosure(db, test_user) ->
         )
         is None
     )
-    pos = await list_opening_positions(db, user_id=test_user.id, as_of=END)
     doc = await PackageAssembler().assemble(
         db,
         user_id=test_user.id,
@@ -387,11 +385,10 @@ async def test_opening_cash_flow_edge_cases_and_csv_disclosure(db, test_user) ->
         as_of_date=END,
         currency="SGD",
     )
-    assert any(
-        f"opening_position:{empty_bank.id}" in i.input_refs
-        and i.decision_id == next(p.decision.decision_id for p in pos if p.account_id == empty_bank.id)
-        for i in doc.input_manifest
-    )
+    details = [
+        line.ledger_anchor.identifiers for line in doc.sections.traceability_appendix.lines if line.ledger_anchor
+    ]
+    assert any(f"opening_position:{empty_bank.id}" in identifiers for identifiers in details)
 
     await initialize_opening_positions(
         db,
@@ -471,63 +468,3 @@ async def test_opening_cash_flow_edge_cases_and_csv_disclosure(db, test_user) ->
         trends=[],
     )
     assert render_income_statement_csv(is_dict) == render_income_statement_csv(is_model)
-
-
-async def test_stale_opening_blocks_cash_flow_proof(db, test_user) -> None:
-    from datetime import UTC, datetime
-
-    from src.audit import TraceEmitter, TraceRecord, TraceResult, TraceScope, TraceTargetClass, VersionedTraceRef
-    from src.audit.extension.trace_repository import SqlTraceRecordRepository
-    from src.ledger import ledger_trace_policy_registry
-    from src.ledger.extension.anchored_posting import SystemJournalCommandPolicy
-
-    [bank] = await seed_accounts(db, test_user.id, ("Custody", AccountType.ASSET))
-    entry = await initialize_opening_positions(
-        db,
-        test_user.id,
-        entry_date=date(2026, 1, 1),
-        balances={bank.id: Decimal("100")},
-        currency="SGD",
-        base_currency="SGD",
-    )
-    repo, scope, policy, now = (
-        SqlTraceRecordRepository(db, ledger_trace_policy_registry()),
-        TraceScope.tenant(test_user.id),
-        SystemJournalCommandPolicy(),
-        datetime.now(UTC),
-    )
-    prev = await repo.get(scope, entry.decision_anchor_id)
-    obs = TraceRecord.observation(
-        scope=scope,
-        target=prev.target,
-        target_class=TraceTargetClass.FINANCIAL,
-        assertion=VersionedTraceRef("ledger_system_input", "opening-balance", "1"),
-        authority=policy.authority,
-        result=TraceResult.FAIL,
-        execution_id="synthetic-revoked-opening",
-        evidence_manifest_digest=prev.target.version,
-        occurred_at=now,
-        reason_code="synthetic_authority_revoked",
-        score=None,
-    )
-    await TraceEmitter(repo).emit_many(
-        (
-            obs,
-            TraceRecord.decision(
-                scope=scope,
-                target=prev.target,
-                policy=policy,
-                execution_id=obs.execution_id,
-                occurred_at=now,
-                parents=(obs,),
-                supersedes_id=prev.record_id,
-            ),
-        )
-    )
-    rep = await generate_cash_flow(
-        db, test_user.id, start_date=START, end_date=END, currency="SGD", cash_account_ids=frozenset((bank.id,))
-    )
-    assert (rep["proof_state"], rep["summary"]["beginning_cash"]) == (
-        "unproven",
-        0,
-    ) and "opening_position_unproven" in rep["proof_reasons"]

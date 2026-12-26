@@ -1,19 +1,15 @@
 """Entering something again after its journal entry was voided.
 
-A decision authorizes at most one live entry. A void entry no longer holds the decision, so a person can
-enter the same manual entry again.
+A request that is sent twice makes one entry. A void entry is no longer that answer, so a person can enter
+the same manual entry again.
 """
 
 import asyncio
-from datetime import date
 from decimal import Decimal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ledger import AccountType, JournalEntryStatus, calculate_account_balance
 from src.ledger.orm.account import Account
@@ -25,16 +21,6 @@ pytestmark = pytest.mark.asyncio
 async def _void(client: AsyncClient, entry_id) -> None:
     response = await client.post(f"/journal-entries/{entry_id}/voidings", json={"reason": "Wrong posting"})
     assert response.status_code == 200, response.text
-
-
-async def _live_entries(db: AsyncSession, *where) -> list[tuple]:
-    await db.rollback()
-    rows = await db.execute(
-        select(JournalEntry.id, JournalEntry.decision_anchor_id).where(
-            JournalEntry.status != JournalEntryStatus.VOID, ~JournalEntry.memo.startswith("VOID:"), *where
-        )
-    )
-    return [tuple(row) for row in rows]
 
 
 @pytest.mark.parametrize("second_note", ["First note", "Another note"], ids=["same-note", "new-note"])
@@ -151,30 +137,3 @@ async def test_a_deleted_draft_can_be_entered_again_with_another_note(client: As
 
     assert second.status_code == 201, second.text
     assert second.json()["id"] != first.json()["id"]
-
-
-async def test_two_live_entries_still_cannot_share_a_decision(client: AsyncClient, db, test_user):
-    bank = Account(user_id=test_user.id, name="Bank", type=AccountType.ASSET, currency="SGD")
-    spend = Account(user_id=test_user.id, name="Dining", type=AccountType.EXPENSE, currency="SGD")
-    db.add_all([bank, spend])
-    await db.commit()
-    user_id = test_user.id
-    lines = [
-        {"account_id": str(account.id), "direction": direction, "amount": "5.00", "currency": "SGD"}
-        for account, direction in ((spend, "DEBIT"), (bank, "CREDIT"))
-    ]
-    body = {"entry_date": "2025-01-05", "memo": "Coffee", "lines": lines}
-    assert (await client.post("/journal-entries", json=body)).status_code == 201
-    [(_, decision_id)] = await _live_entries(db, JournalEntry.memo == "Coffee")
-    twin = JournalEntry(
-        id=uuid4(),
-        user_id=user_id,
-        entry_date=date(2025, 1, 5),
-        memo="Twin",
-        decision_anchor_id=decision_id,
-        decision_authority_state="anchored",
-    )
-    db.add(twin)
-    with pytest.raises(IntegrityError):
-        await db.commit()
-    await db.rollback()

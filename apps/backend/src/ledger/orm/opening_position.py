@@ -2,7 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import DDL, Date, ForeignKey, Integer, Numeric, String, UniqueConstraint, event
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
@@ -23,9 +23,10 @@ class OpeningPositionRecord(Base, UUIDMixin, TimestampMixin):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     fx_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
     journal_entry_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("journal_entries.id"))
-    decision_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    # Old columns of the decision layer. No code reads them, and a later migration drops them.
+    decision_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False, default=uuid4)
     source_decision_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
-    content_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_digest: Mapped[str] = mapped_column(String(64), nullable=False, default="")
 
 
 OPENING_IMMUTABILITY_SQL = """

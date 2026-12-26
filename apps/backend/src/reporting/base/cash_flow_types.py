@@ -8,7 +8,6 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from src.audit import JournalEntrySourceType
-from src.ledger import JournalEntryAuthorityState
 
 CurrencyStr = Annotated[str, Field(min_length=3, max_length=3)]
 NonNegInt = Annotated[int, Field(ge=0)]
@@ -52,8 +51,9 @@ class CashFlowEventLineage(BaseModel):
     journal_line_ids: list[UUID]
     source_type: JournalEntrySourceType
     source_id: UUID | None = None
+    # A package that was frozen before has these two, and is read as it was written.
     decision_anchor_id: UUID | None = None
-    decision_authority_state: JournalEntryAuthorityState
+    decision_authority_state: str | None = Field(default=None, exclude_if=lambda value: value is None)
     event_types: list[str] = _default_list()
     activity: CashActivity | None
     reason_code: str | None = None

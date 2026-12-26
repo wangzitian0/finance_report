@@ -5,21 +5,20 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from src.composition import compose_financial_trace_emitter
+from src.audit import JournalEntrySourceType
 from src.ledger import (
     AccountType,
+    Direction,
     ValidationError,
     initialize_opening_positions,
     list_opening_positions,
 )
+from src.ledger.extension.posting import submit_system_journal_entry
 from src.ledger.orm.journal import JournalEntry
-from src.ledger.extension.anchored_posting import submit_system_journal_entry
-from tests.ledger._ledger_helpers import make_account
+from tests.ledger._ledger_helpers import make_account, make_entry, old_anchor
 
 
-@pytest.mark.parametrize(
-    "case", ["empty", "foreign", "system", "inactive", "numeric", "currency", "tiny_fx", "missing_emitter"]
-)
+@pytest.mark.parametrize("case", ["empty", "foreign", "system", "inactive", "numeric", "currency", "tiny_fx"])
 async def test_opening_invalid_inputs_leave_no_stock(db, test_user, case: str) -> None:
     account = await make_account(
         db,
@@ -35,7 +34,6 @@ async def test_opening_invalid_inputs_leave_no_stock(db, test_user, case: str) -
         if case == "empty"
         else {uuid4() if case == "foreign" else account.id: 1 if case == "numeric" else Decimal("100")}
     )
-    kwargs = {"source_decision_id": uuid4()} if case == "missing_emitter" else {}
     with pytest.raises(ValidationError):
         await initialize_opening_positions(
             db,
@@ -45,39 +43,33 @@ async def test_opening_invalid_inputs_leave_no_stock(db, test_user, case: str) -
             currency="USD" if case in {"currency", "tiny_fx"} else "SGD",
             base_currency="SGD",
             fx_rates={"USD": Decimal("0.00000001")},
-            **kwargs,
         )
     assert (
         await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == test_user.id)) == 0
     )
 
 
-async def test_historical_anchored_opening_is_not_recreated(db, test_user) -> None:
+async def test_an_opening_of_the_old_books_is_not_recreated(db, test_user) -> None:
     asset = await make_account(db, test_user.id, "Legacy bank", AccountType.ASSET)
-    equity = await make_account(db, test_user.id, "Legacy equity", AccountType.EQUITY, is_system=True)
-    entry = await submit_system_journal_entry(
+    equity = await make_account(db, test_user.id, "Legacy equity", AccountType.EQUITY, is_system=True, code="3199")
+    entry = await make_entry(
         db,
-        user_id=test_user.id,
+        test_user.id,
+        [(asset.id, Direction.DEBIT, "100"), (equity.id, Direction.CREDIT, "100")],
         entry_date=date(2026, 1, 1),
         memo="Legacy opening",
-        operation="opening-balance",
-        base_currency="SGD",
-        lines_data=[
-            {"account_id": asset.id, "direction": "DEBIT", "amount": Decimal("100"), "currency": "SGD"},
-            {"account_id": equity.id, "direction": "CREDIT", "amount": Decimal("100"), "currency": "SGD"},
-        ],
+        source_type=JournalEntrySourceType.SYSTEM,
+        **await old_anchor(db, test_user.id),
     )
     positions = await list_opening_positions(db, user_id=test_user.id, as_of=date(2026, 1, 31))
     assert len(positions) == 1 and (
         positions[0].account_id,
         positions[0].amount,
         positions[0].journal_entry_id,
-        positions[0].state,
     ) == (
         asset.id,
         Decimal("100"),
         entry.id,
-        "authoritative",
     )
     again = await initialize_opening_positions(
         db,
@@ -90,31 +82,32 @@ async def test_historical_anchored_opening_is_not_recreated(db, test_user) -> No
     assert again.id == entry.id
 
 
-@pytest.mark.parametrize("case", ["unknown_source", "prior_activity", "changed_stock"])
-async def test_opening_rejects_missing_authority_or_historical_rewrite(db, test_user, case: str) -> None:
+@pytest.mark.parametrize("case", ["prior_activity", "changed_stock"])
+async def test_opening_rejects_a_historical_rewrite(db, test_user, case: str) -> None:
     asset = await make_account(db, test_user.id, "Guarded bank", AccountType.ASSET)
-    equity = await make_account(db, test_user.id, "Guarded equity", AccountType.EQUITY, is_system=True)
-    if case != "unknown_source":
+    equity = await make_account(db, test_user.id, "Guarded equity", AccountType.EQUITY, is_system=True, code="3199")
+    if case == "changed_stock":
+        await make_entry(
+            db,
+            test_user.id,
+            [(asset.id, Direction.DEBIT, "100"), (equity.id, Direction.CREDIT, "100")],
+            entry_date=date(2025, 12, 31),
+            memo="Previous opening",
+            source_type=JournalEntrySourceType.SYSTEM,
+            **await old_anchor(db, test_user.id),
+        )
+    else:
         await submit_system_journal_entry(
             db,
             user_id=test_user.id,
             entry_date=date(2025, 12, 31),
             memo="Previous activity",
-            operation="opening-balance" if case == "changed_stock" else "historical-activity",
             base_currency="SGD",
             lines_data=[
                 {"account_id": asset.id, "direction": "DEBIT", "amount": Decimal("100"), "currency": "SGD"},
                 {"account_id": equity.id, "direction": "CREDIT", "amount": Decimal("100"), "currency": "SGD"},
             ],
         )
-    kwargs = (
-        {
-            "source_decision_id": uuid4(),
-            "trace_emitter": compose_financial_trace_emitter(db),
-        }
-        if case == "unknown_source"
-        else {}
-    )
     with pytest.raises(ValidationError):
         await initialize_opening_positions(
             db,
@@ -123,8 +116,7 @@ async def test_opening_rejects_missing_authority_or_historical_rewrite(db, test_
             balances={asset.id: Decimal("200")},
             currency="SGD",
             base_currency="SGD",
-            **kwargs,
         )
-    assert await db.scalar(
-        select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == test_user.id)
-    ) == (0 if case == "unknown_source" else 1)
+    assert (
+        await db.scalar(select(func.count()).select_from(JournalEntry).where(JournalEntry.user_id == test_user.id)) == 1
+    )

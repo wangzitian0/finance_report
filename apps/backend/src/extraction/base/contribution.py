@@ -6,20 +6,18 @@ from dataclasses import dataclass
 from datetime import date
 from uuid import UUID
 
-from src.audit import TraceDecisionRef
 from src.extraction.base.result import StatementExtractionResult
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedStatementContribution:
-    """One file in the books: its current reading, its days, its accounts and the decision of its parse."""
+    """One file in the books: its current reading, its days and its accounts."""
 
     statement_id: UUID
     source_result_id: UUID
     source_result: StatementExtractionResult
     effective_period_start: date
     effective_period_end: date
-    decision: TraceDecisionRef | None
     source_document_id: UUID | None = None
     account_id: UUID | None = None
     secondary_account_ids: tuple[UUID, ...] = ()
@@ -33,10 +31,6 @@ class ResolvedStatementContribution:
             if aid not in ids:
                 ids.append(aid)
         return tuple(ids)
-
-    @property
-    def decision_id(self) -> UUID | None:
-        return self.decision.decision_id if self.decision is not None else None
 
     @property
     def input_refs(self) -> tuple[str, ...]:

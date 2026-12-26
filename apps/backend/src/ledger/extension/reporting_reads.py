@@ -30,7 +30,6 @@ from src.ledger.base.vocabulary import (
     TO_CONFIRM_TAG,
     AccountType,
     Direction,
-    JournalEntryAuthorityState,
     JournalEntryStatus,
 )
 from src.ledger.base.processing import TAKEN_BACK_EVENT_TAG
@@ -164,8 +163,8 @@ async def list_unclassified_accounts_that_move_money(
 
     Every asset and liability account is one. An account of a type in ``placing_categories`` is one only when it
     has a line between ``start_date`` and ``end_date`` whose category is not one of those listed for its type. A
-    line states its category only on an anchored decision. A line that waits for a person to confirm its category
-    is asked about by itself, so it does not count. Any other account type is never one.
+    line that waits for a person to confirm its category is asked about by itself, so it does not count. Any other
+    account type is never one.
     """
 
     def lines_of_the_account(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
@@ -180,20 +179,12 @@ async def list_unclassified_accounts_that_move_money(
             )
         )
 
-    category = case(
-        (
-            (JournalEntry.decision_authority_state == JournalEntryAuthorityState.ANCHORED)
-            & JournalEntry.decision_anchor_id.is_not(None),
-            JournalLine.tags["economic_category"].astext,
-        ),
-        else_=None,
-    )
     unplaced = [
         (Account.type == account_type)
         & lines_of_the_account(
             JournalEntry.entry_date >= start_date,
             JournalEntry.entry_date <= end_date,
-            func.coalesce(category, "").not_in(sorted(categories)),
+            func.coalesce(JournalLine.tags["economic_category"].astext, "").not_in(sorted(categories)),
             func.coalesce(JournalLine.tags[TO_CONFIRM_TAG].astext, "") != "true",
         )
         for account_type, categories in placing_categories.items()
@@ -598,34 +589,6 @@ async def aggregate_category_breakdown_buckets(
     ]
 
 
-async def list_anchored_pnl_lines_with_accounts(
-    db: AsyncSession,
-    user_id: UUID,
-    *,
-    start_date: date,
-    end_date: date,
-) -> list[tuple[JournalLineView, AccountView]]:
-    """Return active anchored P&L (JournalLineView, AccountView) pairs for policy checks."""
-    stmt = (
-        select(JournalLine, Account)
-        .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
-        .join(Account, JournalLine.account_id == Account.id)
-        .where(
-            JournalEntry.user_id == user_id,
-            Account.user_id == user_id,
-            active_journal_entry_filter(JournalEntry),
-            JournalEntry.decision_authority_state == JournalEntryAuthorityState.ANCHORED,
-            JournalEntry.decision_anchor_id.is_not(None),
-            JournalEntry.entry_date >= start_date,
-            JournalEntry.entry_date <= end_date,
-            Account.type.in_((AccountType.INCOME, AccountType.EXPENSE)),
-        )
-    )
-    return [
-        (_to_journal_line_view(line), _to_account_view(account)) for line, account in (await db.execute(stmt)).all()
-    ]
-
-
 async def count_posted_journal_entries(db: AsyncSession, user_id: UUID) -> int:
     """Count journal entries currently in POSTED status for ``user_id``."""
     stmt = (
@@ -675,8 +638,6 @@ def build_cash_event_rows_statement(
             JournalEntry.memo,
             JournalEntry.source_type,
             JournalEntry.source_id,
-            JournalEntry.decision_anchor_id,
-            JournalEntry.decision_authority_state,
         )
         .join(Account, JournalLine.account_id == Account.id)
         .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
@@ -723,8 +684,6 @@ async def list_cash_event_rows(
             memo=row.memo,
             source_type=row.source_type,
             source_id=row.source_id,
-            decision_anchor_id=row.decision_anchor_id,
-            decision_authority_state=row.decision_authority_state,
         )
         for row in (await db.execute(stmt)).all()
     ]
@@ -775,7 +734,6 @@ __all__ = [
     "list_account_source_types",
     "list_active_ledger_lines_with_accounts",
     "list_active_ledger_lines_with_accounts_and_entries",
-    "list_anchored_pnl_lines_with_accounts",
     "list_cash_eligible_asset_account_ids",
     "list_cash_event_rows",
     "list_foreign_currency_translation_lines",

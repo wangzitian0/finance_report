@@ -1,35 +1,26 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import (
-    JournalEntrySourceType,
-    TraceAuthorityProfile,
-    TraceCausality,
-    TraceDecisionOutcome,
-    TraceRecord,
-    TraceResult,
-    TraceScope,
-    TraceTargetClass,
-    VersionedTraceRef,
-)
+from src.audit import JournalEntrySourceType
 from src.config import settings
 from src.ledger import (
     AccountType,
     Direction,
     JournalEntryStatus,
 )
+from src.ledger.extension.posting import submit_manual_journal_entry
+from src.ledger.extension.repository import EntryDraft, create_journal_entries, post_journal_entry
 from src.ledger.orm.account import Account
-from src.ledger.orm.journal import JournalEntry, JournalLine
-from src.ledger.extension.anchored_posting import submit_manual_journal_entry, submit_system_journal_entry
+from src.ledger.orm.journal import JournalEntry, JournalEntryAuthorityState, JournalLine
+from src.old_tables import TraceRecordRow
 
 
-async def create_anchored_test_journal_entry(
+async def create_test_journal_entry(
     db: AsyncSession,
     user_id: UUID,
     entry_date: date,
@@ -47,22 +38,66 @@ async def create_anchored_test_journal_entry(
             user_id=user_id,
             entry_date=entry_date,
             memo=memo,
-            rationale="Test manual entry",
             lines_data=lines_data,
             base_currency=effective_base,
         )
-    return await submit_system_journal_entry(
-        db,
-        user_id=user_id,
-        entry_date=entry_date,
-        memo=memo,
-        lines_data=lines_data,
-        base_currency=effective_base,
-        operation=f"test-{uuid4().hex[:8]}",
-        source_id=source_id,
-        source_type=source_type,
-        post_immediately=False,
+    draft = EntryDraft(entry_date, memo, lines_data, source_type, source_id)
+    [entry] = await create_journal_entries(db, user_id, [draft], base_currency=effective_base)
+    return entry
+
+
+async def post_entry(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    entry_date: date,
+    memo: str,
+    lines_data: list[dict],
+    base_currency: str,
+    source_type: JournalEntrySourceType = JournalEntrySourceType.SYSTEM,
+    source_id: UUID | None = None,
+) -> JournalEntry:
+    """A posted entry of any source, as the product leaves one behind."""
+    draft = EntryDraft(entry_date, memo, lines_data, source_type, source_id)
+    [entry] = await create_journal_entries(db, user_id, [draft], base_currency=base_currency)
+    return await post_journal_entry(db, entry, user_id, base_currency=base_currency)
+
+
+async def old_anchor(db: AsyncSession, user_id: UUID) -> dict:
+    """What an entry of the old pipeline carries: the id of a record in the table that production still has."""
+    record_id = uuid4()
+    db.add(
+        TraceRecordRow(
+            id=record_id,
+            scope_kind="TENANT",
+            scope_id=str(user_id),
+            schema_version="1",
+            record_type="OBSERVATION",
+            target_kind="journal_command",
+            target_id=str(record_id),
+            target_version="1",
+            target_class="FINANCIAL",
+            assertion_kind="check",
+            assertion_id="old-entry",
+            assertion_version="1",
+            authority_package="ledger",
+            authority_tier="CODE-ONLY",
+            proof_kind="exact",
+            provenance="deterministic",
+            execution_stage="product.runtime",
+            assertion_owner_digest="1" * 64,
+            producer_version="1",
+            execution_id=str(record_id),
+            evidence_manifest_digest="2" * 64,
+            occurred_at=datetime.now(UTC),
+            reason_code="old_entry",
+            result="PASS",
+            parent_count=0,
+            content_digest=record_id.hex * 2,
+        )
     )
+    await db.flush()
+    return {"decision_authority_state": JournalEntryAuthorityState.ANCHORED, "decision_anchor_id": record_id}
 
 
 async def make_account(
@@ -196,85 +231,3 @@ async def create_valid_void_entry(
     await db.commit()
     await db.refresh(entry)
     return entry
-
-
-@dataclass(frozen=True, slots=True)
-class _Policy:
-    assertion: VersionedTraceRef = VersionedTraceRef("ledger_policy", "test-authority", "2026-07-18")
-    authority: TraceAuthorityProfile = TraceAuthorityProfile(
-        package="ledger",
-        tier="CODE-ONLY",
-        proof_kind="exact",
-        provenance="deterministic",
-        execution_stage="product.runtime",
-        assertion_owner_digest="1" * 64,
-        producer_version="2026-07-18",
-    )
-    causality: TraceCausality = TraceCausality.DIRECT
-    target_class: TraceTargetClass = TraceTargetClass.FINANCIAL
-
-    def fold(self, parents: tuple[TraceRecord, ...]) -> TraceDecisionOutcome:
-        return TraceDecisionOutcome(TraceResult.AUTHORITATIVE, "test_authority")
-
-
-def _decision_records(
-    *,
-    user_id: UUID,
-    target: VersionedTraceRef,
-    result: TraceResult = TraceResult.AUTHORITATIVE,
-    execution_id: str = "test-decision-anchor",
-) -> tuple[TraceRecord, ...]:
-    scope = TraceScope.tenant(user_id)
-    obs = TraceRecord.observation(
-        scope=scope,
-        target=target,
-        target_class=TraceTargetClass.FINANCIAL,
-        assertion=VersionedTraceRef("ledger_observation", "test-input", "1"),
-        authority=_Policy().authority,
-        result=TraceResult.PASS,
-        execution_id=execution_id,
-        evidence_manifest_digest="2" * 64,
-        occurred_at=datetime(2026, 7, 18, tzinfo=UTC),
-        score=None,
-        reason_code="test_input_valid",
-    )
-    if result is TraceResult.AUTHORITATIVE:
-        return (
-            obs,
-            TraceRecord.decision(
-                scope=scope,
-                target=target,
-                policy=_Policy(),
-                execution_id=execution_id,
-                occurred_at=datetime(2026, 7, 18, tzinfo=UTC),
-                parents=(obs,),
-            ),
-        )
-    return (
-        TraceRecord.observation(
-            scope=scope,
-            target=target,
-            target_class=TraceTargetClass.FINANCIAL,
-            assertion=_Policy().assertion,
-            authority=_Policy().authority,
-            result=TraceResult.FAIL,
-            execution_id="test-decision-anchor-rejected",
-            evidence_manifest_digest="3" * 64,
-            occurred_at=datetime(2026, 7, 18, tzinfo=UTC),
-            score=None,
-            reason_code="test_authority_rejected",
-        ),
-    )
-
-
-class _TraceRepository:
-    def __init__(self, records: tuple[TraceRecord, ...], *, current: TraceRecord | None = None) -> None:
-        self._records = {record.record_id: record for record in records}
-        self._current = current
-
-    async def get(self, scope: TraceScope, record_id: UUID) -> TraceRecord | None:
-        record = self._records.get(record_id)
-        return record if record is not None and record.scope == scope else None
-
-    async def current_decision(self, scope: TraceScope, _lineage) -> TraceRecord | None:
-        return self._current if self._current is not None and self._current.scope == scope else None

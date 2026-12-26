@@ -6,8 +6,8 @@
 
 | Concern | Location |
 |---|---|
-| Core bookkeeping & posting | `apps/backend/src/ledger/extension/accounting.py`, `apps/backend/src/ledger/extension/anchored_posting.py` |
-| Narrow-waist posting | `BalancedPostingCommand`, `submit_balanced_posting_command` |
+| Core bookkeeping & posting | `apps/backend/src/ledger/extension/accounting.py`, `apps/backend/src/ledger/extension/posting.py` |
+| Posting | `submit_manual_journal_entry` (a draft that a person typed), `submit_system_journal_entry` (posted, from a fact), `replace_derived_entries` (the entries of the books) |
 | The Processing account | `apps/backend/src/ledger/extension/processing.py` (`get_or_create_processing_account`) |
 | Processing identity & COA vocabulary | `apps/backend/src/ledger/base/processing.py`, `apps/backend/src/ledger/base/vocabulary.py` (`general_account_name`) |
 | Account nature vocabulary | `apps/backend/src/ledger/base/nature.py` (`AccountNature`, `ACCOUNT_TYPE_BY_NATURE`) |
@@ -62,8 +62,8 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 - Nominal balance helper: `calculate_account_balances`; base-converted helper: `calculate_account_balances_in_base_currency`.
 - Database triggers and constraints reject posted/reconciled entries with `< 2` lines, unbalanced base totals, or missing FX rates, and forbid direct updates/deletes on posted/reconciled facts.
 - Correction uses append-only void/reversal preserving the original entry's historical base currency (`journal_entries.base_currency`), line order (`journal_lines.line_no`), and scale (2dp amounts, 6dp FX rates).
-- `JOURNAL_MEMO_MAX_LENGTH` (`500`) is enforced at input schemas and truncated cleanly by `fit_journal_memo` before anchor hashing.
-- All financial writes enter through `submit_balanced_posting_command` (`BalancedPostingCommand`) or `submit_anchored_journal_entry` (and batch port `submit_anchored_journal_entries`), which enforce base-currency balance (`<= 0.01`), tenant ownership, and audit `TraceRecord` authority (`anchored|legacy_unproven`, joined via `current_anchored_journal_entries`). `ledger` contains zero English transfer-keyword heuristics.
+- `JOURNAL_MEMO_MAX_LENGTH` (`500`) is enforced at input schemas and truncated cleanly by `fit_journal_memo`.
+- Every write enforces base-currency balance (`<= 0.01`) and tenant ownership. A typed entry that is sent twice makes one entry: while an entry of the same day, memo and lines is not void, it is the answer. `ledger` contains zero English transfer-keyword heuristics.
 - Journal lines enforce strict tenant ownership (`Account.user_id == JournalEntry.user_id == user_id`).
 <a id="account-identity"></a>
 - **Account identity** (`apps/backend/tests/ledger/test_account_identity.py`): automation never posts onto an account that belongs to another purpose.
@@ -84,7 +84,6 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 
 - Balanced `>= 2`-line entries checked in `base_currency` within `0.01`.
 - Posted facts are voided, never mutated; every `JournalLine.account_id` belongs to `JournalEntry.user_id`.
-- `ResolvedJournalContribution` publishes audit `TraceDecisionRef` (`decision_id`, exact target, exact assertion).
 
 ### Prohibited Patterns
 
@@ -93,9 +92,6 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 
 <a id="entry-balance"></a>
 - **Entry balance invariant**: NEVER post unbalanced debit/credit entries (`debits = credits`), skip balance checks on posting, aggregate across tenants, or mutate posted/reconciled facts directly.
-
-<a id="live-decision-anchor"></a>
-- **One live entry per decision**: a decision authorizes at most one journal entry that is not `void` (partial unique index `uq_journal_entries_live_decision_anchor`). A void entry keeps its decision, so the same manual entry or the same derived opening balance can be posted again. A manual note is fixed while a live entry holds the payload; after that entry is voided or deleted, a new note supersedes it.
 
 <a id="async-tx-boundary"></a>
 - **Async transaction boundary**: NEVER call `db.commit()` inside service methods taking a router `db: AsyncSession`. Services call `flush()`; routers own `commit()`. Documented exceptions: background workers creating their own session via `session_maker()`, and streaming generators finalizing writes after router return (`tests/ai/test_commit_boundary.py`).
@@ -114,7 +110,7 @@ Every `posted` / `reconciled` journal set must satisfy this equation. Normal bal
 
 ## Account starting stock
 
-- `list_opening_positions` publishes immutable `OpeningPosition` records (`opening_position_records`) with effective date, signed normal-side amount, currency, historical FX, optional journal ID, and current trace decision.
-- `initialize_opening_positions(..., allow_supersede=True)` anchors each account's earliest statement in the books $S_0$ against `3199 Opening Balance Equity` (`OPENING_BALANCE_EQUITY_CODE`), superseding prior openings when an earlier statement arrives or $S_0$ retires. A user has one `3199` account per currency, so the first statement may be in any of them.
+- `list_opening_positions` publishes immutable `OpeningPosition` records (`opening_position_records`) with effective date, signed normal-side amount, currency, historical FX, and optional journal ID.
+- `initialize_opening_positions(..., allow_supersede=True)` sets each account's earliest statement in the books $S_0$ against `3199 Opening Balance Equity` (`OPENING_BALANCE_EQUITY_CODE`), superseding prior openings when an earlier statement arrives or $S_0$ retires. A user has one `3199` account per currency, so the first statement may be in any of them.
 - Statements in the books that [agree on the days that both cover](../extraction/readme.md#shared-days) have no gap between them; the chain goes on from the one that shows the account later. Other gaps between adjacent statements in the books exceeding `CROSS_PERIOD_GAP_PLUG_TOLERANCE` (`0.10`) post `cross_period_gap_plug` entries against `3198 Unexplained Statement Gap Equity` (`UNEXPLAINED_GAP_EQUITY_CODE`), recalculating automatically when missing intermediate statements are approved or retired.
-- Foreign-currency openings and gap plugs require historical FX rates; zero positions record trace evidence without a zero-value journal entry.
+- Foreign-currency openings and gap plugs require historical FX rates; a zero position is recorded without a journal entry.

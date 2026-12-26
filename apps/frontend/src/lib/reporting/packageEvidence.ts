@@ -1,6 +1,5 @@
 /**
- * Evidence lists of one package document: the details of each traceability line and the input
- * manifest entries (#2583 S8).
+ * Evidence lists of one package document: the details of each traceability line (#2583 S8).
  *
  * A preview carries only their counts. The page loads a list
  * page by page when the user opens it. A frozen snapshot stores the complete lists, so the page
@@ -9,17 +8,14 @@
  * reader shares one cache entry.
  */
 
-import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions } from "@tanstack/react-query";
 
 import { apiOperation } from "@/lib/api";
-import { anchorFromIdentifiers, type LineageAnchor } from "@/lib/reporting/lineage";
 import { SHARED_STALE_MS } from "@/lib/sharedQueries";
 import type {
   PersonalReportPackageDocument,
   PersonalReportPackageLineDetailsPage,
-  PersonalReportPackageManifestEntriesPage,
   PersonalReportPackageTraceabilityAnchorName,
-  PersonalReportPackageTraceabilityLineSummary,
 } from "@/lib/types";
 
 /** Page size of the evidence lists. The backend maximum is 500. */
@@ -76,28 +72,7 @@ export async function fetchLineDetailsPage(
   });
 }
 
-export async function fetchManifestEntriesPage(
-  document: PersonalReportPackageDocument,
-  offset: number,
-  signal?: AbortSignal,
-): Promise<PersonalReportPackageManifestEntriesPage> {
-  const limit = PACKAGE_EVIDENCE_PAGE_SIZE;
-  const frozen = document.frozen_evidence;
-  if (frozen) {
-    return {
-      total: frozen.input_manifest.length,
-      limit,
-      offset,
-      entries: frozen.input_manifest.slice(offset, offset + limit),
-    };
-  }
-  return apiOperation("list_personal_report_package_manifest_entries_reports_package_manifest_entries_get", {
-    query: { ...previewPeriod(document), limit, offset },
-    signal,
-  });
-}
-
-/** The one cache entry of the details of a line anchor: the list and the lineage trace share it. */
+/** The one cache entry of the details of a line anchor. */
 export function lineDetailsQueryOptions(
   document: PersonalReportPackageDocument,
   lineId: string,
@@ -110,35 +85,4 @@ export function lineDetailsQueryOptions(
     getNextPageParam: nextOffset,
     staleTime: SHARED_STALE_MS,
   });
-}
-
-export function manifestEntriesQueryOptions(document: PersonalReportPackageDocument) {
-  return infiniteQueryOptions({
-    queryKey: [...packageEvidenceKey(document), "manifest-entries"] as const,
-    queryFn: ({ pageParam, signal }) => fetchManifestEntriesPage(document, pageParam, signal),
-    initialPageParam: 0,
-    getNextPageParam: nextOffset,
-    staleTime: SHARED_STALE_MS,
-  });
-}
-
-/**
- * The graph anchor of one line: the first graph-compatible identifier of the first page of the
- * ledger anchor, then of the source anchor. An anchor without details issues no request, and a
- * page that the open line already loaded comes from the cache.
- */
-export async function loadLineageAnchorForLine(
-  queryClient: QueryClient,
-  document: PersonalReportPackageDocument,
-  line: PersonalReportPackageTraceabilityLineSummary,
-): Promise<LineageAnchor | null> {
-  for (const anchor of ["ledger_anchor", "source_anchor"] as const) {
-    if (!line[anchor].detail_count) continue;
-    const data = await queryClient.fetchInfiniteQuery(lineDetailsQueryOptions(document, line.line_id, anchor));
-    const found = anchorFromIdentifiers(
-      (data.pages[0]?.details ?? []).map((detail) => String(detail.identifier ?? "")),
-    );
-    if (found) return found;
-  }
-  return null;
 }

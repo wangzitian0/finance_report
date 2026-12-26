@@ -83,7 +83,6 @@ export type PersonalReportPackageInputCoverage = Schemas["PersonalReportPackageI
 export type PersonalReportPackageReadinessResponse = Schemas["PersonalReportPackageReadinessResponse"];
 export type PersonalReportPackageDocumentLifecycle = Schemas["PersonalReportPackageDocumentLifecycle"];
 export type PersonalReportingFrameworkId = Schemas["PersonalReportingFrameworkId"];
-export type PersonalReportPackageTraceManifestEntry = Schemas["PersonalReportPackageTraceManifestEntry"];
 export type PersonalReportPackageStatementDispositionPolicy =
   Schemas["PersonalReportPackageStatementDispositionPolicy"];
 
@@ -115,7 +114,6 @@ export type PersonalReportPackageSections = PersonalReportPackageSectionsViewMod
 export interface PersonalReportPackageFrozenEvidence {
   snapshot_id: string;
   traceability_appendix: PersonalReportPackageTraceabilityResponse;
-  input_manifest: PersonalReportPackageTraceManifestEntry[];
 }
 
 export interface PersonalReportPackageReadinessViewModel
@@ -193,11 +191,6 @@ export type PersonalReportPackagePreview = Schemas["PersonalReportPackagePreview
 export type PersonalReportPackageLineDetailsPage = Schemas["PersonalReportPackageLineDetailsPage"];
 export type PersonalReportPackageTraceabilityDetail =
   NonNullable<PersonalReportPackageLineDetailsPage["details"]>[number];
-export type PersonalReportPackageManifestEntriesPage = Schemas["PersonalReportPackageManifestEntriesPage"];
-export type EvidenceLineageNode = Schemas["EvidenceLineageNode"];
-export type EvidenceLineageEdge = Schemas["EvidenceLineageEdge"];
-export type EvidenceLineageBlocker = Schemas["EvidenceLineageBlocker"];
-export type EvidenceLineageResponse = Schemas["EvidenceLineageResponse"];
 export function normalizeFxWarningRows(rows: Array<Record<string, string>> | undefined): FxWarning[] {
   return (rows ?? []).map((row) => ({ ...row, type: row.type ?? "unknown" }));
 }
@@ -251,7 +244,6 @@ function normalizePersonalReportPackageDocument(document: StoredPackageDocument)
         ? {
             snapshot_id: snapshotId,
             traceability_appendix: document.sections.traceability_appendix,
-            input_manifest: document.input_manifest,
           }
         : null,
   });

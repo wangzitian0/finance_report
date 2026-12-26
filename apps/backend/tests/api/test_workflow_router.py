@@ -271,7 +271,6 @@ async def test_workflow_status_endpoint_returns_priority_summaries(
         "account_nature_unclassified": 2,
         "cash_identity_missing": 1,
         "cash_balance_input_missing": 1,
-        "unproven_package_input": 3,
     }
     assert (
         unproven["primary_state"],
@@ -282,13 +281,13 @@ async def test_workflow_status_endpoint_returns_priority_summaries(
         "blocked",
         _next_action(
             "resolve_blocker",
-            count=7,
+            count=4,
             href="/reports?tab=package",
             label="Resolve blocker",
             summary="Resolve the blocking condition before the report package can be trusted.",
         ),
-        {"state": "blocked", "blocking_count": 7, "href": "/reports?tab=package"},
-        {"unread": 5, "action_required": 0, "blocked": 4},
+        {"state": "blocked", "blocking_count": 4, "href": "/reports?tab=package"},
+        {"unread": 4, "action_required": 0, "blocked": 3},
     )
 
 

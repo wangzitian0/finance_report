@@ -106,28 +106,16 @@ async def test_gxs_browser_upload_to_saved_package(
     assert generated.status == 200
     snapshot = await generated.json()
     document = snapshot["document"]
-    assert (
-        snapshot["status"] == "trusted"
-        and document["snapshot_id"] == snapshot["id"]
-        and document["package_decision_id"]
-        and document["input_manifest"]
-    )
-    assert all(item["decision_id"] for item in document["input_manifest"])
-    manifest_refs = {ref for item in document["input_manifest"] for ref in item["input_refs"]}
+    assert snapshot["status"] == "trusted" and document["snapshot_id"] == snapshot["id"]
     source_resp = await page.request.get(get_url(f"/api/statements/{statement_id}"))
     assert source_resp.status == 200
     booked_source = await source_resp.json()
-    source_manifest = [
-        item
-        for item in document["input_manifest"]
-        if any(r.startswith("statement_result:") for r in item["input_refs"])
-    ]
-    assert (
-        len(source_manifest) == 1
-        and source_manifest[0]["target_kind"] == "statement_extraction_result"
-        and f"account:{booked_source['account_id']}" in manifest_refs
-        and any(r.startswith("source_document:") for r in source_manifest[0]["input_refs"])
+    assets = next(
+        ln for ln in document["sections"]["traceability_appendix"]["lines"] if ln["line_id"] == "balance_sheet.total_assets"
     )
+    sources = assets["source_anchor"]["identifiers"]
+    assert f"account:{booked_source['account_id']}" in sources
+    assert {ref.partition(":")[0] for ref in sources} >= {"statement_result", "source_document"}
     snaps_list_resp = await page.request.get(get_url("/api/reports/package/snapshots"))
     assert snaps_list_resp.status == 200
     assert snapshot["id"] in {item["id"] for item in await snaps_list_resp.json()}
@@ -165,13 +153,10 @@ async def test_gxs_browser_upload_to_saved_package(
     )
     with (tmp_path / "package.csv").open() as exported:
         rows = list(csv.DictReader(exported))
-    expected_refs = "|".join(
-        sorted(f"{item['decision_id']}@{ref}" for item in document["input_manifest"] for ref in item["input_refs"])
-    )
     csv_amounts = {r["line_id"]: Decimal(r["amount"]) for r in rows if r["amount"]}
     assert (
         rows
-        and all(r["input_decision_references"] == expected_refs for r in rows)
+        and any("statement_result:" in r["evidence_bundle_references"] for r in rows)
         and {r["line_id"] for r in rows} == {ln["line_id"] for ln in sections["traceability_appendix"]["lines"]}
         and csv_amounts["balance_sheet.total_assets"] == Decimal(statement["closing_balance"])
         and csv_amounts["income_statement.total_income"] == income
@@ -227,7 +212,7 @@ async def test_gxs_browser_upload_to_saved_package(
     assert (
         income_line["source_anchor"]["detail_count"] > 0
         and len(income_details) == income_line["source_anchor"]["detail_count"]
-        and any(d["decision_id"] for d in income_details)
+        and any(d["source_kind"] == "statement_extraction_result" for d in income_details)
     )
     checkpoint(record_property, "UC-48")
     source_detail_resp = await page.request.get(get_url(f"/api/statements/{statement_id}"))

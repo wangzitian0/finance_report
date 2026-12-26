@@ -9,18 +9,9 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import (
-    SqlTraceRecordRepository,
-    TraceDecisionRef,
-    TraceLineage,
-    TraceResult,
-    TraceScope,
-    VersionedTraceRef,
-)
 from src.extraction.base.contribution import ResolvedStatementContribution
 from src.extraction.base.result import StatementEvidenceType, StatementExtractionResult, StatementSourceType
 from src.extraction.base.source_vocabulary import BankStatementStatus
-from src.extraction.extension.extraction_trace import ExtractionPromotionTracePolicy, extraction_trace_policy_registry
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
@@ -94,21 +85,10 @@ async def list_statement_contributions(
     ).all()
     if not found:
         return ()
-    results = [StatementExtractionResult.from_payload(record.payload) for _, record in found]
-    # The decision of the parse, where it has one, is the input of a frozen package.
-    assertion = ExtractionPromotionTracePolicy().assertion
-    lineages = [
-        TraceLineage.from_refs(
-            VersionedTraceRef("statement_extraction_result", str(result.result_id), result.content_digest), assertion
-        )
-        for result in results
-    ]
-    repository = SqlTraceRecordRepository(db, extraction_trace_policy_registry())
-    decisions = await repository.current_decisions(TraceScope.tenant(user_id), lineages)
     bindings = await _load_asset_bindings_by_identity(db, user_id=user_id)
     contributions = []
-    for (statement, record), result, lineage in zip(found, results, lineages, strict=True):
-        decision = decisions.get(lineage)
+    for statement, record in found:
+        result = StatementExtractionResult.from_payload(record.payload)
         contributions.append(
             ResolvedStatementContribution(
                 statement_id=statement.id,
@@ -116,38 +96,9 @@ async def list_statement_contributions(
                 source_result=result,
                 effective_period_start=statement.period_start,
                 effective_period_end=statement.period_end,
-                decision=(
-                    TraceDecisionRef(decision.record_id, decision.target, decision.assertion)
-                    if decision is not None and decision.result is TraceResult.AUTHORITATIVE
-                    else None
-                ),
                 source_document_id=statement.uploaded_document_id,
                 account_id=statement.account_id,
                 secondary_account_ids=_secondary_custody_account_ids(statement, result, statement.account_id, bindings),
             )
         )
     return tuple(contributions)
-
-
-async def load_evidence_lineage(
-    db: AsyncSession,
-    *,
-    user_id: UUID,
-    entity_type: str,
-    entity_id: UUID,
-    node_kind: str | None = None,
-    direction: str = "both",
-    max_depth: int = 6,
-):
-    """Resolve bounded relational lineage of one owned entity."""
-    from src.extraction.data.relational_lineage import load_relational_lineage
-
-    return await load_relational_lineage(
-        db,
-        user_id=user_id,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        node_kind=node_kind,
-        direction=direction,
-        max_depth=max_depth,
-    )

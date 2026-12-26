@@ -21,16 +21,14 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import JournalEntrySourceType
 from src.audit.money import to_money
 from src.audit.money.currency import normalize_currency_code
 from src.ledger import (
     AccountNature,
     AccountType,
-    BalancedPostingCommand,
     account_service,
     get_owned_account_or_none,
-    submit_balanced_posting_command,
+    submit_system_journal_entry,
 )
 from src.platform import ValidationFailedError, require_base_currency
 from src.pricing.base.manual_valuation import (
@@ -39,11 +37,8 @@ from src.pricing.base.manual_valuation import (
     ManualValuationComponentType,
     ManualValuationLiquidityClass,
 )
-from src.pricing.base.observation import Authority, ObservationSource, PriceObservation, pricing_valuation_lineage_id
+from src.pricing.base.observation import Authority, ObservationSource, PriceObservation
 from src.pricing.base.subject import PriceableSubject
-from src.pricing.extension.valuation_contribution import (
-    emit_manual_valuation_decision,
-)
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data_override import MarketDataOverride, PriceSource
 
@@ -116,32 +111,24 @@ async def _post_manual_valuation_delta(
     else:
         target_dir, reserve_dir = "CREDIT", "DEBIT"
 
-    command = BalancedPostingCommand.from_mappings(
+    await submit_system_journal_entry(
+        db,
+        user_id=user_id,
         entry_date=snapshot.as_of_date,
         memo=f"Manual valuation delta: {snapshot.source} ({snapshot.as_of_date.isoformat()})",
         lines_data=[
             {
-                "account_id": target.id,
-                "direction": target_dir,
+                "account_id": account.id,
+                "direction": direction,
                 "amount": abs_delta,
                 "currency": snapshot.currency,
                 "fx_rate": fx_rate,
-            },
-            {
-                "account_id": reserve.id,
-                "direction": reserve_dir,
-                "amount": abs_delta,
-                "currency": snapshot.currency,
-                "fx_rate": fx_rate,
-            },
+            }
+            for account, direction in ((target, target_dir), (reserve, reserve_dir))
         ],
         base_currency=resolved_base,
-        source_type=JournalEntrySourceType.SYSTEM,
-        operation="manual_valuation_adjustment",
         source_id=snapshot.id,
-        post_immediately=True,
     )
-    await submit_balanced_posting_command(db, user_id=user_id, command=command)
 
 
 async def record_manual_valuation(
@@ -232,13 +219,7 @@ async def record_manual_valuation(
         source=ObservationSource.MANUAL,
         authority=Authority.MANUAL,
         currency=snapshot.currency,
-        lineage_id=pricing_valuation_lineage_id(
-            subject=subject,
-            source=source,
-            as_of=snapshot.as_of_date,
-        ),
     )
-    await emit_manual_valuation_decision(db, user_id=user_id, observation=observation)
     return observation
 
 
@@ -283,11 +264,5 @@ async def record_override(
         source=ObservationSource.OVERRIDE,
         authority=Authority.OVERRIDE,
         currency=override.currency,
-        lineage_id=pricing_valuation_lineage_id(
-            subject=subject,
-            source="override",
-            as_of=override.price_date,
-        ),
     )
-    await emit_manual_valuation_decision(db, user_id=user_id, observation=observation)
     return observation

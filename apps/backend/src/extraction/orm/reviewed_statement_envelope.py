@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import (
     DDL,
@@ -112,7 +112,8 @@ class StatementExtractionResultRecord(Base, UUIDMixin, UserOwnedMixin):
         default=list,
         server_default=text("'[]'::jsonb"),
     )
-    source_trace_record_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    # An old column of the decision layer. No code reads it, and a later migration drops it.
+    source_trace_record_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False, default=uuid4)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

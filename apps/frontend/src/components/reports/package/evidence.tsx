@@ -3,7 +3,6 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   TRACEABILITY_ANCHORS,
   lineDetailsQueryOptions,
-  manifestEntriesQueryOptions,
 } from "@/lib/reporting/packageEvidence";
 import { countLabel, humanizeIdentifier } from "@/lib/statusLabels";
 import type {
@@ -66,7 +65,6 @@ function AnchorDetails({
                 {[
                   humanizeIdentifier(detailText(detail.source_kind)),
                   detail.amount ? `${detailText(detail.amount)} ${detailText(detail.currency)}` : "",
-                  detail.review_state ? humanizeIdentifier(detailText(detail.review_state)) : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -106,50 +104,6 @@ export function TraceabilityLineEvidence({
       {anchors.map((anchor) => (
         <AnchorDetails key={anchor} document={document} line={line} anchor={anchor} />
       ))}
-    </div>
-  );
-}
-
-/** The input manifest entries. It mounts when the user opens the manifest audit details. */
-export function ManifestEntries({ document }: { document: PersonalReportPackageDocument }) {
-  const query = useInfiniteQuery(manifestEntriesQueryOptions(document));
-  const entries = query.data?.pages.flatMap((page) => page.entries ?? []) ?? [];
-
-  if (query.isLoading) {
-    return (
-      <p role="status" className="mt-3 text-xs text-muted">
-        Loading authority manifest...
-      </p>
-    );
-  }
-  if (query.error) {
-    return (
-      <p className="mt-3 text-xs text-[var(--error)]">
-        {errorText(query.error, "Failed to load the authority manifest.")}
-      </p>
-    );
-  }
-  return (
-    <div className="mt-3 space-y-2 font-mono text-xs">
-      {entries.length ? (
-        entries.map((entry) => (
-          <p key={entry.decision_id}>
-            {entry.decision_id} {entry.target_kind}:{entry.target_id}@{entry.target_version}
-          </p>
-        ))
-      ) : (
-        <p>No authority decisions are pinned for this document.</p>
-      )}
-      {query.hasNextPage ? (
-        <button
-          type="button"
-          className="btn-secondary font-sans"
-          disabled={query.isFetchingNextPage}
-          onClick={() => void query.fetchNextPage()}
-        >
-          {query.isFetchingNextPage ? "Loading..." : "Load more decisions"}
-        </button>
-      ) : null}
     </div>
   );
 }

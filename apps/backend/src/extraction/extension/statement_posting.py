@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.audit import (
     STATEMENT_SOURCE_TYPES,
     JournalEntrySourceType,
-    TraceEmitter,
 )
 from src.extraction.base.run_vocabulary import RunKind
 from src.extraction.base.result import StatementExtractionResult
@@ -49,7 +48,6 @@ from src.platform import ValidationFailedError, require_base_currency
 
 logger = get_logger(__name__)
 
-TraceEmitterFactory = Callable[[AsyncSession], TraceEmitter]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
 AccountSettler = Callable[[AsyncSession, UUID, UUID | None], Awaitable[None]]
 

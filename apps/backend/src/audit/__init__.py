@@ -1,7 +1,7 @@
 """``src.audit`` — the number-governor's published package surface.
 
-Re-exports the Shared-Kernel value objects and the TraceRecord assurance
-boundary documented in ``common/audit/readme.md``. Domain-specific errors and
+Re-exports the Shared-Kernel value objects documented in
+``common/audit/readme.md``. Domain-specific errors and
 wire helpers mostly stay under their submodules because names collide; only the
 collision-free cross-package interface is published here (#1421, #1610).
 """
@@ -10,43 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-# Eager mapper registration for Base.metadata discovery when SQLAlchemy is installed.
-try:
-    from src.audit import orm as _orm  # noqa: F401
-except ModuleNotFoundError as exc:
-    if not (exc.name and exc.name.startswith("sqlalchemy")):
-        raise
-    _orm = None  # type: ignore[assignment]
-from src.audit.base.trace import (
-    DeclarativeTracePolicy,
-    TraceAuthorityProfile,
-    TraceCausality,
-    TraceDecisionOutcome,
-    TraceDecisionPolicy,
-    TraceDecisionPolicyRegistry,
-    TraceDecisionRef,
-    TraceLineage,
-    TraceRecord,
-    TraceRecordType,
-    TraceRecordValidationError,
-    TraceResult,
-    TraceScope,
-    TraceScopeKind,
-    TraceTargetClass,
-    VersionedTraceRef,
-    combine_independent_observation_scores,
-)
-from src.audit.base.trace_repository import TraceDecisionHead
 from src.audit.digest import canonical_json_digest, text_digest
-from src.audit.extension import (
-    SqlTraceRecordRepository,
-    TraceEmitter,
-    TraceRecordPersistenceError,
-    current_authoritative_trace_decision_projection,
-    current_authoritative_trace_decisions,
-    shared_current_authority,
-    trace_decision_projection,
-)
 from src.audit.money import (
     Currency,
     CurrencyBalance,
@@ -101,44 +65,13 @@ __all__ = [
     "PromotionVerdict",
     "evaluate_promotion",
     "tier_rank",
-    "DeclarativeTracePolicy",
-    "TraceAuthorityProfile",
-    "TraceCausality",
-    "TraceDecisionOutcome",
-    "TraceDecisionRef",
-    "TraceDecisionPolicy",
-    "TraceDecisionPolicyRegistry",
-    "TraceDecisionHead",
-    "TraceRecord",
-    "TraceRecordPersistenceError",
-    "current_authoritative_trace_decision_projection",
-    "current_authoritative_trace_decisions",
-    "shared_current_authority",
-    "trace_decision_projection",
-    "TraceRecordType",
-    "TraceRecordValidationError",
-    "TraceResult",
-    "TraceScope",
-    "TraceScopeKind",
-    "TraceTargetClass",
-    "TraceEmitter",
-    "TraceLineage",
-    "SqlTraceRecordRepository",
-    "VersionedTraceRef",
-    "combine_independent_observation_scores",
     "Quantity",
     "Ratio",
     "Unit",
     "UNIT_PRICE_QUANTUM",
     "UnitPrice",
     "normalize_source_type",
-    "register_orm",
 ]
-
-
-def register_orm() -> None:
-    """Register audit ORM mappers on Base.metadata."""
-    from src.audit import orm as _orm  # noqa: F401
 
 
 _SOURCE_TYPE_NAMES = {

@@ -16,18 +16,18 @@ from src.ledger import (
     Entry,
     JournalEntryStatus,
     account_service,
+    build_cash_event_rows_statement as _cash_event_rows_statement,
     initialize_opening_positions,
     post_entry,
     post_journal_entry,
     submit_manual_journal_entry,
-    submit_system_journal_entry,
 )
+from src.ledger.base.processing import PROCESSING_ACCOUNT_CODE, PROCESSING_ACCOUNT_DESCRIPTION
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
-from src.ledger.base.processing import PROCESSING_ACCOUNT_CODE, PROCESSING_ACCOUNT_DESCRIPTION
 from src.pricing import VALUATION_RESERVE_ACCOUNT_NAME
 from src.reporting import generate_cash_flow
-from src.ledger import build_cash_event_rows_statement as _cash_event_rows_statement
+from tests.ledger._ledger_helpers import post_entry as submit_system_journal_entry
 from tests.reporting._report_fixtures import post_lines, seed_accounts, seed_fx_rates
 
 
@@ -97,7 +97,6 @@ async def test_reporting_cash_events_1_and_2_touch_and_authoritative_classificat
             debit=equip.id, credit=cash.id, money=Money(Decimal("100"), "SGD"), event_type="investment_buy"
         ),
         base_currency="SGD",
-        operation="reporting-cash-event-proof",
     )
 
     rep = await _report(db, test_user.id, {cash.id})
@@ -107,7 +106,7 @@ async def test_reporting_cash_events_1_and_2_touch_and_authoritative_classificat
     assert (rep["cash_bridge"]["unclassified_cash"], rep["proof_state"], rep["proof_reasons"]) == (
         Decimal("300.00"),
         "unproven",
-        ["cash_event_classification_ambiguous", "cash_event_decision_unproven"],
+        ["cash_event_classification_ambiguous"],
     )
     by_id = {i["journal_entry_id"]: i for i in rep["event_lineage"]}
     assert all(e.id not in by_id for e in (accrual, financed, pay_acc)) and {recv_set.id, pay_set.id, inv.id} <= set(
@@ -117,10 +116,8 @@ async def test_reporting_cash_events_1_and_2_touch_and_authoritative_classificat
     assert (
         by_id[inv.id]["activity"],
         by_id[inv.id]["source_type"],
-        by_id[inv.id]["decision_authority_state"],
-        by_id[inv.id]["decision_anchor_id"],
         by_id[inv.id]["event_types"],
-    ) == ("Investing", "system", "anchored", inv.decision_anchor_id, ["investment_buy"])
+    ) == ("Investing", "system", ["investment_buy"])
 
 
 async def test_reporting_cash_events_3_and_4_internal_transfers_and_fx_bridge(db: AsyncSession, test_user) -> None:
@@ -274,10 +271,9 @@ async def test_reporting_cash_events_6_and_7_one_projection_and_proof_state(db: 
         db,
         user_id=test_user.id,
         entry_date=date(2026, 1, 15),
-        memo="Anchored",
+        memo="Receipt",
         entry=Entry.transfer(debit=cash.id, credit=income.id, money=Money(Decimal("30"), "SGD")),
         base_currency="SGD",
-        operation="reporting-cash-event-anchored-receipt",
     )
     proven = await _report(db, test_user.id, {cash.id})
     standalone = await generate_cash_flow(
@@ -288,16 +284,9 @@ async def test_reporting_cash_events_6_and_7_one_projection_and_proof_state(db: 
         "unproven",
         ["cash_identity_compatibility_fallback"],
     )
-    await post_lines(
-        db, test_user.id, date(2026, 1, 15), "Legacy", [(cash, Direction.DEBIT, "10"), (income, Direction.CREDIT, "10")]
-    )
-    unanchored = await _report(db, test_user.id, {cash.id})
-    assert (unanchored["proof_state"], unanchored["proof_reasons"]) == ("unproven", ["cash_event_decision_unproven"])
 
 
-async def test_reporting_cash_events_8_event_lineage_exposes_ledger_and_decision_anchors(
-    db: AsyncSession, test_user
-) -> None:
+async def test_reporting_cash_events_8_event_lineage_exposes_its_ledger_entries(db: AsyncSession, test_user) -> None:
     cash, inc, liab = await seed_accounts(
         db,
         test_user.id,
@@ -324,33 +313,31 @@ async def test_reporting_cash_events_8_event_lineage_exposes_ledger_and_decision
         "Mixed",
         [(cash, Direction.DEBIT, "100"), (inc, Direction.CREDIT, "60"), (liab, Direction.CREDIT, "40")],
     )
-    # A category on an entry that carries no authoritative decision claims nothing.
+    # A category on a line names its activity, whoever wrote the entry.
     await post_lines(
         db,
         test_user.id,
         date(2026, 1, 15),
-        "Unanchored category",
+        "Loan category",
         [(cash, Direction.DEBIT, "15"), (liab, Direction.CREDIT, "15")],
         tags={"economic_category": "LOAN_PRINCIPAL"},
     )
     rep = await _report(db, test_user.id, {cash.id})
     # The income line is operating. The loan line of the same entry names no activity and stays unclassified.
     assert [item["amount"] for item in rep["operating"]] == [Decimal("60.00")]
-    assert rep["financing"] == [] and (
+    assert [item["amount"] for item in rep["financing"]] == [Decimal("15.00")] and (
         rep["proof_state"],
         rep["proof_reasons"],
         rep["cash_bridge"]["unclassified_cash"],
-    ) == ("unproven", ["cash_event_classification_ambiguous", "cash_event_decision_unproven"], Decimal("55.00"))
+    ) == ("unproven", ["cash_event_classification_ambiguous"], Decimal("40.00"))
     ev = next(item for item in rep["event_lineage"] if item["activity"] is None)
     assert (
         ev["activity"],
         ev["reason_code"],
         ev["source_type"],
         ev["source_id"],
-        ev["decision_anchor_id"],
-        ev["decision_authority_state"],
         ev["event_types"],
-    ) == (None, "cash_event_classification_ambiguous", "manual", None, None, "legacy_unproven", [])
+    ) == (None, "cash_event_classification_ambiguous", "manual", None, [])
     assert ev["journal_entry_id"] != voided.id
 
 
@@ -393,7 +380,6 @@ async def test_reporting_cash_events_12_statement_balance_sheet_categories_class
                 },
             ],
             base_currency="SGD",
-            operation=op,
             source_type=st,
         )
 
@@ -513,7 +499,6 @@ async def test_reporting_2832_1_cross_period_gap_plug_bridges_as_opening_stock_a
                 },
             ],
             base_currency="SGD",
-            operation=op,
         )
     await db.flush()
     rep = await _report(db, test_user.id, {cash.id})
@@ -566,7 +551,6 @@ async def test_reporting_cash_events_13_counterpart_lines_classify_one_by_one(db
                 for account, direction, amount, category in lines
             ],
             base_currency="SGD",
-            operation=f"rule-{memo}",
         )
 
     async def cash_in(memo: str, other: Account, amount: str, category: str | None = None) -> JournalEntry:
@@ -697,7 +681,6 @@ async def test_reporting_cash_events_14_a_split_that_does_not_add_up_claims_no_a
             )
         ],
         base_currency="SGD",
-        operation="two-rates",
     )
     # A leg in a currency the report has no rate for: the entry is left whole, and the report still renders.
     await submit_system_journal_entry(
@@ -723,7 +706,6 @@ async def test_reporting_cash_events_14_a_split_that_does_not_add_up_claims_no_a
             },
         ],
         base_currency="SGD",
-        operation="foreign-leg",
     )
     await db.flush()
 
@@ -745,7 +727,6 @@ async def _type_entry(db: AsyncSession, user_id, memo: str, lines: list[tuple[Ac
         user_id=user_id,
         entry_date=date(2026, 1, 15),
         memo=memo,
-        rationale=memo,
         lines_data=[
             {"account_id": account.id, "direction": direction, "amount": Decimal(amount), "currency": "SGD"}
             for account, direction, amount in lines

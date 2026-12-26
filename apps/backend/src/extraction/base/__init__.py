@@ -29,8 +29,6 @@ from src.extraction.base.issue_codes import (
 from src.extraction.base.disposition import (
     DispositionMode,
     DispositionPolicy,
-    DispositionStatus,
-    EconomicIntent,
     StatementDispositionPolicySnapshot,
 )
 from src.extraction.base.read_models import (
@@ -75,9 +73,7 @@ __all__ = [
     "evaluate_classification_enabled",
     "DispositionMode",
     "DispositionPolicy",
-    "DispositionStatus",
     "DocumentSource",
-    "EconomicIntent",
     "ExtractionMethod",
     "ExtractedPositionFact",
     "ExtractedTransactionRow",

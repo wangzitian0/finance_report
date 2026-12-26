@@ -15,7 +15,7 @@ from src.ledger import (
     void_journal_entry,
 )
 from tests.ledger._ledger_helpers import (
-    create_anchored_test_journal_entry as create_journal_entry,
+    create_test_journal_entry as create_journal_entry,
     make_account,
     make_entry,
     make_line,

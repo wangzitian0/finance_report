@@ -9,7 +9,7 @@ from src.ledger import AccountType, post_journal_entry
 from src.pricing.orm.market_data import FxRate
 from src.reporting import generate_balance_sheet, generate_cash_flow, generate_income_statement
 from tests.factories import AccountFactory
-from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
+from tests.ledger._ledger_helpers import create_test_journal_entry as create_journal_entry
 
 
 async def test_multicurrency_reporting_cycle_reconciles_bs_is_cf(db: AsyncSession, test_user) -> None:

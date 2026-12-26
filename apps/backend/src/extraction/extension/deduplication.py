@@ -27,7 +27,7 @@ from src.extraction.orm.layer2 import (
 )
 from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import has_posted_entries_for_source_ids_query, list_opening_positions
+from src.ledger import has_posted_entries_for_source_ids_query
 from src.observability import get_logger
 from src.platform import is_unique_violation
 
@@ -413,18 +413,6 @@ async def _check_reparse_identity_conflicts(
     if old_payload == new_payload:
         return
 
-    if valid_source_record is not None:
-        for position in await list_opening_positions(db, user_id=user_id, as_of=date.max):
-            source_decision = position.source_decision
-            if (
-                position.account_id == prior.account_id
-                and source_decision is not None
-                and source_decision.target.kind in {"statement_extraction_result", "reviewed_statement_envelope"}
-                and source_decision.target.id == valid_source_record.payload.get("result_id")
-            ):
-                raise TransactionIdentityReviewRequired(
-                    "Changed source-backed opening requires correction review before reparse; existing source and stock were preserved"
-                )
     prior_ids = select(AtomicTransaction.id).where(
         AtomicTransaction.user_id == user_id,
         atomic_txn_matches_document(prior.uploaded_document_id),

@@ -1,16 +1,14 @@
 import Link from "next/link";
 import { useState } from "react";
-import { Download, FileJson, Network, Printer, Save, X } from "lucide-react";
+import { Download, FileJson, Printer, Save } from "lucide-react";
 
-import { ManifestEntries, TraceabilityLineEvidence } from "@/components/reports/package/evidence";
+import { TraceabilityLineEvidence } from "@/components/reports/package/evidence";
 import { SkeletonBlock } from "@/components/ui";
 import { ExcludedHoldingsNote } from "@/components/reports/AccountLineageDrawer";
 import { UnconfirmedCashAccounts } from "@/components/reports/UnconfirmedCashAccounts";
 import { formatCurrencyLocale, subtractAmounts } from "@/lib/audit/money";
-import { nodeDisplayTitle, nodeLabel, nodeSourceHref } from "@/lib/reporting/lineage";
 import type {
   AnnualizedIncomeScheduleResponse,
-  EvidenceLineageResponse,
   MoneyValue,
   PersonalReportPackageContractResponse,
   PersonalReportPackageDocument,
@@ -30,12 +28,7 @@ export const FRAMEWORK_LABELS: Record<string, string> = {
   personal_hkfrs_like: "HK-like",
 };
 
-export type LineagePanelState = {
-  line: PersonalReportPackageTraceabilityLineSummary;
-  response: EvidenceLineageResponse | null;
-  isLoading: boolean;
-  error: string | null;
-};
+
 
 export type PackageTocLink = { id: string; label: string; status?: string };
 
@@ -48,7 +41,6 @@ export function packageTocLinks(contract: PersonalReportPackageContractResponse,
   if (includeOutputSections) {
     links.push(
       { id: "package-readiness", label: "Report Readiness" },
-      { id: "package-input-manifest", label: "Authority Coverage" },
     );
   }
   links.push(...contract.sections.map((s) => ({ id: sectionAnchorId(s.section_id), label: s.label, status: s.status })));
@@ -255,7 +247,6 @@ export function PackageFrameworkSelection({
 
 export function PackageReadinessSection({ readiness }: { readiness: PersonalReportPackageReadinessResponse }) {
   const blockers = readiness.blockers ?? [];
-  const inputCoverage = readiness.input_coverage ?? { manifest_decision_count: 0, authoritative_input_count: 0, unproven_input_count: 0 };
   return (
     <section id="package-readiness" className="card p-5 mb-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -269,12 +260,6 @@ export function PackageReadinessSection({ readiness }: { readiness: PersonalRepo
         </div>
         <Link className="badge badge-muted" href={readiness.action_href}>{readiness.label}</Link>
       </div>
-      <dl className="mt-5 grid md:grid-cols-4 gap-3 text-sm">
-        <div><dt className="text-xs text-muted">Authority Decisions</dt><dd className="mt-1 font-semibold">{inputCoverage.manifest_decision_count}</dd></div>
-        <div><dt className="text-xs text-muted">Authoritative Inputs</dt><dd className="mt-1 font-semibold">{inputCoverage.authoritative_input_count}</dd></div>
-        <div><dt className="text-xs text-muted">Unproven Inputs</dt><dd className="mt-1 font-semibold">{inputCoverage.unproven_input_count}</dd></div>
-        <div><dt className="text-xs text-muted">Blockers</dt><dd className="mt-1 font-semibold">{readiness.blocking_count}</dd></div>
-      </dl>
       {blockers.length ? (
         <div className="mt-5 grid lg:grid-cols-2 gap-4">
           {blockers.map((b) => (
@@ -307,42 +292,6 @@ export function PackageReadinessSection({ readiness }: { readiness: PersonalRepo
               </article>
             ))}
           </div>
-        ) : null}
-      </details>
-    </section>
-  );
-}
-
-export function PackageInputManifestSection({
-  coverage,
-  document,
-}: {
-  coverage: PersonalReportPackageInputCoverage;
-  document: PersonalReportPackageDocument;
-}) {
-  // The entries load when the user opens the audit details (#2583 S8).
-  const [manifestOpen, setManifestOpen] = useState(false);
-  return (
-    <section id="package-input-manifest" className="card p-5 mb-6" aria-label="Authority Coverage">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="font-semibold">Authority Coverage</h2>
-          <p className="mt-2 text-sm text-muted">Trust comes from the current decision graph pinned into this document, not a source label.</p>
-        </div>
-        <span className="badge badge-muted">{coverage.manifest_decision_count} decisions</span>
-      </div>
-      <dl className="mt-4 grid gap-3 text-sm md:grid-cols-2">
-        <div className="rounded border border-[var(--border)] p-3"><dt className="text-xs text-muted">Authoritative inputs</dt><dd className="mt-1 font-semibold">{coverage.authoritative_input_count}</dd></div>
-        <div className="rounded border border-[var(--border)] p-3"><dt className="text-xs text-muted">Unconfirmed items</dt><dd className="mt-1 font-semibold">{coverage.unproven_input_count}</dd></div>
-      </dl>
-      <details
-        className="mt-4 rounded border border-[var(--border)] p-3 text-sm print:hidden"
-        onToggle={(event) => setManifestOpen(event.currentTarget.open)}
-      >
-        <summary className="cursor-pointer font-medium">Authority manifest audit details</summary>
-        {manifestOpen && coverage.manifest_decision_count > 0 ? <ManifestEntries document={document} /> : null}
-        {manifestOpen && coverage.manifest_decision_count === 0 ? (
-          <p className="mt-3 font-mono text-xs">No authority decisions are pinned for this document.</p>
         ) : null}
       </details>
     </section>
@@ -437,9 +386,6 @@ export function PackageSectionCards({
           <p className="mt-2 text-xs text-[var(--warning)]">
             Opening gap adjustment (3198). Missing month(s): {cf.cash_bridge.opening_gap_months.join(", ")}.
           </p>
-        )}
-        {cf.proof_reasons?.includes("opening_position_unproven") && (
-          <p className="mt-3 text-sm text-[var(--warning)]">Opening balance evidence needs review. Cash flow is not yet verified.</p>
         )}
         {incompleteOpeningCoverage && (
           <p className="mt-3 text-sm text-[var(--warning)]">
@@ -688,11 +634,9 @@ export function PackageSnapshotsCard({
 function TraceabilityLineCard({
   line,
   document,
-  onTrace,
 }: {
   line: PersonalReportPackageTraceabilityLineSummary;
   document: PersonalReportPackageDocument;
-  onTrace: (line: PersonalReportPackageTraceabilityLineSummary) => void;
 }) {
   // The details of the line load when the user opens it (#2583 S8).
   const [open, setOpen] = useState(false);
@@ -701,15 +645,6 @@ function TraceabilityLineCard({
     <article className="rounded border border-[var(--border)] p-3">
       <div className="flex items-start justify-between gap-3">
         <div><p className="font-medium">{line.label}</p><p className="mt-1 text-xs text-muted">{humanizeIdentifier(line.section_id)}</p></div>
-        <button
-          type="button"
-          className="btn-secondary inline-flex h-9 w-9 items-center justify-center p-0"
-          aria-label={`Trace evidence for ${line.label}`}
-          title="Trace evidence"
-          onClick={() => onTrace(line)}
-        >
-          <Network aria-hidden="true" className="h-4 w-4" />
-        </button>
       </div>
       <div className="mt-3 flex flex-wrap gap-2 text-xs">
         <span className="badge badge-muted">Source {humanizeIdentifier(line.source_anchor.state).toLowerCase()}</span>
@@ -738,11 +673,9 @@ function TraceabilityLineCard({
 export function PackageTraceabilitySection({
   appendix,
   document,
-  onTrace,
 }: {
   appendix: PersonalReportPackageTraceabilitySummary;
   document: PersonalReportPackageDocument;
-  onTrace: (line: PersonalReportPackageTraceabilityLineSummary) => void;
 }) {
   const linesWithEvidence = appendix.lines.filter((l) => l.source_anchor.state === "available" || l.ledger_anchor.state === "available").length;
   return (
@@ -758,7 +691,7 @@ export function PackageTraceabilitySection({
       </dl>
       <div className="mt-5 grid items-start gap-4 lg:grid-cols-2">
         {appendix.lines.map((line) => (
-          <TraceabilityLineCard key={line.line_id} line={line} document={document} onTrace={onTrace} />
+          <TraceabilityLineCard key={line.line_id} line={line} document={document} />
         ))}
       </div>
       <div className="mt-5 grid lg:grid-cols-2 gap-4">
@@ -821,78 +754,5 @@ export function PackageTraceabilitySection({
         </div>
       </details>
     </section>
-  );
-}
-
-export function LineagePanelModal({ panel, onClose }: { panel: LineagePanelState; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-start justify-end bg-black/30 p-4">
-      <section role="dialog" aria-modal="true" aria-label="Evidence Lineage" className="flex max-h-[calc(100vh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded border border-[var(--border)] bg-[var(--background)] shadow-xl">
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] p-4">
-          <div><p className="text-xs font-mono text-muted">{panel.line.line_id}</p><h2 className="mt-1 font-semibold">Evidence Lineage</h2></div>
-          <button type="button" className="btn-secondary inline-flex h-9 w-9 items-center justify-center p-0" aria-label="Close evidence lineage" onClick={onClose}>
-            <X aria-hidden="true" className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="overflow-y-auto p-4">
-          {panel.isLoading ? (
-            <p className="text-sm text-muted">Loading evidence lineage...</p>
-          ) : panel.error ? (
-            <p className="text-sm text-[var(--error)]">{panel.error}</p>
-          ) : panel.response ? (
-            <div className="space-y-5">
-              {panel.response.blockers.length ? (
-                <div className="space-y-2">
-                  {panel.response.blockers.map((b) => (
-                    <div key={b.code} className="rounded border border-[var(--border)] p-3">
-                      <p className="font-mono text-xs">{b.code}</p><p className="mt-1 text-sm text-muted">{b.message}</p>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-              <div>
-                <h3 className="text-sm font-semibold">Nodes</h3>
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
-                  {panel.response.nodes.map((node) => {
-                    const displayTitle = nodeDisplayTitle(node);
-                    const sourceHref = nodeSourceHref(node);
-                    return (
-                      <article key={node.id} className="rounded border border-[var(--border)] p-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <p className="font-mono text-xs">{node.node_kind}</p>
-                          <span className="badge badge-muted">{node.entity_type}</span>
-                        </div>
-                        {sourceHref && (
-                          <div className="mt-1.5">
-                            <Link href={sourceHref} className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline">
-                              {displayTitle ? `${displayTitle} ↗` : "Open source ↗"}
-                            </Link>
-                          </div>
-                        )}
-                        <p className="mt-2 break-words font-mono text-[11px] text-muted">{nodeLabel(node)}</p>
-                      </article>
-                    );
-                  })}
-                </div>
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold">Edges</h3>
-                <div className="mt-3 space-y-2">
-                  {panel.response.edges.map((edge) => (
-                    <article key={edge.id} className="rounded border border-[var(--border)] p-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs">{edge.relation}</span>
-                        <span className="badge badge-muted">{edge.direction}</span>
-                        <span className="font-mono text-xs text-muted">depth {edge.depth}</span>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </section>
-    </div>
   );
 }

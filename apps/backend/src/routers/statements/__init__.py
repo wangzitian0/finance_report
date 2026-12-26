@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, UploadFile
@@ -16,8 +15,6 @@ from src.composition import (
 )
 from src.extraction import (
     BankStatementStatus,
-    EvidenceTraversalStep,
-    RelationalLineageNode,
     StatementSummaryView,
     active_run_kinds,
     create_run,
@@ -30,7 +27,6 @@ from src.extraction import (
     list_runs,
     list_runs_page,
     list_statements_page,
-    load_evidence_lineage,
     register_statement_source,
     release_file_of_removed_statements,
     resolve_statement_transactions,
@@ -48,13 +44,6 @@ from src.observability import ErrorIds, ensure_request_id, get_logger, safe_erro
 from src.platform import ContentTooLargeError, ResourceNotFoundError
 from src.runtime import StorageService
 from src.schemas import BankStatementListResponse, BankStatementResponse
-from src.schemas.evidence import (
-    EvidenceLineageEdge,
-    EvidenceLineageNode,
-    EvidenceNodeProperties,
-    build_edge_properties,
-    build_node_properties,
-)
 from src.schemas.extraction import (
     compose_statement_list_item_response,
     compose_statement_response,
@@ -74,29 +63,6 @@ _RERUN_STATUSES = frozenset(
     }
 )
 logger = get_logger(__name__)
-
-
-def _node_dto(node: RelationalLineageNode) -> EvidenceLineageNode:
-    return EvidenceLineageNode(
-        id=node.id,
-        node_kind=node.node_kind,
-        entity_type=node.entity_type,
-        entity_id=node.entity_id,
-        properties=cast(EvidenceNodeProperties, build_node_properties(node.node_kind, node.properties)),
-    )
-
-
-def _edge_dto(step: EvidenceTraversalStep, *, direction: str) -> EvidenceLineageEdge:
-    e = step.edge
-    return EvidenceLineageEdge(
-        id=e.id,
-        from_node_id=e.from_node_id,
-        to_node_id=e.to_node_id,
-        relation=e.relation,
-        direction=cast(Literal["upstream", "downstream"], direction),
-        depth=step.depth,
-        properties=build_edge_properties(e.properties),
-    )
 
 
 async def _compose_statement_response(
@@ -174,7 +140,7 @@ async def _read_bounded_upload(file: UploadFile, *, max_bytes: int = MAX_UPLOAD_
     return b"".join(chunks)
 
 
-from src.routers.statements import ingestion, lineage, runs  # noqa: E402
+from src.routers.statements import ingestion, runs  # noqa: E402
 from src.routers.statements.ingestion import (  # noqa: E402
     delete_statement,
     get_statement,
@@ -184,7 +150,6 @@ from src.routers.statements.ingestion import (  # noqa: E402
     update_statement,
     upload_statement,
 )
-from src.routers.statements.lineage import get_evidence_lineage  # noqa: E402
 from src.routers.statements.runs import (  # noqa: E402
     _enqueue_parse_job,
     _get_run_record,
@@ -196,7 +161,6 @@ from src.routers.statements.runs import (  # noqa: E402
 
 # Register static paths before parameterized /{statement_id} routes.
 router = APIRouter(tags=["statements"])
-router.include_router(lineage.router, prefix="/statements")
 router.include_router(ingestion.router, prefix="/statements")
 router.include_router(runs.router, prefix="/statements")
 
@@ -207,12 +171,10 @@ __all__ = [
     "_UPLOAD_CHUNK_BYTES",
     "_compose_statement_response",
     "_compose_statement_response_by_id",
-    "_edge_dto",
     "_enqueue_parse_job",
     "_get_run_record",
     "_get_statement_or_404",
     "_list_statements_page_response",
-    "_node_dto",
     "_queue_classify_run",
     "_queue_statement_reparse",
     "_read_bounded_upload",
@@ -232,19 +194,16 @@ __all__ = [
     "statements_of_one_history",
     "get_active_statement_by_id",
     "get_current_statement_extraction_result",
-    "get_evidence_lineage",
     "get_statement",
     "get_statement_document",
     "has_duplicate_statement_hash",
     "ingestion",
-    "lineage",
     "list_runs",
     "list_runs_page",
     "list_statement_coverage",
     "list_statement_runs",
     "list_statements",
     "list_statements_page",
-    "load_evidence_lineage",
     "logger",
     "register_statement_source",
     "resolve_statement_transactions",

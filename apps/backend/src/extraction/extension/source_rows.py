@@ -273,6 +273,41 @@ async def list_source_rows(db: AsyncSession, user_id: UUID) -> list[StatementRow
     return [_row(row, of, of.account_id, picture=picture) for row, of, picture in found]
 
 
+@dataclass(frozen=True, slots=True)
+class EntrySource:
+    """The file that an entry of the book is from, and its row. An entry of a printed balance has no row."""
+
+    statement_id: UUID
+    filename: str | None
+    on: date | None = None
+    money_in: bool | None = None
+    amount: Decimal | None = None
+    currency: str | None = None
+    text: str | None = None
+
+
+async def read_entry_sources(db: AsyncSession, user_id: UUID, source_ids: Collection[UUID]) -> dict[UUID, EntrySource]:
+    """What each of these sources of book entries is: a row of a file, or a statement whose balance is printed."""
+    rows = {
+        row.id: row
+        for row in await db.scalars(select(SourceRow).where(SourceRow.user_id == user_id, SourceRow.id.in_(source_ids)))
+    }
+    statements = {source: rows[source].statement_id if source in rows else source for source in source_ids}
+    found = await db.execute(
+        select(StatementSummary.id, UploadedDocument.original_filename)
+        .outerjoin(UploadedDocument, UploadedDocument.id == StatementSummary.uploaded_document_id)
+        .where(StatementSummary.user_id == user_id, StatementSummary.id.in_(set(statements.values())))
+    )
+    names = {statement_id: name for statement_id, name in found}
+    return {
+        source: EntrySource(statement_id, names[statement_id], row.on, row.money_in, row.amount, row.currency, row.text)
+        if (row := rows.get(source))
+        else EntrySource(statement_id, names[statement_id])
+        for source, statement_id in statements.items()
+        if statement_id in names
+    }
+
+
 async def forget_pictures(db: AsyncSession, statement_id: UUID) -> None:
     """What the pictures of a removed file said goes with it. Its rows stay, as all that was read does."""
     rows = select(SourceRow.id).where(SourceRow.statement_id == statement_id)

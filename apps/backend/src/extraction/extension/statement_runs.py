@@ -6,14 +6,8 @@ changes the state columns of `statement_runs`. Each change is one conditional `U
 the reaper failed it. The call then raises `StaleRun` and changes nothing. A partial unique index allows one
 active run per statement. No advisory lock and no `SELECT ... FOR UPDATE` guard a run.
 
-Each transition writes one TraceRecord observation in the same transaction. Every function flushes and
-never commits. The caller commits right after the call and before any model call. The trace repository
-holds an advisory lock on the record lineage until that commit.
-
-A TraceRecord has no field for free text, and the audit contract keeps user text out of its fields. The
-requested record therefore pins the hints, the actor and the other inputs with a digest. The digest is the
-SHA-256 of their canonical JSON, stored in `evidence_manifest_digest`. The immutable run row keeps the
-hints verbatim.
+Every function flushes and never commits. The caller commits right after the call and before any model
+call. The run row keeps the hints verbatim.
 """
 
 from __future__ import annotations
@@ -29,18 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.platform import ConflictError, ValidationFailedError, paginate
-from src.audit import (
-    SqlTraceRecordRepository,
-    TraceAuthorityProfile,
-    TraceEmitter,
-    TraceRecord,
-    TraceResult,
-    TraceScope,
-    TraceTargetClass,
-    VersionedTraceRef,
-    canonical_json_digest,
-    text_digest,
-)
+from src.audit import canonical_json_digest
 from src.extraction.base.issue_codes import RunDiagnosticsSnapshot, classify_run_failure_code
 from src.extraction.base.source_vocabulary import BankStatementStatus
 from src.extraction.base.run_vocabulary import (
@@ -65,23 +48,6 @@ HEARTBEAT_LOST = "heartbeat_lost"
 CLAIM_TIMEOUT = "claim_timeout"
 _SEQ_ATTEMPTS = 3
 _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-
-_TRACE_AUTHORITY = TraceAuthorityProfile(
-    package="extraction",
-    tier="CODE-ONLY",
-    proof_kind="exact",
-    provenance="deterministic",
-    execution_stage="product.runtime",
-    assertion_owner_digest=text_digest("extraction:statement_run:v1"),
-    producer_version="1",
-)
-_TRACE_RESULT = {
-    RunState.REQUESTED: TraceResult.PASS,
-    RunState.RUNNING: TraceResult.PASS,
-    RunState.SUCCEEDED: TraceResult.PASS,
-    RunState.FAILED: TraceResult.FAIL,
-    RunState.CANCELLED: TraceResult.SKIPPED,
-}
 
 
 class ActiveRunExists(ConflictError, RuntimeError):
@@ -131,12 +97,10 @@ async def _update_runs(db: AsyncSession, *where: ColumnElement[bool], **values: 
 async def _transition(
     db: AsyncSession, *where: ColumnElement[bool], to_state: RunState, **values: object
 ) -> list[StatementRun]:
-    """Change the state of every run that matches, then write one trace record for each."""
+    """Change the state of every run that matches."""
     runs = await _update_runs(db, *where, state=to_state, **values)
-    if runs:
-        await TraceEmitter(SqlTraceRecordRepository(db)).emit_many([_trace_record(run) for run in runs])
-        for run in runs:
-            _log_transition(run)
+    for run in runs:
+        _log_transition(run)
     return runs
 
 
@@ -144,65 +108,6 @@ def _only(runs: list[StatementRun], run_id: UUID, to_state: RunState) -> Stateme
     if not runs:
         raise StaleRun(run_id, to_state)
     return runs[0]
-
-
-def _occurred_at(run: StatementRun) -> datetime:
-    """The time of the transition, as the UPDATE wrote it into the row."""
-    moment = {
-        RunState.REQUESTED: run.requested_at,
-        RunState.RUNNING: run.started_at,
-    }.get(run.state, run.finished_at)
-    assert moment is not None, f"run {run.id} in state {run.state.value} has no transition time"
-    return moment
-
-
-def _reason_code(run: StatementRun) -> str:
-    if run.state is RunState.REQUESTED:
-        return f"run_requested.{run.actor_kind.value}.{run.trigger.value}"
-    if run.state is RunState.FAILED:
-        return f"run_failed.{run.error_code}"
-    return f"run_{run.state.value}"
-
-
-def _manifest(run: StatementRun) -> dict[str, object]:
-    """The facts that the evidence digest of the record pins. Free error text is not one of them."""
-    if run.state is RunState.REQUESTED:
-        return {
-            "kind": run.kind.value,
-            "actor_kind": run.actor_kind.value,
-            "trigger": run.trigger.value,
-            "seq": run.seq,
-            "hints": run.hints,
-            "model": run.model,
-            "prompt_template_version": run.prompt_template_version,
-            "prompt_digest": run.prompt_digest,
-            "parent_run_id": str(run.parent_run_id) if run.parent_run_id is not None else None,
-        }
-    manifest: dict[str, object] = {"state": run.state.value, "run_id": str(run.id)}
-    if run.state is RunState.SUCCEEDED:
-        manifest["extraction_result_id"] = str(run.extraction_result_id) if run.extraction_result_id else None
-        manifest["result_summary_digest"] = (
-            canonical_json_digest(run.result_summary) if run.result_summary is not None else None
-        )
-    if run.state is RunState.FAILED:
-        manifest["error_code"] = run.error_code
-    return manifest
-
-
-def _trace_record(run: StatementRun) -> TraceRecord:
-    return TraceRecord.observation(
-        scope=TraceScope.tenant(run.user_id),
-        target=VersionedTraceRef("statement_run", str(run.id), "1"),
-        target_class=TraceTargetClass.GENERAL,
-        assertion=VersionedTraceRef("statement_run_transition", f"{run.kind.value}.{run.state.value}", "1"),
-        authority=_TRACE_AUTHORITY,
-        result=_TRACE_RESULT[run.state],
-        execution_id=f"statement:{run.statement_id}:run:{run.id}",
-        evidence_manifest_digest=canonical_json_digest(_manifest(run)),
-        occurred_at=_occurred_at(run),
-        score=None,
-        reason_code=_reason_code(run),
-    )
 
 
 def _log_transition(run: StatementRun) -> None:
@@ -448,7 +353,6 @@ async def create_run(
             # A run that finished while this call ran took the number. Take the next number.
             last_error = error
             continue
-        await TraceEmitter(SqlTraceRecordRepository(db)).emit_many([_trace_record(run)])
         _log_transition(run)
         return run
     assert last_error is not None

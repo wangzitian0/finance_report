@@ -11,7 +11,6 @@ from src.audit import JournalEntrySourceType
 from src.config import settings
 from src.ledger import (
     AccountType,
-    DecisionAnchorError,
     Direction,
     JournalEntryStatus,
     ValidationError,
@@ -28,7 +27,7 @@ from src.ledger import (
 from src.ledger.orm.journal import JournalEntry, JournalLine
 from tests.factories import UserFactory
 from tests.ledger._ledger_helpers import (
-    create_anchored_test_journal_entry as create_journal_entry,
+    create_test_journal_entry as create_journal_entry,
     create_valid_posted_entry,
     lines_pair,
     make_account,
@@ -270,7 +269,7 @@ async def test_post_and_void_lifecycle_and_errors(db: AsyncSession, test_user_id
     single_draft = await make_entry(
         db, test_user_id, [(bank.id, Direction.DEBIT, "100")], status=JournalEntryStatus.DRAFT, commit=True
     )
-    unanchored_draft = await make_entry(
+    open_draft = await make_entry(
         db,
         test_user_id,
         [(bank.id, Direction.DEBIT, "100"), (salary.id, Direction.CREDIT, "100")],
@@ -286,11 +285,6 @@ async def test_post_and_void_lifecycle_and_errors(db: AsyncSession, test_user_id
         (ValidationError, "is not active", lambda: post_journal_entry(db, inactive_draft.id, test_user_id)),
         (ValidationError, "not balanced", lambda: post_journal_entry(db, unbalanced_draft.id, test_user_id)),
         (ValidationError, "at least 2 lines", lambda: post_journal_entry(db, single_draft.id, test_user_id)),
-        (
-            DecisionAnchorError,
-            "legacy-unproven journal entries cannot be posted",
-            lambda: post_journal_entry(db, unanchored_draft.id, test_user_id),
-        ),
         (ValidationError, "not found", lambda: void_journal_entry(db, uuid4(), "r", test_user_id)),
         (
             ValidationError,
@@ -300,7 +294,7 @@ async def test_post_and_void_lifecycle_and_errors(db: AsyncSession, test_user_id
         (
             ValidationError,
             "Can only void posted entries",
-            lambda: void_journal_entry(db, unanchored_draft.id, "r", test_user_id),
+            lambda: void_journal_entry(db, open_draft.id, "r", test_user_id),
         ),
         (
             ValidationError,

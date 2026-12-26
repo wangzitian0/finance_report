@@ -17,8 +17,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.audit import JournalEntrySourceType, SqlTraceRecordRepository, TraceEmitter, canonical_json_digest
-from src.audit.orm import TraceRecordRow
+from src.audit import JournalEntrySourceType, canonical_json_digest
 from src.composition import compose_statement_ingestion_use_case, compose_statement_posting_dependencies
 from src.database import create_session_maker_from_db
 from src.extraction import (
@@ -68,10 +67,9 @@ from src.extraction.extension import (
 )
 from src.extraction.extension.custody_binding import resolve_bank_custody
 from src.extraction.extension.deduplication import DeduplicationService
-from src.extraction.extension.extraction_trace import build_extraction_trace_records, extraction_trace_policy_registry
-from src.extraction.extension.statement_results import persist_statement_extraction_result
 from src.extraction.extension.service import ExtractionError, ExtractionService
 from src.extraction.extension.source_lifecycle import SourceIdentityCommand, resolve_source_identity, retire_statement
+from src.extraction.extension.statement_results import persist_statement_extraction_result
 from src.extraction.extension.statement_validation import resolve_statement_transactions
 from src.extraction.extension.transaction_identity import (
     TransactionIdentityReviewRequired,
@@ -87,12 +85,7 @@ from src.extraction.orm.reviewed_statement_envelope import (
 )
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import (
-    AccountType,
-    Direction,
-    JournalEntryStatus,
-    submit_system_journal_entry,
-)
+from src.ledger import AccountType, Direction, JournalEntryStatus
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.platform import DomainError
@@ -107,6 +100,7 @@ from tests.factories import (
     StatementSummaryFactory,
     UserFactory,
 )
+from tests.ledger._ledger_helpers import post_entry as submit_system_journal_entry
 from tests.statement_ingestion import parse_and_load_statement_projection
 
 CSV = (
@@ -333,18 +327,6 @@ async def claim_test_run(db, statement, **overrides) -> StatementRun:
     return run
 
 
-async def run_traces(db, statement_id: UUID, run_id: UUID) -> list[TraceRecordRow]:
-    return list(
-        (
-            await db.execute(
-                select(TraceRecordRow)
-                .where(TraceRecordRow.execution_id == f"statement:{statement_id}:run:{run_id}")
-                .order_by(TraceRecordRow.occurred_at)
-            )
-        ).scalars()
-    )
-
-
 async def make_result_record(db, statement) -> StatementExtractionResultRecord:
     row = StatementExtractionResultRecord(
         user_id=statement.user_id,
@@ -354,7 +336,6 @@ async def make_result_record(db, statement) -> StatementExtractionResultRecord:
         schema_version="2",
         producer_version="test",
         payload={},
-        source_trace_record_id=uuid4(),
         created_at=datetime.now(UTC),
     )
     db.add(row)
@@ -462,16 +443,7 @@ async def integrity_source(db, user_id, *, account=None, currency="SGD"):
 
 
 async def integrity_store_result(db, summary, result):
-    records = build_extraction_trace_records(
-        result,
-        user_id=summary.user_id,
-        execution_id=f"test:{summary.id}:{result.result_id}",
-        occurred_at=datetime.now(UTC),
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(records)
-    return await persist_statement_extraction_result(
-        db, statement=summary, result=result, source_trace_record_id=records[0].record_id
-    )
+    return await persist_statement_extraction_result(db, statement=summary, result=result)
 
 
 async def integrity_upsert(db, user_id, document, *, currency="SGD"):
@@ -774,7 +746,6 @@ async def post_system_entry(
             },
         ],
         base_currency="SGD",
-        operation=operation,
         **kwargs,
     )
 
@@ -855,11 +826,6 @@ async def verify_reaper_threshold_case(db, test_user, mode: str) -> None:
         (await get_run(db, at_threshold.id)).state,
         (await get_run(db, long_running.id)).state,
     ) == (RunState.FAILED, "claim_timeout", None, now, RunState.REQUESTED, RunState.REQUESTED, RunState.RUNNING)
-    records = {r.assertion_id: r for r in await run_traces(db, unclaimed.statement_id, unclaimed.id)}
-    assert set(records) == {"extract.requested", "extract.failed"} and (
-        records["extract.failed"].reason_code,
-        records["extract.failed"].occurred_at,
-    ) == ("run_failed.claim_timeout", now)
 
 
 async def verify_worker_retry_reaper_and_user_start(db, db_engine, test_user) -> None:
@@ -1061,10 +1027,9 @@ async def verify_reparse_preserves_history(db, test_user, monkeypatch) -> None:
     ) == (True, 1, Decimal("20"), True, True)
     assert (
         (await db.get(StatementExtractionResultRecord, first_record.id)).payload,
-        await db.get(TraceRecordRow, first_record.source_trace_record_id) is not None,
         summary.current_extraction_result_id,
         document.file_path,
-    ) == (first.to_payload(), True, second_record.id, str(source.path))
+    ) == (first.to_payload(), second_record.id, str(source.path))
     completion = [c.kwargs for c in checkpoint.call_args_list if c.args == ("Dual write to Layer 2 completed",)]
     assert completion and completion[-1]["statement_summary_id"] == str(summary.id)
 
@@ -1370,7 +1335,6 @@ async def verify_invalid_custody_evidence_case(db, test_user, failure: str) -> N
             schema_version=orig.schema_version,
             producer_version=orig.producer_version,
             payload={} if failure == "invalid_payload" else orig.payload,
-            source_trace_record_id=orig.source_trace_record_id,
             created_at=datetime.now(UTC),
         )
         db.add(rep)
@@ -1430,9 +1394,7 @@ async def verify_two_sessions_share_identity_and_result(db, db_engine, test_user
         owned = await session.get(StatementSummary, statement.id)
         assert owned is not None
         await barrier()
-        rec = await persist_statement_extraction_result(
-            session, statement=owned, result=result, source_trace_record_id=uuid4()
-        )
+        rec = await persist_statement_extraction_result(session, statement=owned, result=result)
         await session.commit()
         return rec.id
 

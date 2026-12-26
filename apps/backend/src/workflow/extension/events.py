@@ -184,7 +184,6 @@ _DOMAIN_STAMP_SQL = text(
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM investment_transactions WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM dividend_income WHERE user_id = :user_id), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(updated_at)::text, '') FROM report_snapshots WHERE user_id = :user_id), '')
-        || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(occurred_at)::text, '') FROM trace_records WHERE scope_kind::text IN ('tenant', 'TENANT') AND scope_id = :user_id_str), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(created_at)::text, '') FROM fx_rates), '')
         || '|' || coalesce((SELECT count(*)::text || ':' || coalesce(max(created_at)::text, '') FROM stock_prices), '')
         || '|' || coalesce((SELECT coalesce(base_currency, '') FROM users WHERE id = :user_id), '')
@@ -196,7 +195,7 @@ _DOMAIN_STAMP_SQL = text(
 
 async def workflow_input_stamp(db: AsyncSession, *, user_id: UUID) -> str:
     """Compute a 1-query stamp over explicit domain inputs for cache invalidation."""
-    row_stamp = str(await db.scalar(_DOMAIN_STAMP_SQL, {"user_id": user_id, "user_id_str": str(user_id)}) or "")
+    row_stamp = str(await db.scalar(_DOMAIN_STAMP_SQL, {"user_id": user_id}) or "")
     raw = f"{row_stamp}|{date.today().isoformat()}"
     return hashlib.blake2b(raw.encode("utf-8"), digest_size=32).hexdigest()
 

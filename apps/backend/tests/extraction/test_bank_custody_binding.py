@@ -270,7 +270,6 @@ async def test_resolve_cash_flow_custody_ids_distinguishes_empty_liability_and_b
     from datetime import UTC, datetime
     from decimal import Decimal
     from hashlib import sha256
-    from uuid import uuid4
 
     from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
     from tests.factories import UserFactory
@@ -338,7 +337,6 @@ async def test_resolve_cash_flow_custody_ids_distinguishes_empty_liability_and_b
             "evidence_type": StatementEvidenceType.POSITION_SNAPSHOT.value,
             "period_start": "2026-01-01",
         },
-        source_trace_record_id=uuid4(),
         created_at=datetime.now(UTC),
     )
     db.add(pos_rec)
@@ -384,7 +382,6 @@ async def test_resolve_cash_flow_custody_ids_distinguishes_empty_liability_and_b
             "evidence_type": StatementEvidenceType.TRANSACTION_LEDGER.value,
             "period_start": "2026-01-01",
         },
-        source_trace_record_id=uuid4(),
         created_at=datetime.now(UTC),
     )
     db.add(cash_rec)

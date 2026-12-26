@@ -28,7 +28,7 @@ The standards differ in: the listed-securities line; investment property (HK-lik
 
 ## Frozen Package Versions
 
-The assembler writes `PersonalReportPackageDocument` with `schema_version` `3`. A snapshot with `schema_version` `2` also stores `framework_policy`, the decisions of the policy matrix that #3508 removed. It is read-only (`base/frozen_policy_types.py`): it opens and exports as it was frozen, with the CSV columns that its own contract names, and its trace decision still matches its content. A version `3` CSV names the evidence of each row in `evidence_bundle_references`.
+The assembler writes `PersonalReportPackageDocument` with `schema_version` `3`. A snapshot with `schema_version` `2` also stores `framework_policy`, the decisions of the policy matrix that #3508 removed. It is read-only (`base/frozen_policy_types.py`): it opens and exports as it was frozen, with the CSV columns that its own contract names. A version `3` CSV names the evidence of each row in `evidence_bundle_references`.
 
 ## AI Boundary, Readiness Blockers & L1 Registry
 

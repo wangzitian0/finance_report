@@ -8,7 +8,6 @@ packages only through their published pure value interfaces (``src.audit.money``
 from __future__ import annotations
 
 from src.ledger.base.contribution import JournalLineContribution, ResolvedJournalContribution
-from src.ledger.base.decision_anchor import DecisionAnchor, DecisionAnchorError, journal_command_target
 from src.ledger.base.memo import fit_journal_memo
 from src.ledger.base.nature import (
     ACCOUNT_TYPE_BY_NATURE,
@@ -112,8 +111,6 @@ __all__ = [
     "CodeStr",
     "ConfidenceTier",
     "DescStr",
-    "DecisionAnchor",
-    "DecisionAnchorError",
     "DegenerateEntryError",
     "Direction",
     "DividendJournalLineView",
@@ -148,7 +145,6 @@ __all__ = [
     "derive_confidence_tier",
     "fit_journal_memo",
     "general_account_name",
-    "journal_command_target",
     "looks_like_cash_account",
     "suggest_account_nature",
     "validate_fx_rates",

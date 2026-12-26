@@ -17,20 +17,12 @@ from src.extraction import BankStatementStatus
 from src.extraction.orm.bank_custody_binding import BankCustodyBinding
 from src.extraction.orm.layer2 import AssetType, AtomicPosition
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import (
-    AccountNature,
-    AccountType,
-    Direction,
-    post_journal_entry,
-    submit_manual_journal_entry,
-    submit_system_journal_entry,
-)
+from src.ledger import AccountNature, AccountType, Direction, post_journal_entry, submit_manual_journal_entry
 from src.portfolio.orm.portfolio import CostBasisMethod, ManagedPosition, PositionStatus
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.orm.market_data import StockPrice
 from src.reporting import PersonalReportingFrameworkId, generate_cash_flow
-from src.reporting.base import package_decision
-from src.reporting.extension import package_document
+from tests.ledger._ledger_helpers import post_entry as submit_system_journal_entry
 from tests.reporting._report_fixtures import post_lines, seed_accounts, seed_valuations
 
 US = "personal_us_gaap_like"
@@ -443,34 +435,6 @@ async def test_holdings_go_to_the_line_of_their_asset_type(
     assert "TRADE1" in note["disclosure"] and "FUND1" not in note["disclosure"]
 
 
-async def test_a_package_frozen_under_the_earlier_decision_policy_still_reads(
-    client, db: AsyncSession, test_user, monkeypatch
-) -> None:
-    """The decision policy version moved with the line rules. A document frozen before stays as it was recorded."""
-    (bank, capital) = await seed_accounts(
-        db,
-        test_user.id,
-        ("DBS", AccountType.ASSET, "SGD", _nature(AccountNature.CASH)),
-        ("Capital", AccountType.EQUITY, "SGD", _nature(AccountNature.OWNER_EQUITY)),
-    )
-    await _pay(db, test_user.id, 1, "capital", bank, capital, "1000.00")
-    await db.commit()
-
-    body = {key: value for key, value in PERIOD.items() if key != "include_restricted"}
-    with monkeypatch.context() as earlier:
-        for module in (package_decision, package_document):
-            earlier.setattr(module, "PACKAGE_DECISION_POLICY_VERSION", "2026-07-18")
-        created = await client.post("/reports/package/snapshots", json=body)
-        assert created.status_code == 200, created.text
-    assert package_decision.PACKAGE_DECISION_POLICY_VERSION != "2026-07-18"
-
-    read = await client.get(f"/reports/package/snapshots/{created.json()['id']}")
-    assert read.status_code == 200, read.text
-    assert read.json()["document"] == created.json()["document"]
-    exported = await client.get(f"/reports/package/snapshots/{created.json()['id']}/exports?format=csv")
-    assert exported.status_code == 200, exported.text
-
-
 async def test_the_cash_flow_export_names_the_accounts_without_a_nature(client, db: AsyncSession, test_user) -> None:
     (old_bank, capital) = await seed_accounts(
         db,
@@ -489,7 +453,7 @@ async def test_the_cash_flow_export_names_the_accounts_without_a_nature(client, 
 
 
 async def _post(db: AsyncSession, user_id, day: int, memo: str, debit, credit, amount: str, **stated: Any) -> UUID:
-    """Post one anchored entry. ``category`` goes on the ``on`` line, ``source_type`` says who stated it."""
+    """Post one entry. ``category`` goes on the ``on`` line, ``source_type`` says who stated it."""
     lines = [
         {
             "account_id": account.id,
@@ -509,7 +473,6 @@ async def _post(db: AsyncSession, user_id, day: int, memo: str, debit, credit, a
             user_id=user_id,
             entry_date=entry_date,
             memo=memo,
-            rationale=memo,
             lines_data=lines,
             base_currency="SGD",
         )
@@ -522,7 +485,6 @@ async def _post(db: AsyncSession, user_id, day: int, memo: str, debit, credit, a
             memo=memo,
             lines_data=lines,
             base_currency="SGD",
-            operation=f"nature-{memo}",
             source_type=source_type,
         )
     ).id

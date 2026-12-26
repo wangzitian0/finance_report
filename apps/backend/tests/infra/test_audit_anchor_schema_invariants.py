@@ -14,7 +14,6 @@ from src.extraction import (
     BankStatementStatus,
     DocumentStatus,
     DocumentType,
-    load_evidence_lineage,
 )
 from src.extraction.orm.layer2 import AtomicPosition, AtomicPositionSourceDocument, AtomicTransactionSourceDocument
 from src.extraction.orm.statement_summary import StatementSummary
@@ -159,11 +158,4 @@ async def test_account_refs_and_legacy_source_ids(db: AsyncSession, test_user: U
         ]
     )
     await db.flush()
-    lid = own_line.id
     await db.commit()
-    bundle = await load_evidence_lineage(
-        db, user_id=uid, entity_type="journal_line", entity_id=lid, node_kind="ledger_line"
-    )
-    assert "entity_missing" in {b.code for b in bundle.blockers} and not any(
-        n.node_kind == "source_document" for n in bundle.nodes
-    )

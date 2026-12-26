@@ -23,7 +23,6 @@ from src.ledger import (
     initialize_opening_positions,
     post_journal_entry,
     submit_system_journal_entry,
-    verify_accounting_equation,
 )
 from src.ledger.extension.account_service import (
     get_or_create_unexplained_gap_equity_account,
@@ -44,8 +43,8 @@ from src.reporting import (
 )
 from src.reporting.base.balance_sheet_calculator import absorb_translation_rounding
 from tests.api._statement_router_fixtures import add_txn, create_statement_with_bank
-from tests.factories import AccountFactory, UserFactory
-from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
+from tests.factories import AccountFactory
+from tests.ledger._ledger_helpers import create_test_journal_entry as create_journal_entry
 from tests.reporting._report_fixtures import post_lines, seed_accounts
 
 pytestmark = pytest.mark.integration
@@ -316,7 +315,6 @@ async def test_3198_gap_non_hiding_and_three_statement_articulation(db: AsyncSes
             },
         ],
         base_currency="SGD",
-        operation="seam-gap-plug",
     )
     await db.flush()
 

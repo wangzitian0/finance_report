@@ -381,6 +381,7 @@ class PersonalReportPackageDocumentBase(BaseModel):
 
     lifecycle: PersonalReportPackageDocumentLifecycle
     snapshot_id: UUID | None = None
+    # A package that was frozen before names a decision and lists its inputs. A new one does not.
     package_decision_id: UUID | None = None
     generated_at: datetime
     frozen_at: datetime | None = None
@@ -390,18 +391,16 @@ class PersonalReportPackageDocumentBase(BaseModel):
     contract: PersonalReportPackageContractResponse
     readiness: PersonalReportPackageReadinessResponse
     statement_disposition_policy: PersonalReportPackageStatementDispositionPolicy | None = None
-    input_manifest: list[PersonalReportPackageTraceManifestEntry]
+    input_manifest: list[PersonalReportPackageTraceManifestEntry] = Field(default_factory=list)
     sections: PersonalReportPackageSections
 
     @model_validator(mode="after")
-    def validate_frozen_trust_anchor(self) -> PersonalReportPackageDocumentBase:
+    def validate_trusted_is_frozen(self) -> PersonalReportPackageDocumentBase:
         if self.status is PersonalReportPackageSnapshotStatus.TRUSTED:
             if self.lifecycle is not PersonalReportPackageDocumentLifecycle.FROZEN:
                 raise ValueError("only a frozen package document can be trusted")
-            if self.snapshot_id is None or self.package_decision_id is None:
-                raise ValueError("trusted package requires snapshot and TraceRecord decision ids")
-        if self.package_decision_id is not None and self.lifecycle is not PersonalReportPackageDocumentLifecycle.FROZEN:
-            raise ValueError("preview package cannot persist an authority decision")
+            if self.snapshot_id is None:
+                raise ValueError("a trusted package requires a snapshot id")
         return self
 
 

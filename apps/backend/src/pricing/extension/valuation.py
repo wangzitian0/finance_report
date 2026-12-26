@@ -242,7 +242,7 @@ class ValuationService:
         target_account_id: UUID | None = None,
         base_currency: str | None = None,
     ) -> ManualValuationSnapshot:
-        """Record through the sole decision-backed manual valuation command."""
+        """Record a value that a person typed."""
         observation = await record_manual_valuation(
             db,
             user_id,
@@ -262,7 +262,7 @@ class ValuationService:
         )
         snapshot = await self.get_valuation_snapshot(db, user_id, observation.id)
         if snapshot is None:  # pragma: no cover
-            raise ValuationServiceError("decision-backed valuation write did not produce a snapshot")
+            raise ValuationServiceError("the valuation was not stored")
         return snapshot
 
     async def list_valuation_snapshots(

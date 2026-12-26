@@ -10,7 +10,6 @@ from uuid import UUID
 
 import pytest
 
-from src.audit import TraceDecisionRef, VersionedTraceRef
 from src.extraction import StatementSourceType
 from src.ledger import AccountType, Direction, JournalLineContribution, ResolvedJournalContribution
 from src.pricing import ManualValuationBasis, ManualValuationComponentType, ManualValuationLiquidityClass, PriceSource
@@ -36,33 +35,11 @@ def patch_database_connection():
     yield
 
 
-def _dec(n: int) -> TraceDecisionRef:
-    return TraceDecisionRef(
-        decision_id=UUID(int=n),
-        target=VersionedTraceRef("package_input", f"t-{n}", "1"),
-        assertion=VersionedTraceRef("package_input_assertion", f"a-{n}", "1"),
-    )
+def _contrib(kind: str, secs: tuple[str, ...], payload, *, refs: tuple[str, ...]):
+    return PackageSectionContribution(contribution_type=kind, section_ids=secs, payload=payload, input_refs=refs)
 
 
-def _contrib(kind: str, secs: tuple[str, ...], payload, *, refs: tuple[str, ...], dec: TraceDecisionRef | None = None):
-    return PackageSectionContribution(
-        contribution_type=kind,
-        section_ids=secs,
-        payload=payload,
-        state="authoritative" if dec else "unproven",
-        decision=dec,
-        input_refs=refs,
-        reason_code=None if dec else "missing_current_decision_anchor",
-    )
-
-
-def _journal(
-    n: int,
-    lines: tuple[tuple[int, AccountType, str], ...],
-    secs: tuple[str, ...],
-    *,
-    dec: TraceDecisionRef | None = None,
-):
+def _journal(n: int, lines: tuple[tuple[int, AccountType, str], ...], secs: tuple[str, ...]):
     j = ResolvedJournalContribution(
         entry_id=UUID(int=n),
         entry_date=date(2026, 5, 31),
@@ -77,11 +54,8 @@ def _journal(
             )
             for ln, at, amt in lines
         ),
-        state="authoritative" if dec else "unproven",
-        reason_code=None if dec else "missing_current_decision_anchor",
-        decision=dec,
     )
-    return _contrib("ledger_command", secs, j, refs=j.input_refs, dec=dec)
+    return _contrib("ledger_command", secs, j, refs=j.input_refs)
 
 
 @contextmanager
@@ -109,7 +83,6 @@ async def test_reporting_package_traceability_5_structure_and_ordering() -> None
         ALL_SECTIONS,
         SimpleNamespace(source_result=SimpleNamespace(source_type=StatementSourceType.BANK, statement_currency="SGD")),
         refs=("statement_result:0003", "statement_result:0001"),
-        dec=_dec(101),
     )
     mixed = await build_personal_report_package_traceability_payload(
         contributions=(
@@ -133,7 +106,6 @@ async def test_reporting_package_traceability_5_structure_and_ordering() -> None
                     liquidity_class=ManualValuationLiquidityClass.ILLIQUID,
                 ),
                 refs=("manual_valuation:0010",),
-                dec=_dec(102),
             ),
             _contrib(
                 "valuation",
@@ -153,16 +125,14 @@ async def test_reporting_package_traceability_5_structure_and_ordering() -> None
                 ("balance_sheet", "cash_flow", "traceability_appendix"),
                 SimpleNamespace(account_id=UUID(int=201), amount=Decimal("1000.00"), currency="SGD"),
                 refs=(f"opening_position:{UUID(int=201)}",),
-                dec=_dec(103),
             ),
             _journal(
                 301,
                 ((409, AccountType.ASSET, "100.00"), (408, AccountType.INCOME, "100.00")),
                 ALL_SECTIONS,
-                dec=_dec(104),
             ),
             _journal(302, ((403, AccountType.EXPENSE, "25.50"), (404, AccountType.ASSET, "25.50")), ALL_SECTIONS),
-            _journal(303, ((405, AccountType.LIABILITY, "60.00"),), ("balance_sheet", "cash_flow"), dec=_dec(105)),
+            _journal(303, ((405, AccountType.LIABILITY, "60.00"),), ("balance_sheet", "cash_flow")),
             _journal(304, ((409, AccountType.ASSET, "999.00"),), ("balance_sheet",)),
         )
     )

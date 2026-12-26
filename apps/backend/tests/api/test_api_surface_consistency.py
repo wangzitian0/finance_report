@@ -233,7 +233,6 @@ def test_openapi_route_surface_and_retirements(openapi_schema: dict[str, Any]) -
 
     # #3123: domain-aligned route locations & tags
     assert not any(p.startswith("/evidence") for p in paths)
-    assert paths["/statements/evidence-lineage"]["get"]["tags"] == ["statements"]
     assert not any(p.startswith("/app-config") for p in paths)
     assert set(paths["/users/me/settings/base-currency"].keys()) == {"get", "put"}
     assert paths["/users/me/settings/base-currency"]["get"]["tags"] == ["user-settings"]

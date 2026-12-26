@@ -1,4 +1,4 @@
-"""The economic intents, and the disposition policy that a report package records."""
+"""The disposition policy that a report package records."""
 
 from __future__ import annotations
 
@@ -7,26 +7,6 @@ from decimal import Decimal
 from enum import StrEnum
 
 from src.audit import canonical_json_digest
-
-
-class EconomicIntent(StrEnum):
-    INCOME = "income"
-    EXPENSE = "expense"
-    EXPENSE_REFUND = "expense_refund"
-    TRANSFER = "transfer"
-    INVESTMENT_PURCHASE = "investment_purchase"
-    INVESTMENT_SALE = "investment_sale"
-    LOAN_PRINCIPAL = "loan_principal"
-    LOAN_INTEREST = "loan_interest"
-    CARD_REPAYMENT = "card_repayment"
-    UNKNOWN = "unknown"
-
-
-class DispositionStatus(StrEnum):
-    AUTHORITATIVE = "authoritative"
-    REVIEW = "review"
-    EXCLUDED = "excluded"
-    ALREADY_COVERED = "already_covered"
 
 
 class DispositionMode(StrEnum):

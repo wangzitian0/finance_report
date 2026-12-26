@@ -11,7 +11,7 @@ from src.ledger import AccountType, post_journal_entry
 from src.pricing import ManualValuationComponentType, ValuationService
 from src.reporting import generate_balance_sheet
 from tests.factories import AccountFactory
-from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
+from tests.ledger._ledger_helpers import create_test_journal_entry as create_journal_entry
 
 
 async def test_augmentation_seam_excludes_superseded_without_source_assurance(

@@ -24,7 +24,7 @@ from src.old_tables import ClassificationRule, ClassificationStatus, RuleType, T
 from tests.api._statement_router_fixtures import add_statement
 from tests.integration.test_core_journeys_books import _flows, model_names_rows as model_names_rows
 from tests.integration.test_user_case_journeys import _account, _balances, _bank_csv, _get, _money, _upload
-from tests.ledger._ledger_helpers import create_anchored_test_journal_entry
+from tests.ledger._ledger_helpers import create_test_journal_entry
 
 pytestmark = [pytest.mark.integration, pytest.mark.uc("UC-11")]
 
@@ -37,7 +37,7 @@ async def _old_entry(db: AsyncSession, user_id, on: date, debit: str, credit: st
         {"account_id": UUID(account), "direction": direction, "amount": Decimal(amount), "currency": "SGD"}
         for account, direction in ((debit, "DEBIT"), (credit, "CREDIT"))
     ]
-    entry = await create_anchored_test_journal_entry(
+    entry = await create_test_journal_entry(
         db,
         user_id,
         on,

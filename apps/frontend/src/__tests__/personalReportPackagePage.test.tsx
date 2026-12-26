@@ -64,11 +64,9 @@ describe("PersonalReportPackagePage", () => {
     () => F.assertPkgSectionsAndAudit(mockedApi, ReportsPage),
   );
   it(
-    "lazy line-details, manifest paging, empty/errors",
-    () => F.assertPkgLazyDetailsManifest(mockedApi, ReportsPage),
+    "lazy line-details, paging, empty/errors",
+    () => F.assertPkgLazyDetails(mockedApi, ReportsPage),
   );
-  it("Evidence Lineage dialog, missing anchor, error, source mapping", () =>
-    F.assertPkgLineageAndMapping(mockedApi, ReportsPage));
   it("#3508 reopens a version 2 snapshot that was frozen before the policy matrix was removed", () =>
     F.assertPkgFrozenVersion2(mockedApi, ReportsPage));
   it(
@@ -84,6 +82,6 @@ describe("PersonalReportPackagePage", () => {
 });
 
 describe("PackageSectionCards", () => {
-  it("#2645 discloses opening coverage, revoked evidence, excluded holdings, and missing scope", () =>
+  it("#2645 discloses opening coverage, excluded holdings, and missing scope", () =>
     F.assertPkgSectionCardsScope(PackageSectionCards as never));
 });

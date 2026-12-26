@@ -6,8 +6,6 @@ from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
 from uuid import UUID
 
-from src.audit import TraceDecisionRef
-
 PackageContributionType = Literal["statement_source", "ledger_command", "valuation", "opening_position"]
 PackageSectionId = Literal[
     "balance_sheet",
@@ -56,32 +54,18 @@ class PackageSectionContribution(Generic[PayloadT]):  # noqa: UP046 - mypy 1.11 
     """Adapt one package-owned result without replacing its domain vocabulary.
 
     The payload remains the upstream package's typed contribution. This envelope
-    standardizes only the information reporting needs to select sections and fold
-    exact authority; it never derives authority from payload classifications.
+    standardizes only what reporting needs to select sections and count inputs.
+    ``reason_code`` says why an input cannot be used, such as a holding without a price.
     """
 
     contribution_type: PackageContributionType
     section_ids: tuple[PackageSectionId, ...]
     payload: PayloadT
-    state: Literal["authoritative", "unproven"]
-    decision: TraceDecisionRef | None
     input_refs: tuple[str, ...]
-    reason_code: str | None
+    reason_code: str | None = None
 
     def __post_init__(self) -> None:
         if not self.section_ids:
             raise ValueError("a package contribution requires at least one section")
         if not self.input_refs or any(not ref.strip() for ref in self.input_refs):
             raise ValueError("a package contribution requires exact input_refs")
-        if self.state == "unproven" and not self.reason_code:
-            raise ValueError("an unproven package contribution requires a reason_code")
-        if self.state == "unproven" and self.decision is not None:
-            raise ValueError("an unproven package contribution cannot have a decision")
-
-    @property
-    def is_authoritative(self) -> bool:
-        return self.state == "authoritative"
-
-    @property
-    def decision_id(self) -> UUID | None:
-        return self.decision.decision_id if self.decision is not None else None

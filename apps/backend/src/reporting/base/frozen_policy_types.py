@@ -1,8 +1,7 @@
 """The framework policy that a version 2 package document stores, for reading only.
 
 The policy matrix that wrote these records is deleted (#3508). Nothing creates them: they describe stored
-packages. Every field and default stays, because the trace decision of a trusted package is a digest of the
-document as it was stored.
+packages. Every field and default stays, so that a stored document opens and exports as it was frozen.
 """
 
 from __future__ import annotations
