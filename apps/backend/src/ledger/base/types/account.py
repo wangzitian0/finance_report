@@ -37,4 +37,4 @@ class AccountUpdate(BaseModel):
     parent_id: UUID | None = None
     is_active: bool | None = None
     nature: AccountNature | None = None
-    """A person's confirmation. An explicit ``null`` makes the account unclassified again."""
+    """A person's confirmation. An explicit ``null`` takes it back, and the program's suggestion applies again."""

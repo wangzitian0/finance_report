@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import NatureSelect from "@/components/accounts/NatureSelect";
 import { DetailDialog, Sheet } from "@/components/ui/Overlay";
-import { type AccountNature, natureOptions, preselectedNature, systemNatureLabel } from "@/lib/accountNature";
+import { type AccountNature, preselectedNature, systemNatureLabel } from "@/lib/accountNature";
 import { apiOperation } from "@/lib/api";
 import { formatCurrencyLocale } from "@/lib/audit/money";
 import { Account } from "@/lib/types";
@@ -58,11 +58,7 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
   });
   const createType = createForm.watch("type");
   const systemNature = systemNatureLabel(editAccount?.nature);
-  // A suggestion is shown, never filled in: saving an unrelated change must not confirm it.
-  const suggestion =
-    editAccount && !editAccount.nature
-      ? natureOptions(editAccount.type).find((option) => option.value === preselectedNature(editAccount))
-      : undefined;
+  const shownNature = editAccount ? preselectedNature(editAccount) : "";
 
   const editForm = useForm<EditAccountForm>({
     resolver: zodResolver(editAccountSchema),
@@ -70,7 +66,7 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
       name: editAccount?.name ?? "",
       code: editAccount?.code ?? "",
       is_active: editAccount?.is_active ?? true,
-      nature: editAccount?.nature ?? "",
+      nature: shownNature,
     },
   });
 
@@ -97,9 +93,10 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
   const handleEditSubmit = async (data: EditAccountForm) => {
     if (!editAccount) return;
     setError(null);
-    // Send the nature only when this save changes it. A system nature has no control here.
+    // Send the nature only when this save changes it, so that an unrelated save does not turn the program's guess
+    // into the person's word. A system nature has no control here.
     const nature = (data.nature || null) as AccountNature | null;
-    const natureChanged = !systemNature && nature !== (editAccount.nature ?? null);
+    const natureChanged = !systemNature && nature !== (shownNature || null);
     try {
       const account = await apiOperation("update_account_accounts__account_id__put", {
         path: { account_id: editAccount.id },
@@ -136,14 +133,6 @@ function AccountFormContent({ onClose, onSuccess, editAccount, initialType = "AS
             <div>
               <label htmlFor="edit-account-nature" className="block text-sm font-medium mb-1.5">What is this account?</label>
               <NatureSelect id="edit-account-nature" accountType={editAccount.type} {...editForm.register("nature")} />
-              {suggestion && (
-                <p className="text-xs text-muted mt-1">
-                  Suggested: {suggestion.label}.{" "}
-                  <button type="button" className="underline" onClick={() => editForm.setValue("nature", suggestion.value)}>
-                    Use suggestion
-                  </button>
-                </p>
-              )}
             </div>
           )}
           <label className="flex items-center gap-2 cursor-pointer">

@@ -1,4 +1,4 @@
-"""#3508: the model suggests the nature of an account, a person confirms it, and reports read only the confirmed one."""
+"""#3508: the model suggests the nature of an account. Only a person's confirmation writes their word."""
 
 from __future__ import annotations
 

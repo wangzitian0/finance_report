@@ -1,8 +1,8 @@
 """What an account is, independent of any reporting standard (#3508).
 
 ``AccountType`` says which side of the accounting equation an account is on. Its
-nature says what it holds. An account that nobody has classified has no nature
-(``None``); there is no "unknown" member.
+nature says what it holds. An account whose nature nobody and nothing knows has
+none (``None``); there is no "unknown" member.
 """
 
 from __future__ import annotations
@@ -172,8 +172,8 @@ def suggest_account_nature(
 ) -> AccountNature | None:
     """What code can guess about an account that nobody has classified. ``None`` when the evidence is weak.
 
-    ``custody_bound`` means that a bank or card statement of the account exists. A suggestion waits for a
-    person: it never becomes ``Account.nature``.
+    ``custody_bound`` means that a bank or card statement of the account exists. A suggestion never becomes
+    ``Account.nature``, which holds only what was confirmed. The reports use it until a person says otherwise.
     """
     if account_type is AccountType.EQUITY:
         return AccountNature.OWNER_EQUITY  # the only nature that a person can give an equity account

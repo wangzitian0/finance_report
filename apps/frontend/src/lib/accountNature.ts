@@ -56,7 +56,12 @@ export function systemNatureLabel(nature: AccountNature | null | undefined): str
   return nature && nature in SYSTEM_NATURES ? SYSTEM_NATURES[nature as SystemNature] : null;
 }
 
-/** The choice to pre-select for an account: the confirmed nature, else the suggestion, else nothing. */
+/** Neither a person nor the program knows what the account holds: only then is the person asked. */
+export function isUnclassified(account: Pick<Account, "nature" | "suggested_nature">): boolean {
+  return !account.nature && !account.suggested_nature;
+}
+
+/** The nature in effect, as a choice: what a person said, else what the program knows, else nothing. */
 export function preselectedNature(account: Pick<Account, "type" | "nature" | "suggested_nature">): PersonNature | "" {
   const candidate = account.nature ?? account.suggested_nature;
   return natureOptions(account.type).find((option) => option.value === candidate)?.value ?? "";
