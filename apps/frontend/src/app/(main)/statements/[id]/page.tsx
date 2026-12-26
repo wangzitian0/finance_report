@@ -303,6 +303,14 @@ export default function StatementDetailPage() {
   const showPreview = hasInlinePreview(statement.original_filename || statement.file_path);
   const hasDocument = Boolean(statement.file_path) && statement.status !== "parsing";
 
+  // What a file says comes first. How it was read is below, unless it could not be read.
+  const attempts = (canRunAgain || runs) && (
+    <div className="mb-4 grid gap-4 lg:grid-cols-2">
+      {runs && <ParsingAttempts runs={runs} />}
+      {canRunAgain && <RunAgainPanel activeRun={hasActiveRun} pending={runAgainMutation.isPending} errorMessage={runAgainError} isCsv={/\.csv$/i.test(statement.original_filename || statement.file_path || "")} canClassify={statement.status === "parsed"} onRun={runAgain} />}
+    </div>
+  );
+
   return (
     <div className="p-6">
       <div className="mb-4">
@@ -358,12 +366,7 @@ export default function StatementDetailPage() {
           <Link href="/settings?tab=accounts" className="text-xs text-[var(--accent)] hover:underline">Add an account</Link>
         </div>
       )}
-      {(canRunAgain || runs) && (
-        <div className="mb-4 grid gap-4 lg:grid-cols-2">
-          {runs && <ParsingAttempts runs={runs} />}
-          {canRunAgain && <RunAgainPanel activeRun={hasActiveRun} pending={runAgainMutation.isPending} errorMessage={runAgainError} isCsv={/\.csv$/i.test(statement.original_filename || statement.file_path || "")} canClassify={statement.status === "parsed"} onRun={runAgain} />}
-        </div>
-      )}
+      {!read && attempts}
       {read && <PrintedBalances balances={statement.balances ?? []} />}
       {/* Only the desktop table beside a preview has a fixed height. Without a preview, and on a phone, the
           rows grow with the page. On a phone the rows come before the preview (#2647). */}
@@ -412,6 +415,7 @@ export default function StatementDetailPage() {
           )}
         </div>
       </div>
+      {read && <div className="mt-6">{attempts}</div>}
       <ConfirmDialog isOpen={deleteDialogOpen} title="Delete Statement" message="Are you sure you want to delete this statement? This action cannot be undone and will remove all associated parsed transactions and errors." confirmLabel="Delete" confirmVariant="danger" loading={deleteLoading} onConfirm={handleDeleteStatement} onCancel={() => setDeleteDialogOpen(false)} />
     </div>
   );

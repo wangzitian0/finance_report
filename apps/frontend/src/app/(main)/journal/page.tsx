@@ -20,6 +20,7 @@ const STATUS_FILTERS = ["All", "draft", "posted", "void"] as const;
 export default function JournalPage() {
   const { showToast } = useToast();
   const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // A failed Post, Delete or Void leaves the loaded list on screen; only a failed load replaces it.
@@ -28,13 +29,14 @@ export default function JournalPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<JournalEntry | null>(null);
 
-  const fetchEntries = useCallback(async () => {
-    setLoading(true);
+  const fetchEntries = useCallback(async (offset = 0) => {
+    if (!offset) setLoading(true);
     try {
       const data = await apiOperation("list_journal_entries_journal_entries_get", {
-        query: { status_filter: activeFilter === "All" ? undefined : activeFilter },
+        query: { status_filter: activeFilter === "All" ? undefined : activeFilter, offset },
       });
-      setEntries(data.items);
+      setEntries((shown) => (offset ? [...shown, ...data.items] : data.items));
+      setTotal(data.total);
       setError(null);
       setActionError(null);
     } catch (err) {
@@ -122,7 +124,7 @@ export default function JournalPage() {
         <div className="card p-8 text-center" role="alert" aria-live="polite">
           <p className="text-[var(--foreground)] font-medium mb-2">Failed to load entries</p>
           <p className="text-sm text-muted mb-6">{error}</p>
-          <button onClick={fetchEntries} className="btn-secondary" aria-label="Retry loading journal entries">Retry</button>
+          <button onClick={() => fetchEntries()} className="btn-secondary" aria-label="Retry loading journal entries">Retry</button>
         </div>
       ) : entries.length === 0 ? (
         <EmptyState
@@ -180,7 +182,7 @@ export default function JournalPage() {
                         </button>
                       </div>
                     )}
-                    {entry.source_type !== "book" && (entry.status === "posted" || entry.status === "reconciled") && !entry.is_reversal && (
+                    {entry.source_type !== "book" && (entry.status === "posted" || entry.status === "reconciled") && (
                       <button
                         onClick={(e) => { e.stopPropagation(); voidDialog.open(entry.id); }}
                         className="btn-secondary text-xs py-1 px-2 text-[var(--error)] border-[var(--error)]/30 hover:bg-[var(--error-muted)]"
@@ -193,10 +195,17 @@ export default function JournalPage() {
               </div>
             );
           })}
+          {entries.length < total && (
+            <div className="px-4 py-3 text-center">
+              <button onClick={() => fetchEntries(entries.length)} className="btn-secondary text-sm">
+                Show older entries ({total - entries.length} more)
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      <JournalEntryForm isOpen={isFormOpen} onClose={() => setIsFormOpen(false)} onSuccess={fetchEntries} />
+      <JournalEntryForm isOpen={isFormOpen} onClose={() => setIsFormOpen(false)} onSuccess={() => fetchEntries()} />
 
       <ConfirmDialog
         isOpen={voidDialog.isOpen}

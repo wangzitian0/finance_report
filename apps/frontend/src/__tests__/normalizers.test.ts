@@ -14,7 +14,6 @@ it("normalizers", () => {
     memo: "R",
     source_type: "manual" as const,
     status: "posted" as const,
-    is_reversal: false,
     created_at: ts,
     updated_at: ts,
   };

@@ -105,6 +105,8 @@ async def test_old_books_are_worked_out_again(
     # A second person: their only file has no stored rows, so every entry stays. Their book is still made.
     second = User(email="second@example.com", hashed_password="x")
     db.add(second)
+    # What the old path asked for on a file. Nobody can do it any more.
+    unstored.validation_error = "Economic review required: intent_missing"
     await db.flush()
     second_id = second.id
     theirs = [
@@ -146,6 +148,14 @@ async def test_old_books_are_worked_out_again(
         assert new["Expense - Utilities"] == Decimal("40.00")
         [by_person] = [of for of in (await _get(client, "/book/payers"))["items"] if of["by_person"]]
         assert (by_person["payer"], by_person["category"]) == ("out XK", "UTILITIES")
+    await db.refresh(unstored)
+    assert unstored.validation_error is None
+    # The list of entries shows each payment once, and the voided ones only under their status.
+    listed = {shown: (await _get(client, f"/journal-entries{shown}"))["items"] for shown in ("", "?status_filter=void")}
+    assert {entry["status"] for entry in listed[""]} == {"posted"} and not [
+        entry for entry in listed[""] if entry["memo"].startswith("VOID")
+    ]
+    assert {entry["id"] for entry in listed["?status_filter=void"]} == {str(entry_id) for entry_id in voided[0]}
     # The second start finds nothing to void.
     assert voided[0] == voided[1]
     theirs_now = await db.scalars(select(JournalEntry).where(JournalEntry.user_id == second_id))

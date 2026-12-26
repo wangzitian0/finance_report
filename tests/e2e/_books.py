@@ -100,10 +100,10 @@ class _UserApi:
         )
         return response.json()
 
-    async def every(self, path: str) -> list[dict[str, Any]]:
+    async def every(self, path: str, **filters: str) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         while True:
-            page = await self.body(path, limit=_PAGE, offset=len(items))
+            page = await self.body(path, limit=_PAGE, offset=len(items), **filters)
             items += page["items"]
             if len(items) >= page["total"]:
                 return items
@@ -193,7 +193,9 @@ async def read_books(
             if user_id in seen:
                 continue
             seen.add(user_id)
-            entries = [_entry(raw) for raw in await api.every("/journal-entries")]
+            # The list holds the entries that count; a voided one is only under its status, and has to balance too.
+            listed = await api.every("/journal-entries") + await api.every("/journal-entries", status_filter="void")
+            entries = [_entry(raw) for raw in listed]
             if not entries:
                 continue
             accounts, processing = await _accounts(api, user_id, entries)

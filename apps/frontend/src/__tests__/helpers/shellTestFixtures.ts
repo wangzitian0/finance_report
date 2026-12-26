@@ -424,7 +424,7 @@ export async function runJournalEmptyAndDetails(api: ApiMockFn, renderPage: () =
   await screen.findByText("Draft Entry"); hasTxts(/120\.00/); clkTxt("Draft Entry");
   expect(await dlgEl("Journal Entry Details")).toHaveTextContent("bank statement");
   clkBtn("Close modal"); await waitFor(() => expect(screen.queryByRole("dialog", { name: "Journal Entry Details" })).toBeNull());
-  clkBtn("draft"); await waitOp(api, OPS.JE_LIST, { query: { status_filter: "draft" } });
+  clkBtn("draft"); await waitOp(api, OPS.JE_LIST, { query: { status_filter: "draft", offset: 0 } });
   v1.unmount();
 }
 export async function runApi422AndGuards(

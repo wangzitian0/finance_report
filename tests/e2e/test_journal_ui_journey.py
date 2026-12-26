@@ -159,10 +159,11 @@ async def test_journal_post_void_reversal_and_statement_provenance_lineage(
     ) as void_resp_info:
         await void_dialog.get_by_role("button", name="Void Entry", exact=True).click()
     assert (await void_resp_info.value).status == 200
+    # It no longer counts, so it leaves the list. It is under its status, and its reversal is not shown as a payment.
+    await expect(entry_row).to_have_count(0, timeout=15000)
+    await page.get_by_role("button", name="void", exact=True).click()
     await expect(entry_row).to_contain_text("void", timeout=15000)
-    await expect(
-        page.locator("div.px-4").filter(has_text=f"VOID: {memo_text}").first
-    ).to_be_visible(timeout=15000)
+    await expect(page.get_by_text(f"VOID: {memo_text}")).to_have_count(0)
 
     await page.goto(
         get_url(

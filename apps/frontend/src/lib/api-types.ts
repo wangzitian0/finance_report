@@ -793,7 +793,6 @@ export interface components {
       created_at: string;
       entry_date: string;
       id: string;
-      is_reversal: boolean;
       lines: _S["JournalLineResponse"][];
       memo: string;
       source_id?: string | null;
