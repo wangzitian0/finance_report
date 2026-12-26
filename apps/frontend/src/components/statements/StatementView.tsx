@@ -55,7 +55,7 @@ export function ReadRowList({ rows, currency }: { rows: BankStatementTransaction
 export function StatementHeader({ statement, accountName, deleteLoading = false, onDelete, formatCode, formatPeriod }: {
   statement: BankStatement; accountName?: string; deleteLoading?: boolean; onDelete?: () => void; formatCode: (c?: string | null) => string; formatPeriod: (s?: string | null, e?: string | null, missing?: string) => string;
 }) {
-  const state = statementStatus(statement.status, statement.account_id);
+  const state = statementStatus(statement);
   return (
     <div className="page-header flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
       <div className="flex-1 min-w-0 w-full">
