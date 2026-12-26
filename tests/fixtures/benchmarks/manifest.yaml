@@ -461,6 +461,7 @@ fixtures:
       expected_inflows: "1350.50"
       expected_outflows: "25.00"
       net_movement: "1325.50"
+      holdings_value: "16200.00"
 
   - id: "futu_statement_fixture"
     dimension: "dimension_5_brokerage_and_edge_cases"
@@ -483,3 +484,4 @@ fixtures:
       expected_inflows: "4870.00"
       expected_outflows: "190.00"
       net_movement: "4680.00"
+      holdings_value: "112500.00"

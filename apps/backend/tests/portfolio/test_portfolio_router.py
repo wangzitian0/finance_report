@@ -428,6 +428,7 @@ async def test_investment_schedule_publishes_the_exact_market_observation_it_use
     as_of = date.today()
     pos, atom = portfolio_with_data["position"], portfolio_with_data["atomic"]
     pos.asset_identifier = atom.asset_identifier = " aapl "
+    atom.snapshot_date = as_of - timedelta(days=1)  # the provider's price is newer than the list
     stock_price = StockPrice(
         symbol="AAPL", price=Decimal("125.05"), currency="SGD", price_date=as_of, source="recorded-provider"
     )

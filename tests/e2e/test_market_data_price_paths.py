@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import httpx
@@ -73,7 +73,9 @@ async def test_market_data_provider_sync_feeds_fx_and_stock_price_paths(
             expected_status=(201,),
             label="typed trade",
         )
-        window = {"start_date": MARKET_DATA_E2E_DATE.isoformat(), "end_date": MARKET_DATA_E2E_DATE.isoformat()}
+        # The window holds two weekends, days without a price, so a provider is asked each night as by the daily sync.
+        start = MARKET_DATA_E2E_DATE - timedelta(days=9)
+        window = {"start_date": start.isoformat(), "end_date": MARKET_DATA_E2E_DATE.isoformat()}
         for path, scope in (("stocks", {"symbols": [symbol]}), ("fx", {"pairs": ["USD/SGD"]})):
             await post_json(
                 client,

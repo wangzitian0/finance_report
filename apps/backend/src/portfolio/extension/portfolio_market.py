@@ -155,7 +155,7 @@ async def portfolio_basis_for_positions(
             continue
         source_currency = position.currency.upper()
         try:
-            latest_price = await portfolio_service._get_latest_price(db, position, eval_date, user_id)
+            latest_price = await portfolio_service._get_latest_price(db, position, eval_date, user_id, item.snapshot)
         except AssetNotFoundError:
             unvalued.add(account.id)
             logger.debug(

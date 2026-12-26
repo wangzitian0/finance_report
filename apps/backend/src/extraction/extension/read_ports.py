@@ -61,54 +61,6 @@ def atomic_position_column_limits() -> AtomicPositionColumnLimits:
     )
 
 
-async def batch_latest_atomic_positions_by_asset(
-    db: AsyncSession,
-    user_id: UUID,
-    asset_identifiers: Collection[str],
-    *,
-    max_snapshot_date: date | None = None,
-) -> dict[str, AtomicPositionFact]:
-    """Return latest ``AtomicPositionFact`` keyed by ``asset_identifier``."""
-    unique_assets = list(dict.fromkeys(asset_identifiers))
-    if not unique_assets:
-        return {}
-    filters = [
-        AtomicPosition.user_id == user_id,
-        AtomicPosition.asset_identifier.in_(unique_assets),
-        # A broker that no longer holds it states no price.
-        AtomicPosition.quantity != 0,
-    ]
-    if max_snapshot_date is not None:
-        filters.append(AtomicPosition.snapshot_date <= max_snapshot_date)
-    ranked = (
-        select(
-            AtomicPosition.id,
-            func.row_number()
-            .over(
-                partition_by=AtomicPosition.asset_identifier,
-                order_by=[
-                    AtomicPosition.snapshot_date.desc(),
-                    AtomicPosition.created_at.desc(),
-                    AtomicPosition.id.desc(),
-                ],
-            )
-            .label("rn"),
-        )
-        .where(*filters)
-        .subquery()
-    )
-    rows = (
-        (
-            await db.execute(
-                select(AtomicPosition).join(ranked, AtomicPosition.id == ranked.c.id).where(ranked.c.rn == 1)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return {row.asset_identifier: _to_position_fact(row) for row in rows}
-
-
 async def list_latest_atomic_positions_by_asset_broker(
     db: AsyncSession,
     user_id: UUID,
@@ -149,31 +101,6 @@ async def list_latest_atomic_positions_by_asset_broker(
         query = query.order_by(AtomicPosition.asset_identifier)
     rows = (await db.execute(query)).scalars().all()
     return [_to_position_fact(row) for row in rows]
-
-
-async def get_latest_atomic_position_for_asset(
-    db: AsyncSession,
-    user_id: UUID,
-    asset_identifier: str,
-    *,
-    as_of_date: date,
-) -> AtomicPositionFact | None:
-    """Return latest ``AtomicPositionFact`` for one asset on or before ``as_of_date``."""
-    row = (
-        await db.execute(
-            select(AtomicPosition)
-            .where(
-                AtomicPosition.user_id == user_id,
-                AtomicPosition.asset_identifier == asset_identifier,
-                AtomicPosition.snapshot_date <= as_of_date,
-                # A broker that no longer holds it states no price.
-                AtomicPosition.quantity != 0,
-            )
-            .order_by(AtomicPosition.snapshot_date.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    return _to_position_fact(row) if row is not None else None
 
 
 def atomic_position_max_snapshot_date_scalar(user_id: UUID) -> ScalarSelect[date | None]:
@@ -406,9 +333,7 @@ async def list_statement_confidence_rows(
 __all__ = [
     "atomic_position_column_limits",
     "atomic_position_max_snapshot_date_scalar",
-    "batch_latest_atomic_positions_by_asset",
     "count_pending_statement_summaries",
-    "get_latest_atomic_position_for_asset",
     "first_held_dates",
     "BrokerFile",
     "list_broker_files",

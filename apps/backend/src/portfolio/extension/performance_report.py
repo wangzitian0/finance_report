@@ -20,7 +20,7 @@ from src.portfolio.base.errors import (
     PortfolioNotFoundError,
 )
 from src.portfolio.extension import allocation, performance
-from src.portfolio.extension.holdings import portfolio_service
+from src.portfolio.extension.holdings import list_of_each_position, portfolio_service, price_newer_than_list
 from src.pricing import (
     MarketDataOverrideFact,
     StockPriceFact,
@@ -61,6 +61,7 @@ def _market_valuation_selections(
     *,
     holdings: list[HoldingResponse],
     stock_prices_by_symbol: dict[str, StockPriceFact],
+    lists: dict[UUID, AtomicPositionFact],
     as_of_date: date,
     used_report_preparation_evidence: bool,
 ) -> list[InvestmentPerformanceMarketValuationSelection]:
@@ -72,7 +73,10 @@ def _market_valuation_selections(
     for holding in holdings:
         if holding.quantity == Decimal("0"):
             continue
-        stock_price = stock_prices_by_symbol.get(_stock_symbol(holding.asset_identifier))
+        stock_price = price_newer_than_list(
+            stock_prices_by_symbol.get(_stock_symbol(holding.asset_identifier)),
+            lists.get(holding.id),
+        )
         if stock_price is None:
             continue
         observation_id = cast(UUID, stock_price.id)
@@ -281,10 +285,11 @@ async def build_investment_performance_report_schedule(
         asset_identifiers=asset_identifiers if used_report_preparation_evidence and asset_identifiers else None,
         as_of_date=None if (used_report_preparation_evidence and asset_identifiers) else as_of_date,
     )
-    latest_atomic_by_asset: dict[str, AtomicPositionFact] = {}
     for atomic in atomics:
-        latest_atomic_by_asset.setdefault(atomic.asset_identifier, atomic)
         source_links.update(_source_document_links(atomic.source_documents))
+    lists = await list_of_each_position(
+        db, user_id, set(asset_identifiers), None if used_report_preparation_evidence else as_of_date
+    )
 
     overrides = await list_market_data_overrides(db, user_id=user_id, as_of_date=as_of_date)
     if asset_identifiers:
@@ -312,14 +317,16 @@ async def build_investment_performance_report_schedule(
     price_dates: list[date] = []
     providers: set[str] = set()
     stale_holdings: list[str] = []
-    for asset_identifier in asset_identifiers:
+    for holding in holdings:
+        asset_identifier = holding.asset_identifier
         candidates: list[tuple[date, str, object, str | None]] = []
         if (matched_ov := latest_override_by_asset.get(asset_identifier)) is not None:
             candidates.append((matched_ov.price_date, "market_data_override", matched_ov.id, matched_ov.source.value))
+        # A list that holds nothing is no evidence of the price of what is still held.
+        if (matched_at := lists.get(holding.id)) is not None and (matched_at.quantity or not holding.quantity):
+            candidates.append((matched_at.snapshot_date, "atomic_position", matched_at.id, matched_at.broker))
         if (matched_sp := latest_stock_price_by_symbol.get(_stock_symbol(asset_identifier))) is not None:
             candidates.append((matched_sp.price_date, "stock_price", matched_sp.id, matched_sp.source))
-        if (matched_at := latest_atomic_by_asset.get(asset_identifier)) is not None:
-            candidates.append((matched_at.snapshot_date, "atomic_position", matched_at.id, matched_at.broker))
 
         if not candidates:
             stale_holdings.append(asset_identifier)
@@ -372,6 +379,7 @@ async def build_investment_performance_report_schedule(
         market_valuation_selections=_market_valuation_selections(
             holdings=holdings,
             stock_prices_by_symbol=latest_stock_price_by_symbol,
+            lists=lists,
             as_of_date=as_of_date,
             used_report_preparation_evidence=used_report_preparation_evidence,
         ),
