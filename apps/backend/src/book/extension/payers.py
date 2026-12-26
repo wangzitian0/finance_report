@@ -187,11 +187,14 @@ async def _keep(
     answers: Sequence[dict[int, dict]],
 ) -> None:
     judged = []
-    for number, (of, _) in enumerate(payers):
+    for number, (of, rows) in enumerate(payers):
         agreed = _agreed(answers, number)
         if agreed is None:
             continue
         category, why = agreed
+        # Money into a card is never the principal of a loan.
+        if category is Category.LOAN_PRINCIPAL and of[1] and all(row.is_card for row in rows):
+            category, why = Category.CARD_REPAYMENT, "Money into a card pays what is owed on it"
         if not fits(category, of[1]):
             category = Category.TO_CONFIRM
         judged.append(

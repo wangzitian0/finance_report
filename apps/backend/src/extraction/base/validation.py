@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from itertools import islice, takewhile
 from typing import Any
@@ -186,6 +188,10 @@ def analyze_statement_balance_payload(
         repair_directions_from_running_balance(group, opening_balance=opening_dec if single_currency else None)
         for group in ([transactions] if single_currency else txn_groups.values())
     )
+    if single_currency and extracted.get("balance_source") != WORKED_OUT_BALANCES:
+        movements = _movements(transactions, opening_dec, closing_dec)
+        if len(movements) < len(transactions):
+            extracted["transactions"] = transactions = movements
 
     if not extracted.get("balances") and opening_dec is not None and closing_dec is not None and len(transactions) >= 1:
         parsed_amts = [(_safe_parse_decimal(txn.get("amount")), txn.get("direction")) for txn in transactions]
@@ -521,6 +527,27 @@ def detect_balance_chain_break(
     return next((step for step in steps if step is not None), None)
 
 
+def _movements(
+    transactions: list[dict[str, Any]], opening: Decimal | None, closing: Decimal | None
+) -> list[dict[str, Any]]:
+    """The rows that moved the account.
+
+    When the rows with a balance beside them lead from the printed opening to the printed closing, step by step,
+    and all rows together do not, a line without a balance is a figure that the bank sums up, not a movement.
+    """
+    beside = [txn for txn in transactions if _safe_parse_decimal(txn.get("balance_after")) is not None]
+    chain = _chain_rows(beside)
+    if opening is None or closing is None or not chain:
+        return transactions
+    if abs(opening + sum(row[2] for row in _chain_rows(transactions)) - closing) <= BALANCE_TOLERANCE:
+        return transactions
+    for order in (chain, chain[::-1]):  # A file may list the newest row first.
+        steps, end = _walk_chain(order, opening)
+        if all(step is None for step in steps) and abs(end - closing) <= BALANCE_TOLERANCE:
+            return beside
+    return transactions
+
+
 def _balances_beside(
     transactions: list[dict[str, Any]], *, is_credit_card: bool
 ) -> tuple[Decimal, Decimal, bool] | None:
@@ -792,18 +819,67 @@ def _sub_account_key(index: int, acct: str | None, currency: str | None, seen: s
     return candidate
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+# A bank may book a row of the last days before the period on this statement.
+BEFORE_PERIOD = timedelta(days=7)
+
+
+def parse_iso_date(value: Any) -> date | None:
+    """Return a parsed calendar date from a date instance or YYYY-MM-DD prefix, or None."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) < 10 or not _ISO_DATE_RE.match(text):
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _set_years_from_period(readings: list[dict[str, Any]]) -> None:
+    """A file may print a day and a month beside a row and no year, and the model then writes any year.
+
+    A date outside the statement period that is inside it with the year of the period's start or end gets that
+    year. Not in a file without any row inside its period: there the period may be what was misread.
+    """
+    dated = [
+        (txn, day, start, end)
+        for reading in readings
+        if (start := parse_iso_date(reading.get("period_start"))) and (end := parse_iso_date(reading.get("period_end")))
+        for txn in reading.get("transactions") or []
+        if isinstance(txn, dict) and (day := parse_iso_date(txn.get("date")))
+    ]
+    if not any(start <= day <= end for _, day, start, end in dated):
+        return
+    for txn, day, start, end in dated:
+        if start - BEFORE_PERIOD <= day <= end:
+            continue
+        for year in (start.year, end.year):
+            with suppress(ValueError):  # 29 February is no day of most years.
+                if start <= (moved := day.replace(year=year)) <= end:
+                    txn["date"] = moved.isoformat()
+
+
 def split_multi_account_extraction(
     extracted: dict[str, Any], *, is_credit_card: bool = False
 ) -> list[AccountExtractionSlice]:
     """Split a consolidated multi-account payload into 1..N normalized AccountExtractionSlice values."""
     accounts = extracted.get("accounts")
     subs = [dict(item) for item in accounts if isinstance(item, dict)] if isinstance(accounts, list) else []
-    seen_keys: set[str] = {""}
-    slices: list[AccountExtractionSlice] = []
-    for idx, sub in enumerate(subs or [extracted]):
+    subs = subs or [extracted]
+    for sub in subs:
         for inherited in ("institution", "period_start", "period_end"):
             if sub.get(inherited) is None and extracted.get(inherited) is not None:
                 sub[inherited] = extracted[inherited]
+    _set_years_from_period(subs)
+    seen_keys: set[str] = {""}
+    slices: list[AccountExtractionSlice] = []
+    for idx, sub in enumerate(subs):
         last4 = sanitize_account_last4(sub.get("account_last4"))
         ccy = str(sub.get("currency") or "").strip().upper() or None
         key = _sub_account_key(idx, last4, ccy, seen_keys)
