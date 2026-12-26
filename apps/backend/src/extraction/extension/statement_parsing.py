@@ -4,7 +4,6 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.audit import TraceEmitter
 from src.config import settings
 from src.extraction.base.issue_codes import build_redacted_diagnostics, classify_run_failure_code
 from src.extraction.base.validation import AccountExtractionSlice
@@ -47,9 +45,6 @@ from src.extraction.extension.prompts.statement import (
 )
 from src.extraction.extension.brokerage_positions import looks_like_brokerage_payload
 from src.extraction.extension.brokerage_statement_payload import brokerage_payload_from_extraction_result
-from src.extraction.extension.extraction_trace import (
-    emit_extraction_traces,
-)
 from src.extraction.extension.result_contract import build_caliber_observation_result
 from src.extraction.extension.service import (
     ExtractionError,
@@ -103,7 +98,6 @@ ContentLoader = Callable[[str], Awaitable[bytes]]
 ExtractionServiceFactory = Callable[[], ExtractionService]
 BrokerageRouter = Callable[..., Awaitable[None]]
 Clock = Callable[[], float]
-TraceEmitterFactory = Callable[[AsyncSession], TraceEmitter]
 Sleep = Callable[[float], Awaitable[None]]
 
 MAX_PARSE_ATTEMPTS = 3
@@ -119,7 +113,6 @@ class StatementIngestionUseCase:
     extraction_service_factory: ExtractionServiceFactory
     posting_dependencies: StatementPostingDependencies
     brokerage_router: BrokerageRouter
-    trace_emitter_factory: TraceEmitterFactory
     clock: Clock
     sleep: Sleep = asyncio.sleep
 
@@ -130,7 +123,6 @@ class StatementIngestionUseCase:
             "extraction_service_factory",
             "posting_dependencies",
             "brokerage_router",
-            "trace_emitter_factory",
             "clock",
             "sleep",
         ):
@@ -178,7 +170,6 @@ class StatementIngestionUseCase:
             session_maker=self.session_maker,
             extraction_service_factory=self.extraction_service_factory,
             brokerage_router=self.brokerage_router,
-            trace_emitter_factory=self.trace_emitter_factory,
             clock=self.clock,
         )
 
@@ -244,7 +235,6 @@ def build_statement_ingestion_use_case(
     session_maker: async_sessionmaker[AsyncSession],
     content_loader: ContentLoader,
     posting_dependencies: StatementPostingDependencies,
-    trace_emitter_factory: TraceEmitterFactory,
 ) -> StatementIngestionUseCase:
     return StatementIngestionUseCase(
         session_maker=session_maker,
@@ -252,7 +242,6 @@ def build_statement_ingestion_use_case(
         extraction_service_factory=ExtractionService,
         posting_dependencies=posting_dependencies,
         brokerage_router=route_brokerage_for_review_if_present,
-        trace_emitter_factory=trace_emitter_factory,
         clock=time.perf_counter,
     )
 
@@ -748,7 +737,6 @@ async def _persist_statement_ingestion_phase(
     split_meta_agreed: bool | None,
     precomputed_results: list[StatementExtractionResult] | None = None,
     brokerage_router: BrokerageRouter,
-    trace_emitter_factory: TraceEmitterFactory,
     clock: Clock,
     start_time: float,
     checkpoint: Callable[[str], None],
@@ -871,9 +859,6 @@ async def _persist_statement_ingestion_phase(
             await session.flush()
             await session.refresh(statement)
 
-            occurred_at = statement.created_at or datetime.now(UTC)
-            if occurred_at.tzinfo is None:
-                occurred_at = occurred_at.replace(tzinfo=UTC)
             caliber_results: list[StatementExtractionResult] = []
             raw_observations = list(getattr(service_instance, "last_caliber_observations", ()) or ())
             if raw_observations:
@@ -891,27 +876,17 @@ async def _persist_statement_ingestion_phase(
                             evidence_type=extraction_result.evidence_type,
                         )
                     )
-            primary_obs, caliber_obs_map = await emit_extraction_traces(
-                trace_emitter_factory(session),
-                extraction_result,
-                user_id=job.user_id,
-                statement_id=statement.id,
-                occurred_at=occurred_at,
-                caliber_results=caliber_results,
-            )
             for cal_res in caliber_results:
                 await persist_caliber_observation_result(
                     session,
                     statement=statement,
                     result=cal_res,
-                    source_trace_record_id=caliber_obs_map[cal_res.result_id].record_id,
                     run_id=job.run_id,
                 )
             await persist_statement_extraction_result(
                 session,
                 statement=statement,
                 result=extraction_result,
-                source_trace_record_id=primary_obs.record_id,
                 run_id=job.run_id,
             )
             prompt_fp = parsing_template_fingerprint() if file_type in PROMPT_FILE_TYPES else f"non-prompt:{file_type}"
@@ -995,21 +970,10 @@ async def _persist_statement_ingestion_phase(
                             sib_result = extraction_results[1 + sib_idx]
                         else:
                             continue
-                    sib_occurred_at = sibling.created_at or occurred_at
-                    if sib_occurred_at.tzinfo is None:
-                        sib_occurred_at = sib_occurred_at.replace(tzinfo=UTC)
-                    sib_observation, _ = await emit_extraction_traces(
-                        trace_emitter_factory(session),
-                        sib_result,
-                        user_id=job.user_id,
-                        statement_id=sibling.id,
-                        occurred_at=sib_occurred_at,
-                    )
                     await persist_statement_extraction_result(
                         session,
                         statement=sibling,
                         result=sib_result,
-                        source_trace_record_id=sib_observation.record_id,
                     )
                     sib_resolved_model_id = sib_result.provenance.model or settings.multimodal_model
                     sibling.extraction_metadata = {
@@ -1144,7 +1108,6 @@ async def _execute_statement_ingestion(
     session_maker: async_sessionmaker[AsyncSession],
     extraction_service_factory: ExtractionServiceFactory,
     brokerage_router: BrokerageRouter,
-    trace_emitter_factory: TraceEmitterFactory,
     clock: Clock,
 ) -> StatementIngestionOutcome:
     statement_id = job.statement_id
@@ -1340,7 +1303,6 @@ async def _execute_statement_ingestion(
                     split_meta_agreed=split_meta_agreed,
                     precomputed_results=precomputed_results,
                     brokerage_router=brokerage_router,
-                    trace_emitter_factory=trace_emitter_factory,
                     clock=clock,
                     start_time=start_time,
                     checkpoint=checkpoint,

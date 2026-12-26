@@ -87,13 +87,11 @@ export interface paths {
   "/reports/net-worth/timeseries": _P<{ get: _O["net_worth_timeseries_reports_net_worth_timeseries_get"] }>;
   "/reports/package": _P<{ get: _O["preview_personal_report_package_reports_package_get"] }>;
   "/reports/package/line-details": _P<{ get: _O["list_personal_report_package_line_details_reports_package_line_details_get"] }>;
-  "/reports/package/manifest-entries": _P<{ get: _O["list_personal_report_package_manifest_entries_reports_package_manifest_entries_get"] }>;
   "/reports/package/snapshots": _P<{ get: _O["list_personal_report_package_snapshots_reports_package_snapshots_get"]; post: _O["generate_personal_report_package_snapshot_reports_package_snapshots_post"] }>;
   "/reports/package/snapshots/{snapshot_id}": _P<{ get: _O["get_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__get"] }>;
   "/reports/package/snapshots/{snapshot_id}/exports": _P<{ get: _O["export_personal_report_package_snapshot_reports_package_snapshots__snapshot_id__exports_get"] }>;
   "/statements": _P<{ get: _O["list_statements_statements_get"]; post: _O["upload_statement_statements_post"] }>;
   "/statements/coverage": _P<{ get: _O["list_statement_coverage_statements_coverage_get"] }>;
-  "/statements/evidence-lineage": _P<{ get: _O["get_evidence_lineage_statements_evidence_lineage_get"] }>;
   "/statements/{statement_id}": _P<{ get: _O["get_statement_statements__statement_id__get"]; delete: _O["delete_statement_statements__statement_id__delete"]; patch: _O["update_statement_statements__statement_id__patch"] }>;
   "/statements/{statement_id}/document": _P<{ get: _O["get_statement_document_statements__statement_id__document_get"] }>;
   "/statements/{statement_id}/runs": _P<{ get: _O["list_statement_runs_statements__statement_id__runs_get"]; post: _O["create_statement_run_statements__statement_id__runs_post"] }>;
@@ -157,6 +155,7 @@ export interface components {
       memo: string;
       original_amount: string;
       original_currency: string;
+      source: _S["AccountLineageSource"] | null;
     };
     AccountLineageResponse: {
       account_id: string;
@@ -170,6 +169,15 @@ export interface components {
       lines: _S["AccountLineageLine"][];
       start_date?: string | null;
       total: string;
+    };
+    AccountLineageSource: {
+      amount: string | null;
+      currency: string | null;
+      date: string | null;
+      direction: ("IN" | "OUT") | null;
+      filename: string | null;
+      statement_id: string;
+      text: string | null;
     };
     AccountNature: "cash" | "cash_in_transit" | "listed_security" | "fund" | "restricted_compensation" | "property" | "investment_property" | "retirement_and_insurance" | "receivable" | "other_asset" | "tax_receivable" | "credit_card" | "loan" | "mortgage" | "tax_payable" | "other_liability" | "opening_balance" | "unexplained_gap" | "owner_equity" | "valuation_reserve" | "operating_income" | "interest_income" | "dividend_income" | "investment_gain" | "fx_gain" | "operating_expense" | "interest_expense" | "investment_fee" | "withholding_tax" | "investment_loss" | "fx_loss";
     AccountNatureSuggestionResponse: {
@@ -256,9 +264,6 @@ export interface components {
       trailing_period_days: number;
       trailing_period_end: string;
       trailing_period_start: string;
-    };
-    AtomicFactProperties: {
-      [key: string]: unknown;
     };
     AtomicTransactionResponse: {
       amount: string;
@@ -406,7 +411,7 @@ export interface components {
     CashFlowEventLineage: {
       activity: ("Operating" | "Investing" | "Financing") | null;
       decision_anchor_id?: string | null;
-      decision_authority_state: _S["JournalEntryAuthorityState"];
+      decision_authority_state?: string | null;
       event_types?: string[];
       journal_entry_id: string;
       journal_line_ids: string[];
@@ -434,7 +439,7 @@ export interface components {
       activity: ("Operating" | "Investing" | "Financing") | null;
       amount: string;
       decision_anchor_id?: string | null;
-      decision_authority_state: _S["JournalEntryAuthorityState"];
+      decision_authority_state?: string | null;
       entry_date: string;
       event_types?: string[];
       journal_entry_id: string;
@@ -600,33 +605,6 @@ export interface components {
       error_id: string;
       request_id?: string | null;
     };
-    EvidenceLineageBlocker: {
-      code: string;
-      message: string;
-    };
-    EvidenceLineageEdge: {
-      depth: number;
-      direction: "upstream" | "downstream";
-      from_node_id: string;
-      id: string;
-      properties: _S["MaterializationEdgeProperties"];
-      relation: string;
-      to_node_id: string;
-    };
-    EvidenceLineageNode: {
-      entity_id: string;
-      entity_type: string;
-      id: string;
-      node_kind: string;
-      properties: _S["SourceDocumentProperties"] | _S["AtomicFactProperties"] | _S["LedgerEntryProperties"] | _S["LedgerLineProperties"] | _S["GenericNodeProperties"];
-    };
-    EvidenceLineageResponse: {
-      anchor: _S["EvidenceLineageNode"] | null;
-      blockers: _S["EvidenceLineageBlocker"][];
-      edges: _S["EvidenceLineageEdge"][];
-      max_depth: number;
-      nodes: _S["EvidenceLineageNode"][];
-    };
     ExcludedHoldingRow: {
       asset_class: string;
       net_worth: string | null;
@@ -681,9 +659,6 @@ export interface components {
       report_period_start: string;
       required_statements: string[];
       result_id: string;
-    };
-    GenericNodeProperties: {
-      [key: string]: unknown;
     };
     HTTPValidationError: {
       detail?: _S["ValidationError"][];
@@ -808,18 +783,14 @@ export interface components {
       unrealized_pnl: string | null;
       xirr: string | null;
     };
-    JournalEntryAuthorityState: "anchored" | "legacy_unproven";
     JournalEntryCreate: {
       entry_date: string;
       lines: _S["JournalLineCreate"][];
       memo: string;
-      rationale: string;
     };
     JournalEntryResponse: {
       confidence_tier?: ("DETERMINISTIC" | "TRUSTED" | "MANUAL_TRUSTED" | "HIGH" | "MEDIUM" | "LOW") | null;
       created_at: string;
-      decision_anchor_id?: string | null;
-      decision_authority_state: _S["JournalEntryAuthorityState"];
       entry_date: string;
       id: string;
       is_reversal: boolean;
@@ -864,12 +835,6 @@ export interface components {
     JudgementRequest: {
       about: string;
       category: _S["Category"] | null;
-    };
-    LedgerEntryProperties: {
-      [key: string]: unknown;
-    };
-    LedgerLineProperties: {
-      [key: string]: unknown;
     };
     ListResponse_AccountResponse_: _LR<_S["AccountResponse"]>;
     ListResponse_BankStatementListItemResponse_: _LR<_S["BankStatementListItemResponse"]>;
@@ -936,9 +901,6 @@ export interface components {
       missing: number;
       requested: number;
       skipped: number;
-    };
-    MaterializationEdgeProperties: {
-      [key: string]: unknown;
     };
     MonthContinuityBucket: {
       closing_balance?: string | null;
@@ -1077,7 +1039,7 @@ export interface components {
       contract: _S["PersonalReportPackageContractResponse"];
       frozen_at?: string | null;
       generated_at: string;
-      input_manifest: _S["PersonalReportPackageTraceManifestEntry"][];
+      input_manifest?: _S["PersonalReportPackageTraceManifestEntry"][];
       lifecycle: _S["PersonalReportPackageDocumentLifecycle"];
       package_decision_id?: string | null;
       package_id: string;
@@ -1095,7 +1057,7 @@ export interface components {
       framework_policy: _S["FrameworkPolicyResult"];
       frozen_at?: string | null;
       generated_at: string;
-      input_manifest: _S["PersonalReportPackageTraceManifestEntry"][];
+      input_manifest?: _S["PersonalReportPackageTraceManifestEntry"][];
       lifecycle: _S["PersonalReportPackageDocumentLifecycle"];
       package_decision_id?: string | null;
       package_id: string;
@@ -1130,12 +1092,6 @@ export interface components {
       }[];
       limit: number;
       line_id: string;
-      offset: number;
-      total: number;
-    };
-    PersonalReportPackageManifestEntriesPage: {
-      entries?: _S["PersonalReportPackageTraceManifestEntry"][];
-      limit: number;
       offset: number;
       total: number;
     };
@@ -1458,9 +1414,6 @@ export interface components {
     RunKind: "extract" | "classify" | "look";
     RunState: "requested" | "running" | "succeeded" | "failed" | "cancelled";
     RunTrigger: "upload" | "rerun" | "auto_classify" | "auto_retry" | "backfill";
-    SourceDocumentProperties: {
-      [key: string]: unknown;
-    };
     StatementAccountRequest: {
       account_id: string;
     };
@@ -2076,18 +2029,6 @@ export interface operations {
     requestBody?: never;
     responses: _R<_S["PersonalReportPackageLineDetailsPage"]>;
   };
-  list_personal_report_package_manifest_entries_reports_package_manifest_entries_get: {
-    parameters: _QP<{
-        start_date?: string | null;
-        end_date?: string | null;
-        as_of_date?: string | null;
-        currency?: string | null;
-        limit?: number;
-        offset?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["PersonalReportPackageManifestEntriesPage"]>;
-  };
   list_personal_report_package_snapshots_reports_package_snapshots_get: {
     parameters: _QP<{
         limit?: number;
@@ -2154,17 +2095,6 @@ export interface operations {
       }>;
     requestBody?: never;
     responses: _R<_S["AccountCoverageListResponse"]>;
-  };
-  get_evidence_lineage_statements_evidence_lineage_get: {
-    parameters: _QPR<{
-        entity_type: string;
-        entity_id: string;
-        node_kind?: string | null;
-        direction?: "upstream" | "downstream" | "both";
-        max_depth?: number;
-      }>;
-    requestBody?: never;
-    responses: _R<_S["EvidenceLineageResponse"]>;
   };
   get_statement_statements__statement_id__get: {
     parameters: _PP<{

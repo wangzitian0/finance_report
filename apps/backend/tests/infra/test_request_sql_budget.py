@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -12,7 +12,6 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.request_context as request_context_mod
-from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.extraction import BankStatementStatus, DocumentType, TransactionDirection, list_statement_contributions
 from src.extraction.base.result import (
     ExtractedPositionFact,
@@ -22,12 +21,11 @@ from src.extraction.base.result import (
     StatementExtractionResult,
     StatementSourceType,
 )
-from src.extraction.extension.extraction_trace import build_extraction_trace_records, extraction_trace_policy_registry
 from src.extraction.extension.statement_results import persist_statement_extraction_result
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
-from src.pricing import ResolutionPolicy, record_manual_valuation, resolve_manual_valuation_contributions
+from src.pricing import list_manual_valuation_contributions, record_manual_valuation
 from src.request_context import RequestContext
 from src.workflow import (
     clear_readiness_cache,
@@ -147,17 +145,7 @@ async def _seed_authoritative_statement_result(db: AsyncSession, user_id: UUID, 
     )
     db.add(statement)
     await db.flush()
-    traces = build_extraction_trace_records(
-        result,
-        user_id=user_id,
-        execution_id=f"test:{statement.id}:result:{result.result_id}",
-        occurred_at=datetime.now(UTC),
-    )
-    emitter = TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry()))
-    await emitter.emit_many(traces)
-    await persist_statement_extraction_result(
-        db, statement=statement, result=result, source_trace_record_id=traces[0].record_id
-    )
+    await persist_statement_extraction_result(db, statement=statement, result=result)
 
 
 async def test_contribution_reads_scale_o1_with_statement_and_valuation_count(db: AsyncSession, db_engine) -> None:
@@ -179,11 +167,8 @@ async def test_contribution_reads_scale_o1_with_statement_and_valuation_count(db
         with capture_sql(db_engine, normalize=True) as stmt_sql:
             stmt_contribs = await list_statement_contributions(db, user_id=user.id, as_of=date(2026, 12, 31))
         with capture_sql(db_engine, normalize=True) as val_sql:
-            val_contribs = await resolve_manual_valuation_contributions(
-                db, user_id=user.id, as_of=date(2026, 12, 31), policy=ResolutionPolicy(max_age_days=365)
-            )
-        assert len(stmt_contribs) == count and all(c.decision is not None for c in stmt_contribs)
-        assert len(val_contribs) == count and all(v.is_authoritative for v in val_contribs)
+            val_contribs = await list_manual_valuation_contributions(db, user_id=user.id, as_of=date(2026, 12, 31))
+        assert len(stmt_contribs) == count and len(val_contribs) == count
         return len(stmt_sql), len(val_sql), len(stmt_contribs), len(val_contribs)
 
     stmt_1, val_1, _, _ = await _seed_and_measure(1)

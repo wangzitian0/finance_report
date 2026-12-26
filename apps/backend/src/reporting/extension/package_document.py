@@ -15,26 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.platform import require_base_currency
 
-from src.audit import (
-    SqlTraceRecordRepository,
-    TraceDecisionPolicyRegistry,
-    TraceDecisionRef,
-    TraceEmitter,
-    TraceRecord,
-    TraceResult,
-    TraceScope,
-    TraceTargetClass,
-    VersionedTraceRef,
-    current_authoritative_trace_decisions,
-    shared_current_authority,
-)
 from src.book import read_payers
 from src.extraction import (
     StatementEvidenceType,
     StatementSourceType,
     coverage_bank_custody_account_ids,
     current_statement_disposition_policy_snapshot,
-    extraction_trace_policy_registry,
     list_atomic_positions_for_user,
     list_open_files,
     list_statement_contributions,
@@ -44,7 +30,6 @@ from src.ledger import (
     AccountType,
     Direction,
     account_service,
-    ledger_trace_policy_registry,
     list_active_ledger_lines_with_accounts,
     list_cash_eligible_asset_account_ids,
     list_unclassified_accounts_that_move_money,
@@ -54,18 +39,11 @@ from src.portfolio import build_investment_performance_report_schedule
 from src.pricing import (
     MarketValuationSelection,
     PriceableSubject,
-    ResolutionPolicy,
-    pricing_trace_policy_registry,
-    resolve_manual_valuation_contributions,
-    resolve_selected_market_valuation_contribution,
+    list_manual_valuation_contributions,
+    selected_market_valuation_contribution,
 )
 from src.reporting.base.cash_flow_types import CashFlowPreview, CashFlowResponse
 from src.reporting.base.package_contribution import PackageCashInputs, PackageSectionContribution, PackageSectionId
-from src.reporting.base.package_decision import (
-    PACKAGE_DECISION_POLICY_VERSION,
-    PackageReadinessDecisionPolicy,
-    personal_report_package_target,
-)
 from src.reporting.base.report_package_contract import (
     PERSONAL_REPORT_PACKAGE_CONTRACT,
     PERSONAL_REPORT_PACKAGE_NOTES,
@@ -106,7 +84,6 @@ from src.reporting.base.package_types import (
     PersonalReportPackageContractResponse,
     PersonalReportPackageDocument,
     PersonalReportPackageDocumentLifecycle,
-    PersonalReportPackageDocumentV2,
     PersonalReportPackageInputCoverage,
     PersonalReportPackageNotesResponse,
     PersonalReportPackagePreview,
@@ -123,19 +100,9 @@ from src.reporting.base.package_types import (
     PersonalReportPackageTraceabilityLineSummary,
     PersonalReportPackageTraceabilityResponse,
     PersonalReportPackageTraceabilitySummaryResponse,
-    PersonalReportPackageTraceManifestEntry,
 )
 
 RESTRICTED_ASSET_TREATMENT_NOTE_ID = "restricted-asset-treatment"
-_COORD_KEYS = (
-    "target_kind",
-    "target_id",
-    "target_version",
-    "assertion_kind",
-    "assertion_id",
-    "assertion_version",
-    "authority_tier",
-)
 _PageItemT = TypeVar("_PageItemT")
 
 
@@ -144,47 +111,6 @@ def _slice_page(  # noqa: UP047
 ) -> tuple[list[_PageItemT], int]:
     """Slice an already assembled in-memory report collection inside the reporting boundary."""
     return items[offset : offset + limit], len(items)
-
-
-def _decision_sections_dump(sections: Any) -> dict[str, Any]:
-    dumped = sections.model_dump(mode="json")
-    bs = getattr(sections, "balance_sheet", None)
-    if (
-        bs is not None
-        and hasattr(bs, "model_fields_set")
-        and "excluded_holdings" not in bs.model_fields_set
-        and not getattr(bs, "excluded_holdings", None)
-        and isinstance(dumped.get("balance_sheet"), dict)
-    ):
-        dumped["balance_sheet"].pop("excluded_holdings", None)
-    return dumped
-
-
-def personal_report_package_decision_ref(
-    document: PersonalReportPackageDocument | PersonalReportPackageDocumentV2,
-) -> TraceDecisionRef:
-    if document.schema_version not in ("2", "3"):
-        raise ValueError("unsupported package document schema version")
-    if document.lifecycle is not PersonalReportPackageDocumentLifecycle.FROZEN:
-        raise ValueError("package decision coordinates require a frozen document")
-    if document.snapshot_id is None or document.package_decision_id is None:
-        raise ValueError("frozen package decision coordinates require snapshot and decision ids")
-    if document.statement_disposition_policy is None:
-        raise ValueError("package decision coordinates require a statement disposition policy")
-    return TraceDecisionRef(
-        decision_id=document.package_decision_id,
-        target=personal_report_package_target(
-            snapshot_id=document.snapshot_id,
-            context=document.context.model_dump(mode="json"),
-            framework_policy=(
-                document.framework_policy.model_dump(mode="json") if document.schema_version == "2" else None
-            ),
-            statement_disposition_policy=document.statement_disposition_policy.model_dump(mode="json"),
-            input_manifest=[item.model_dump(mode="json") for item in document.input_manifest],
-            sections=_decision_sections_dump(document.sections),
-        ),
-        assertion=PackageReadinessDecisionPolicy().assertion,
-    )
 
 
 def _contract(framework_id: PersonalReportingFrameworkId) -> PersonalReportPackageContractResponse:
@@ -287,15 +213,14 @@ def _section_contribution(
     section_ids: tuple[PackageSectionId, ...],
     payload: Any,
     input_refs: tuple[str, ...],
+    reason_code: str | None = None,
 ) -> PackageSectionContribution[Any]:
     return PackageSectionContribution(
         contribution_type=contribution_type,
         section_ids=section_ids,
         payload=payload,
-        state=payload.state,
-        decision=payload.decision,
         input_refs=input_refs,
-        reason_code=payload.reason_code,
+        reason_code=reason_code,
     )
 
 
@@ -313,16 +238,7 @@ def _statement_section_contribution(
     overlaps = c.effective_period_start <= end_date and c.effective_period_end >= start_date
     if overlaps and any(start_date <= f.transaction_date <= min(end_date, bound) for f in result.transactions):
         sections.extend(("cash_flow", "income_statement", "annualized_income_long_term"))
-    # A file in the books is the source of its account.
-    return PackageSectionContribution(
-        contribution_type="statement_source",
-        section_ids=tuple(dict.fromkeys(sections)),
-        payload=c,
-        state="authoritative",
-        decision=c.decision,
-        input_refs=c.input_refs,
-        reason_code=None,
-    )
+    return _section_contribution("statement_source", tuple(dict.fromkeys(sections)), c, c.input_refs)
 
 
 def _journal_section_contribution(c: Any, *, start_date: date, end_date: date) -> PackageSectionContribution[Any]:
@@ -344,14 +260,14 @@ def _opening_section_contribution(p: Any) -> PackageSectionContribution[Any]:
 
 
 def _valuation_section_contribution(c: Any) -> PackageSectionContribution[Any]:
-    input_refs = c.input_refs or (f"valuation:{c.lineage_id or f'{c.subject.kind.value}:{c.subject.key}'}",)
+    input_refs = c.input_refs or (f"valuation:{c.subject.kind.value}:{c.subject.key}",)
     sections = cast(
         tuple[PackageSectionId, ...],
         ("balance_sheet", "investment_performance", "traceability_appendix")
         if c.subject.kind.value == "security"
         else ("balance_sheet", "annualized_income_long_term", "traceability_appendix"),
     )
-    return _section_contribution("valuation", sections, c, input_refs)
+    return _section_contribution("valuation", sections, c, input_refs, c.reason_code)
 
 
 def _is_bank_statement_contribution(c: Any) -> bool:
@@ -731,7 +647,6 @@ def _section_invariant_blockers(
 class _PackageEvaluation:
     contributions: tuple[PackageSectionContribution[Any], ...]
     sections: PersonalReportPackageSections
-    input_manifest: list[PersonalReportPackageTraceManifestEntry]
     readiness: PersonalReportPackageReadinessResponse
     #: Holdings on the balance sheet whose asset type no statement states. The notes name them.
     untyped_holdings: list[str]
@@ -783,41 +698,24 @@ class PackageAssembler:
             currency=currency,
             include_restricted=include_restricted,
         )
-        package_decision_id = None
-        if (
-            lifecycle is PersonalReportPackageDocumentLifecycle.FROZEN
-            and ev.readiness.state is PersonalReportPackageReadinessState.READY
-        ):
-            if snapshot_id is None or frozen_at is None:
-                raise ValueError("frozen package assembly requires snapshot_id and frozen_at")
-            package_decision_id = await self._emit_package_decision(
-                db,
-                user_id=user_id,
-                snapshot_id=snapshot_id,
-                occurred_at=frozen_at,
-                context=context.model_dump(mode="json"),
-                statement_disposition_policy=sdp.model_dump(mode="json"),
-                input_manifest=ev.input_manifest,
-                sections=sections,
-            )
+        frozen = lifecycle is PersonalReportPackageDocumentLifecycle.FROZEN
+        trusted = frozen and ev.readiness.state is PersonalReportPackageReadinessState.READY
+        if trusted and (snapshot_id is None or frozen_at is None):
+            raise ValueError("frozen package assembly requires snapshot_id and frozen_at")
         return PersonalReportPackageDocument(
             schema_version="3",
             lifecycle=lifecycle,
             snapshot_id=snapshot_id,
-            package_decision_id=package_decision_id,
             generated_at=datetime.now(UTC),
             frozen_at=frozen_at,
             package_id=contract.package_id,
             status=(
-                PersonalReportPackageSnapshotStatus.TRUSTED
-                if package_decision_id is not None
-                else PersonalReportPackageSnapshotStatus.DRAFT
+                PersonalReportPackageSnapshotStatus.TRUSTED if trusted else PersonalReportPackageSnapshotStatus.DRAFT
             ),
             context=context,
             contract=contract,
             readiness=ev.readiness,
             statement_disposition_policy=sdp,
-            input_manifest=ev.input_manifest,
             sections=sections,
         )
 
@@ -934,159 +832,92 @@ class PackageAssembler:
         base_currency: str | None = None,
         include_restricted: bool,
     ) -> _PackageEvaluation:
-        async with shared_current_authority(db, TraceScope.tenant(user_id)):
-            resolved_base_currency = require_base_currency(base_currency or currency)
-            base_contributions = await self._contributions(
-                db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
-            )
-            cash_inputs = await _resolve_package_cash_inputs(
-                db, user_id=user_id, as_of_date=as_of_date, contributions=base_contributions
-            )
-            untyped_holdings: set[str] = set()
-            sections = await self._sections(
+        resolved_base_currency = require_base_currency(base_currency or currency)
+        base_contributions = await self._contributions(
+            db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
+        )
+        cash_inputs = await _resolve_package_cash_inputs(
+            db, user_id=user_id, as_of_date=as_of_date, contributions=base_contributions
+        )
+        untyped_holdings: set[str] = set()
+        sections = await self._sections(
+            db,
+            user_id=user_id,
+            framework_id=framework_id,
+            start_date=start_date,
+            end_date=end_date,
+            as_of_date=as_of_date,
+            currency=currency,
+            base_currency=resolved_base_currency,
+            include_restricted=include_restricted,
+            contributions=base_contributions,
+            cash_inputs=cash_inputs,
+            untyped_holdings=untyped_holdings,
+        )
+        contributions = await self._with_market_contributions(
+            db,
+            user_id=user_id,
+            base_contributions=base_contributions,
+            investment_performance=sections.investment_performance,
+        )
+        coverage = PersonalReportPackageInputCoverage(
+            manifest_decision_count=0,
+            authoritative_input_count=len({ref for c in contributions if not c.reason_code for ref in c.input_refs}),
+            unproven_input_count=len({ref for c in contributions if c.reason_code for ref in c.input_refs}),
+        )
+        cum_raw, _ = await _aggregate_net_income_sql(db, user_id, currency, as_of_date)
+        per_raw, _ = await _aggregate_net_income_sql(db, user_id, currency, end_date, start_date=start_date)
+        bs_cash_total = (
+            await self._balance_sheet_cash_total(
                 db,
                 user_id=user_id,
-                framework_id=framework_id,
+                as_of_date=as_of_date,
+                currency=currency,
+                base_currency=resolved_base_currency,
+                cash_account_ids=cash_inputs.account_ids,
+            )
+            if end_date == as_of_date and sections.cash_flow.proof_state == "proven"
+            else None
+        )
+        has_nonzero_3198_gap = await self._has_nonzero_3198_gap(db, user_id=user_id, as_of_date=as_of_date)
+        unclassified = await list_unclassified_accounts_that_move_money(
+            db,
+            user_id,
+            start_date=start_date,
+            end_date=end_date,
+            as_of_date=as_of_date,
+            placing_categories=PLACING_CATEGORIES,
+        )
+        classification_blockers = _classification_blockers([account.name for account in unclassified])
+        asset_type_blockers = _asset_type_blockers(
+            await _positions_without_asset_type(db, user_id=user_id, as_of_date=as_of_date)
+        )
+        readiness = self._readiness(
+            coverage=coverage,
+            section_blockers=_section_invariant_blockers(
+                sections,
                 start_date=start_date,
                 end_date=end_date,
                 as_of_date=as_of_date,
                 currency=currency,
-                base_currency=resolved_base_currency,
-                include_restricted=include_restricted,
-                contributions=base_contributions,
-                cash_inputs=cash_inputs,
-                untyped_holdings=untyped_holdings,
-            )
-            contributions = await self._with_market_contributions(
-                db,
-                user_id=user_id,
-                base_contributions=base_contributions,
-                investment_performance=sections.investment_performance,
-            )
-            input_manifest, unproven_refs = await self._input_manifest(db, user_id=user_id, contributions=contributions)
-            coverage = PersonalReportPackageInputCoverage(
-                manifest_decision_count=len(input_manifest),
-                # A file in the books counts also without a decision of its parse.
-                authoritative_input_count=len(
-                    {ref for item in input_manifest for ref in item.input_refs}
-                    | {ref for c in contributions if c.is_authoritative and c.decision is None for ref in c.input_refs}
-                ),
-                unproven_input_count=len(unproven_refs),
-            )
-            cum_raw, _ = await _aggregate_net_income_sql(db, user_id, currency, as_of_date)
-            per_raw, _ = await _aggregate_net_income_sql(db, user_id, currency, end_date, start_date=start_date)
-            bs_cash_total = (
-                await self._balance_sheet_cash_total(
-                    db,
-                    user_id=user_id,
-                    as_of_date=as_of_date,
-                    currency=currency,
-                    base_currency=resolved_base_currency,
-                    cash_account_ids=cash_inputs.account_ids,
-                )
-                if end_date == as_of_date and sections.cash_flow.proof_state == "proven"
-                else None
-            )
-            has_nonzero_3198_gap = await self._has_nonzero_3198_gap(db, user_id=user_id, as_of_date=as_of_date)
-            unclassified = await list_unclassified_accounts_that_move_money(
-                db,
-                user_id,
-                start_date=start_date,
-                end_date=end_date,
-                as_of_date=as_of_date,
-                placing_categories=PLACING_CATEGORIES,
-            )
-            classification_blockers = _classification_blockers([account.name for account in unclassified])
-            asset_type_blockers = _asset_type_blockers(
-                await _positions_without_asset_type(db, user_id=user_id, as_of_date=as_of_date)
-            )
-            readiness = self._readiness(
-                coverage=coverage,
-                section_blockers=_section_invariant_blockers(
-                    sections,
-                    start_date=start_date,
-                    end_date=end_date,
-                    as_of_date=as_of_date,
-                    currency=currency,
-                    contributions=contributions,
-                    cash_inputs=cash_inputs,
-                    cumulative_net_income=_quantize_money(cum_raw),
-                    period_net_income=_quantize_money(per_raw),
-                    balance_sheet_cash_total=bs_cash_total,
-                    has_nonzero_3198_gap=has_nonzero_3198_gap,
-                )
-                + classification_blockers
-                + asset_type_blockers
-                + await _rows_to_confirm_blockers(db, user_id, as_of_date, resolved_base_currency)
-                + await _open_file_items(db, user_id, as_of_date),
-            )
-            return _PackageEvaluation(
                 contributions=contributions,
-                sections=sections,
-                input_manifest=input_manifest,
-                readiness=readiness,
-                untyped_holdings=sorted(untyped_holdings),
+                cash_inputs=cash_inputs,
+                cumulative_net_income=_quantize_money(cum_raw),
+                period_net_income=_quantize_money(per_raw),
+                balance_sheet_cash_total=bs_cash_total,
+                has_nonzero_3198_gap=has_nonzero_3198_gap,
             )
-
-    async def _emit_package_decision(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        snapshot_id: UUID,
-        occurred_at: datetime,
-        context: dict[str, Any],
-        statement_disposition_policy: dict[str, Any],
-        input_manifest: list[PersonalReportPackageTraceManifestEntry],
-        sections: PersonalReportPackageSections,
-    ) -> UUID:
-        package_policy = PackageReadinessDecisionPolicy()
-        policies = (
-            *extraction_trace_policy_registry().policies,
-            *ledger_trace_policy_registry().policies,
-            *pricing_trace_policy_registry().policies,
-            package_policy,
+            + classification_blockers
+            + asset_type_blockers
+            + await _rows_to_confirm_blockers(db, user_id, as_of_date, resolved_base_currency)
+            + await _open_file_items(db, user_id, as_of_date),
         )
-        repository = SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry(policies))
-        scope = TraceScope.tenant(user_id)
-        parents = []
-        for item in input_manifest:
-            parent = await repository.get(scope, item.decision_id)
-            if parent is None or parent.result is not TraceResult.AUTHORITATIVE:
-                raise ValueError("package input decision is missing or non-authoritative")
-            parents.append(parent)
-        target = personal_report_package_target(
-            snapshot_id=snapshot_id,
-            context=context,
-            statement_disposition_policy=statement_disposition_policy,
-            input_manifest=[item.model_dump(mode="json") for item in input_manifest],
-            sections=sections.model_dump(mode="json"),
+        return _PackageEvaluation(
+            contributions=contributions,
+            sections=sections,
+            readiness=readiness,
+            untyped_holdings=sorted(untyped_holdings),
         )
-        execution_id = f"report-package:{snapshot_id}"
-        obs = TraceRecord.observation(
-            scope=scope,
-            target=target,
-            target_class=TraceTargetClass.FINANCIAL,
-            assertion=VersionedTraceRef(
-                "package_invariant", "typed-sections-and-accounting", PACKAGE_DECISION_POLICY_VERSION
-            ),
-            authority=package_policy.authority,
-            result=TraceResult.PASS,
-            execution_id=execution_id,
-            evidence_manifest_digest=target.version,
-            occurred_at=occurred_at,
-            score=None,
-            reason_code="package_sections_valid",
-        )
-        decision = TraceRecord.decision(
-            scope=scope,
-            target=target,
-            policy=package_policy,
-            execution_id=execution_id,
-            occurred_at=occurred_at,
-            parents=(obs, *parents),
-        )
-        return (await TraceEmitter(repository).emit_many((obs, decision)))[-1].record_id
 
     @staticmethod
     def _readiness(
@@ -1099,10 +930,10 @@ class PackageAssembler:
             blockers.append(
                 _blocker(
                     "unproven_package_input",
-                    "One or more report-contributing inputs do not have a current authoritative decision. Generate only a draft until each input is re-established.",
-                    label="Unproven package input",
+                    "A holding has no market price dated on the report date. Update prices, or choose a date that has them.",
+                    label="Holding without a current price",
                     count=coverage.unproven_input_count,
-                    href="/audit",
+                    href="/portfolio",
                 )
             )
         blocking = [b for b in blockers if b.severity == "blocking"]
@@ -1196,19 +1027,17 @@ class PackageAssembler:
     ) -> tuple[PackageSectionContribution[Any], ...]:
         from src.ledger import list_opening_positions
 
-        # An opening of the book names no decision: it follows from the statements, which are inputs already.
+        # An opening that follows from the statement rows is no input of its own: the statements are.
         openings = [
             position
             for position in await list_opening_positions(db, user_id=user_id, as_of=as_of_date)
-            if position.decision is not None or position.state != "authoritative"
+            if not position.from_rows
         ]
         stmts = await self._statement_contributions(
             db, user_id=user_id, start_date=start_date, end_date=end_date, as_of_date=as_of_date
         )
         journals = await list_journal_contributions(db, user_id=user_id, start_date=date.min, end_date=as_of_date)
-        vals = await resolve_manual_valuation_contributions(
-            db, user_id=user_id, as_of=as_of_date, policy=ResolutionPolicy()
-        )
+        vals = await list_manual_valuation_contributions(db, user_id=user_id, as_of=as_of_date)
         return (
             *stmts,
             *(_journal_section_contribution(j, start_date=start_date, end_date=end_date) for j in journals),
@@ -1323,33 +1152,6 @@ class PackageAssembler:
         line = next(line for line in appendix.lines if line.line_id == line_id)
         return getattr(line, anchor.value).details
 
-    async def manifest_entries(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        start_date: date,
-        end_date: date,
-        as_of_date: date,
-        currency: str,
-        base_currency: str | None = None,
-    ) -> list[PersonalReportPackageTraceManifestEntry]:
-        async with shared_current_authority(db, TraceScope.tenant(user_id)):
-            manifest, _ = await self._input_manifest(
-                db,
-                user_id=user_id,
-                contributions=await self._evidence_contributions(
-                    db,
-                    user_id=user_id,
-                    start_date=start_date,
-                    end_date=end_date,
-                    as_of_date=as_of_date,
-                    currency=currency,
-                    base_currency=base_currency or currency,
-                ),
-            )
-        return manifest
-
     async def line_details_page(
         self,
         db: AsyncSession,
@@ -1378,38 +1180,13 @@ class PackageAssembler:
         )
         return None if details is None else _slice_page(details, limit=limit, offset=offset)
 
-    async def manifest_entries_page(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        start_date: date,
-        end_date: date,
-        as_of_date: date,
-        currency: str,
-        limit: int,
-        offset: int,
-        base_currency: str | None = None,
-    ) -> tuple[list[PersonalReportPackageTraceManifestEntry], int]:
-        entries = await self.manifest_entries(
-            db,
-            user_id=user_id,
-            start_date=start_date,
-            end_date=end_date,
-            as_of_date=as_of_date,
-            currency=currency,
-            base_currency=base_currency,
-        )
-        return _slice_page(entries, limit=limit, offset=offset)
-
     async def _selected_market_contributions(
         self, db: AsyncSession, *, user_id: UUID, selections: list[Any]
     ) -> tuple[PackageSectionContribution[Any], ...]:
-        policy = ResolutionPolicy(max_age_days=0)
         return tuple(
             [
                 _valuation_section_contribution(
-                    await resolve_selected_market_valuation_contribution(
+                    await selected_market_valuation_contribution(
                         db,
                         user_id=user_id,
                         selection=MarketValuationSelection(
@@ -1417,63 +1194,10 @@ class PackageAssembler:
                             observation_id=s.observation_id,
                             requested_as_of=s.requested_as_of,
                         ),
-                        policy=policy,
                     )
                 )
                 for s in selections
             ]
-        )
-
-    async def _input_manifest(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: UUID,
-        contributions: tuple[PackageSectionContribution[Any], ...],
-    ) -> tuple[list[PersonalReportPackageTraceManifestEntry], list[str]]:
-        by_decision: dict[UUID, list[PackageSectionContribution[Any]]] = defaultdict(list)
-        unproven: set[str] = set()
-        for contribution in contributions:
-            if not contribution.is_authoritative:
-                unproven.update(contribution.input_refs)
-            elif contribution.decision is not None:
-                by_decision[contribution.decision.decision_id].append(contribution)
-        if not by_decision:
-            return [], sorted(unproven)
-        current_decisions = {
-            did: dict(row._mapping)
-            for did, row in (
-                await current_authoritative_trace_decisions(db, TraceScope.tenant(user_id), by_decision)
-            ).items()
-        }
-        accepted: dict[UUID, set[str]] = defaultdict(set)
-        for did, items in by_decision.items():
-            cur = current_decisions.get(did)
-            for c in items:
-                if c.decision is None or cur is None or not self._decision_coordinates_match(cur, c.decision):
-                    unproven.update(c.input_refs)
-                else:
-                    accepted[did].update(c.input_refs)
-        manifest = [
-            PersonalReportPackageTraceManifestEntry(
-                decision_id=did,
-                input_refs=sorted(accepted[did]),
-                **{k: current_decisions[did][k] for k in _COORD_KEYS},
-            )
-            for did in sorted(accepted, key=str)
-        ]
-        return manifest, sorted(unproven)
-
-    @staticmethod
-    def _decision_coordinates_match(current: dict[str, Any], expected: TraceDecisionRef) -> bool:
-        return (
-            current["decision_id"] == expected.decision_id
-            and current["target_kind"] == expected.target.kind
-            and current["target_id"] == expected.target.id
-            and current["target_version"] == expected.target.version
-            and current["assertion_kind"] == expected.assertion.kind
-            and current["assertion_id"] == expected.assertion.id
-            and current["assertion_version"] == expected.assertion.version
         )
 
 
@@ -1519,7 +1243,7 @@ def package_preview(document: PersonalReportPackageDocument) -> PersonalReportPa
     if document.lifecycle is not PersonalReportPackageDocumentLifecycle.PREVIEW:
         raise ValueError("only a preview document has a preview payload")
     if document.status is not PersonalReportPackageSnapshotStatus.DRAFT:
-        raise ValueError("a preview document has no package decision, so its status is draft")
+        raise ValueError("a preview document is not frozen, so its status is draft")
     s = document.sections
     return PersonalReportPackagePreview(
         schema_version=document.schema_version,
@@ -1564,17 +1288,16 @@ async def current_package_readiness(
     report_end = as_of_date or date.today()
     report_start = report_end - timedelta(days=365)
     resolved_base = require_base_currency(base_currency)
-    async with shared_current_authority(db, TraceScope.tenant(user_id)):
-        coverage_start = (await report_coverage(db, user_id=user_id, as_of=report_end)).start
-        if coverage_start is not None and report_start < coverage_start <= report_end:
-            report_start = coverage_start
-        return await PackageAssembler().evaluate_readiness(
-            db,
-            user_id=user_id,
-            framework_id=await get_effective_reporting_standard(db, user_id=user_id),
-            start_date=report_start,
-            end_date=report_end,
-            as_of_date=report_end,
-            currency=resolved_base,
-            base_currency=resolved_base,
-        )
+    coverage_start = (await report_coverage(db, user_id=user_id, as_of=report_end)).start
+    if coverage_start is not None and report_start < coverage_start <= report_end:
+        report_start = coverage_start
+    return await PackageAssembler().evaluate_readiness(
+        db,
+        user_id=user_id,
+        framework_id=await get_effective_reporting_standard(db, user_id=user_id),
+        start_date=report_start,
+        end_date=report_end,
+        as_of_date=report_end,
+        currency=resolved_base,
+        base_currency=resolved_base,
+    )

@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.audit import (
     STATEMENT_SOURCE_TYPES,
     JournalEntrySourceType,
-    TraceEmitter,
 )
 from src.extraction.base.run_vocabulary import RunKind
 from src.extraction.base.result import StatementExtractionResult
@@ -43,14 +42,12 @@ from src.ledger import (
     get_owned_account_or_none,
     list_active_statement_journal_entry_ids,
     void_journal_entry,
-    void_linked_fx_settlement_entries,
 )
 from src.observability import get_logger
 from src.platform import ValidationFailedError, require_base_currency
 
 logger = get_logger(__name__)
 
-TraceEmitterFactory = Callable[[AsyncSession], TraceEmitter]
 BaseCurrencyResolver = Callable[[AsyncSession, UUID], Awaitable[str]]
 AccountSettler = Callable[[AsyncSession, UUID, UUID | None], Awaitable[None]]
 
@@ -333,13 +330,6 @@ async def _void_entries_of_transactions(
     )
     for entry_id in active_entry_ids:
         await _void_reconciled_entry(db, entry_id, user_id=user_id, base_currency=resolved_base_currency, reason=reason)
-    await void_linked_fx_settlement_entries(
-        db,
-        user_id=user_id,
-        voided_entry_ids=active_entry_ids,
-        reason=reason,
-        base_currency=resolved_base_currency,
-    )
     return len(active_entry_ids)
 
 

@@ -4,9 +4,11 @@ The two files in ``tests/fixtures/frozen_package_v2`` were produced by main at `
 commit with the policy matrix: its package endpoints built the packages from a seeded ledger. Each file
 holds the stored ``report_data`` of the snapshot row and what main answered and exported for it.
 
-- ``trusted_us``: a trusted US-like package with its trace decision.
+- ``trusted_us``: a trusted US-like package.
 - ``blocked_hk``: a blocked HK-like package of a ledger that nobody classified (``_seed_unclassified_ledger``),
   with a policy gap and every kind of evidence anchor that the matrix made.
+- ``trusted_v3_with_traces``: a version 3 package that main at ``acc5f1ce9`` froze, with decisions in its input
+  manifest, its appendix and its cash events: the last build that recorded them.
 """
 
 import csv
@@ -27,9 +29,8 @@ from src.ledger import AccountNature, AccountType, Direction
 from src.portfolio.orm.portfolio import CostBasisMethod, DividendIncome, ManagedPosition, PositionStatus
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
 from src.pricing.orm.market_data import StockPrice
-from src.reporting import ReportType, personal_report_package_decision_ref
+from src.reporting import ReportType
 from src.reporting.orm.snapshot import ReportSnapshot
-from src.schemas.reporting import PersonalReportPackageSnapshotResponse
 from tests.reporting._report_fixtures import (
     post_lines,
     seed_accounts,
@@ -37,7 +38,7 @@ from tests.reporting._report_fixtures import (
 )
 
 FROZEN = Path(__file__).parents[1] / "fixtures" / "frozen_package_v2"
-NAMES = ("trusted_us", "blocked_hk")
+NAMES = ("trusted_us", "blocked_hk", "trusted_v3_with_traces")
 HK_PERIOD = {
     "framework_id": "personal_hkfrs_like",
     "start_date": "2026-03-01",
@@ -84,7 +85,7 @@ async def _store(db: AsyncSession, user_id: UUID, frozen: dict[str, Any], report
 
 
 @pytest.mark.parametrize("name", NAMES)
-async def test_a_stored_version_2_package_still_opens_and_exports(client, db: AsyncSession, test_user, name) -> None:
+async def test_a_stored_package_still_opens_and_exports(client, db: AsyncSession, test_user, name) -> None:
     frozen = _frozen(name)
     snapshot_id = await _store(db, test_user.id, frozen)
     url = f"/reports/package/snapshots/{snapshot_id}"
@@ -103,15 +104,6 @@ async def test_a_stored_version_2_package_still_opens_and_exports(client, db: As
     assert exported["csv"].content.decode("utf-8") == frozen["csv_export"]
     with zipfile.ZipFile(io.BytesIO(exported["zip"].content)) as archive:
         assert {item: archive.read(item).decode("utf-8") for item in archive.namelist()} == frozen["zip_export"]
-
-
-async def test_a_trusted_version_2_package_still_matches_its_trace_decision() -> None:
-    """The digest that the decision recorded is over the stored document, so the schema must keep every field."""
-    frozen = _frozen("trusted_us")
-    document = PersonalReportPackageSnapshotResponse.model_validate(frozen["json_export"]).document
-
-    assert frozen["decision_target_version"]
-    assert personal_report_package_decision_ref(document).target.version == frozen["decision_target_version"]
 
 
 async def test_an_unreadable_snapshot_is_listed_with_its_own_context(client, db: AsyncSession, test_user) -> None:
@@ -257,6 +249,8 @@ async def test_the_same_ledger_is_written_as_version_3_with_the_same_statements(
     was = {blocker["code"]: blocker["count"] for blocker in before["readiness"]["blockers"]}
     # A holding without an asset type was a policy gap. It now has its own blocker, which names it.
     assert blockers.pop("position_asset_type_missing") == was.pop("unsupported_policy_domain") == 1
+    # An entry without a decision is an input like any other now.
+    assert was.pop("unproven_package_input") == 18
     assert blockers == was
     [named] = [b for b in document["readiness"]["blockers"] if b["code"] == "position_asset_type_missing"]
     assert "UNTYPED" in named["reason"] and named["reason"].count("TYPED") == 1, named["reason"]

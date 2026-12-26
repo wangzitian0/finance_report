@@ -45,7 +45,6 @@ async def create_entry(
         entry_date=entry_data.entry_date,
         memo=entry_data.memo,
         lines_data=lines_data,
-        rationale=entry_data.rationale,
         base_currency=base_currency,
     )
     await ctx.db.flush()

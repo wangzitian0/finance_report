@@ -25,7 +25,6 @@ async def _open_new_entry_modal(
     prefix: str,
     *,
     description: str,
-    rationale: str,
     line1_amount: str,
     line2_amount: str,
 ) -> None:
@@ -42,7 +41,6 @@ async def _open_new_entry_modal(
         page.get_by_role("heading", name="New Journal Entry", exact=True)
     ).to_be_visible(timeout=10000)
     await page.locator('input[placeholder="Description"]').fill(description)
-    await page.locator('input[placeholder="Why this entry is correct"]').fill(rationale)
     line1_acc = page.get_by_role("combobox", name="Line 1 account")
     await expect(line1_acc).to_be_visible()
     await line1_acc.select_option(label="Operating Cash")
@@ -61,7 +59,6 @@ async def test_journal_unbalanced_rejection_then_balanced_post(page: Page) -> No
         page,
         "journal_create",
         description=memo_text,
-        rationale="Testing validation gate before posting balanced contribution",
         line1_amount="100.00",
         line2_amount="90.00",
     )
@@ -127,9 +124,6 @@ async def test_journal_post_void_reversal_and_statement_provenance_lineage(
         page.get_by_role("heading", name="New Journal Entry", exact=True)
     ).to_be_visible(timeout=10000)
     await page.locator('input[placeholder="Description"]').fill(memo_text)
-    await page.locator('input[placeholder="Why this entry is correct"]').fill(
-        "Testing post and void reversal"
-    )
     await page.get_by_role("combobox", name="Line 1 account").select_option(
         label="Operating Cash"
     )

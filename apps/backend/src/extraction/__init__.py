@@ -1,4 +1,4 @@
-"""``extraction`` — statement-parsing and evidence-lineage bounded context."""
+"""``extraction`` — statement-parsing bounded context."""
 
 from __future__ import annotations
 
@@ -24,8 +24,6 @@ from src.extraction.base.decoding import JSON_MAX_TOKENS
 from src.extraction.base.disposition import (
     DispositionMode,
     DispositionPolicy,
-    DispositionStatus,
-    EconomicIntent,
 )
 from src.extraction.base.issue_codes import (
     RunDiagnosticsSnapshot,
@@ -93,14 +91,6 @@ from src.extraction.data import (
     StatementCoverageRow,
     get_account_statement_coverage,
 )
-from src.extraction.data.relational_lineage import (
-    DEFAULT_MAX_DEPTH,
-    EvidenceLineageBlocker,
-    EvidenceLineageBundle,
-    EvidenceLineageQueryError,
-    EvidenceTraversalStep,
-    RelationalLineageNode,
-)
 from src.extraction.extension._coerce import scan_balanced_json_candidates
 from src.extraction.base.ai_settings import evaluate_look_budget
 from src.extraction.extension.ai_settings import (
@@ -128,10 +118,6 @@ from src.extraction.extension.disposition_policy import (
     current_statement_disposition_policy_snapshot,
     statement_disposition_policy_for_user,
 )
-from src.extraction.extension.disposition_trace import (
-    reviewed_intents_by_anchor,
-)
-from src.extraction.extension.extraction_trace import extraction_trace_policy_registry
 from src.extraction.extension.prompts.csv_mapping import build_csv_mapping_prompt
 from src.extraction.extension.prompts.hints import hints_block
 from src.extraction.extension.prompts.statement import SYSTEM_PROMPT, get_parsing_prompt, hints_apply_to_file_type
@@ -158,18 +144,19 @@ from src.extraction.extension.source_document_links import (
 )
 from src.extraction.extension.source_lifecycle import release_file_of_removed_statements, retire_statement
 from src.extraction.extension.source_rows import (
+    EntrySource,
     PrintedBalance,
     StatementFile,
     StatementRow,
     is_reading_statements,
     list_source_rows,
+    read_entry_sources,
     read_statement_files,
     read_statement_rows,
 )
 from src.extraction.extension.statement_classification_run import execute_classify_run, judge_new_payers
 from src.extraction.extension.statement_contribution import (
     list_statement_contributions,
-    load_evidence_lineage,
 )
 from src.extraction.extension.statement_parsing import (
     StatementIngestionUseCase,
@@ -246,6 +233,8 @@ from src.extraction.extension.uploaded_document_reads import (
 )
 
 __all__ = [
+    "EntrySource",
+    "read_entry_sources",
     "create_statement_account",
     "list_open_files",
     "lock_user_statements",
@@ -263,22 +252,15 @@ __all__ = [
     "AtomicTransactionView",
     "BankStatementStatus",
     "BrokeragePositionSnapshot",
-    "DEFAULT_MAX_DEPTH",
     "DEFAULT_STALE_AFTER_DAYS",
     "DeduplicationService",
     "DispositionMode",
     "DispositionPolicy",
-    "DispositionStatus",
     "DocumentSource",
     "DocumentStatus",
     "DocumentType",
-    "EvidenceLineageBlocker",
-    "EvidenceLineageBundle",
-    "EvidenceLineageQueryError",
-    "EvidenceTraversalStep",
     "ExtractionError",
     "ExtractionService",
-    "EconomicIntent",
     "ExtractionMethod",
     "ExtractedPositionFact",
     "ExtractedTransactionRow",
@@ -296,7 +278,6 @@ __all__ = [
     "is_reading_statements",
     "list_source_rows",
     "read_statement_rows",
-    "RelationalLineageNode",
     "RetryableStatementIngestionError",
     "RetireStatementCommand",
     "ResolvedStatementContribution",
@@ -361,7 +342,6 @@ __all__ = [
     "evaluate_look_budget",
     "hints_block",
     "resolve_statement_base_currency",
-    "reviewed_intents_by_anchor",
     "statement_disposition_policy_for_user",
     "build_csv_mapping_prompt",
     "build_statement_ingestion_use_case",
@@ -372,7 +352,6 @@ __all__ = [
     "analyze_tenant_tables",
     "execute_classify_run",
     "extraction_artifact_dependency_digest",
-    "extraction_trace_policy_registry",
     "fail_run",
     "finish_run",
     "get_account_statement_coverage",
@@ -409,7 +388,6 @@ __all__ = [
     "splice_targeted_page_rows",
     "reap_stale_runs",
     "list_statement_contributions",
-    "load_evidence_lineage",
     "list_atomic_position_asset_brokers_for_user",
     "release_file_of_removed_statements",
     "retire_statement",

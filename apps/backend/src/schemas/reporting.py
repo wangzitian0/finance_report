@@ -1,9 +1,9 @@
 """Pydantic transport schemas for financial reporting endpoints."""
 
-from datetime import date
+from datetime import date, date as date_type
 from decimal import Decimal
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -65,6 +65,18 @@ NonNegInt = Annotated[int, Field(ge=0)]
 PosInt = Annotated[int, Field(ge=1)]
 
 
+class AccountLineageSource(BaseModel):
+    """The file that a line is from, and its row. A line of a printed balance has no row."""
+
+    statement_id: UUID
+    filename: str | None
+    date: date_type | None
+    direction: Literal["IN", "OUT"] | None
+    amount: Decimal | None
+    currency: str | None
+    text: str | None
+
+
 class AccountLineageLine(BaseModel):
     journal_line_id: UUID
     journal_entry_id: UUID
@@ -74,6 +86,8 @@ class AccountLineageLine(BaseModel):
     original_amount: Decimal
     original_currency: CurrencyStr
     amount: Decimal
+    # None: the entry is not of a file, such as one that a person typed.
+    source: AccountLineageSource | None
 
 
 class AccountLineageResponse(BaseModel):
@@ -196,13 +210,6 @@ class PersonalReportPackageLineDetailsPage(BaseModel):
     details: list[dict[str, str | Decimal | None]] = default_list()
 
 
-class PersonalReportPackageManifestEntriesPage(BaseModel):
-    total: NonNegInt
-    limit: PosInt
-    offset: NonNegInt
-    entries: list[PersonalReportPackageTraceManifestEntry] = default_list()
-
-
 __all__ = [
     "AccountLineageLine",
     "AccountLineageResponse",
@@ -238,7 +245,6 @@ __all__ = [
     "PersonalReportPackageGenerateRequest",
     "PersonalReportPackageInputCoverage",
     "PersonalReportPackageLineDetailsPage",
-    "PersonalReportPackageManifestEntriesPage",
     "PersonalReportPackageNote",
     "PersonalReportPackageNotesResponse",
     "PersonalReportPackagePreview",

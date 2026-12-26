@@ -11,8 +11,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from src.audit import TraceResult, canonical_json_digest
-from src.audit.orm import TraceRecordRow
 from src.database import create_session_maker_from_db
 from src.extraction import (
     ActiveRunExists,
@@ -40,7 +38,6 @@ from tests.extraction._statement_run_helpers import (
     make_run_statement,
     run_claim_race,
     run_create_race,
-    run_traces,
     verify_reaper_threshold_case,
     verify_run_logging_digest,
     verify_run_transitions_guard,
@@ -110,12 +107,10 @@ async def test_extraction_2994_2_3_41_claim_race_and_finish_after_reaper(db, tes
             [o for o in outcomes if isinstance(o, StaleRun)],
         )
         stored = await get_run(db, run.id)
-        assert (
-            len(winners) == len(losers) == 1
-            and (winners[0].state, stored.state, stored.started_at)
-            == (RunState.RUNNING, RunState.RUNNING, winners[0].started_at)
-            and sum(1 for row in await run_traces(db, statement.id, run.id) if row.assertion_id == "extract.running")
-            == 1
+        assert len(winners) == len(losers) == 1 and (winners[0].state, stored.state, stored.started_at) == (
+            RunState.RUNNING,
+            RunState.RUNNING,
+            winners[0].started_at,
         )
 
     assert (
@@ -129,28 +124,14 @@ async def test_extraction_2994_2_3_41_claim_race_and_finish_after_reaper(db, tes
     result = await make_result_record(db, stmt2)
     with pytest.raises(StaleRun):
         await finish_run(db, run2.id, extraction_result_id=result.id, result_summary={"rows": 3})
-    stored2, records = await get_run(db, run2.id), await run_traces(db, stmt2.id, run2.id)
+    stored2 = await get_run(db, run2.id)
     assert (
         stored2.state,
         stored2.error_code,
         stored2.finished_at,
         stored2.extraction_result_id,
         stored2.result_summary,
-        [r.assertion_id for r in records],
-        records[-1].result,
-        records[-1].reason_code,
-        records[-1].occurred_at,
-    ) == (
-        RunState.FAILED,
-        "heartbeat_lost",
-        reaped_at,
-        None,
-        None,
-        ["extract.requested", "extract.running", "extract.failed"],
-        TraceResult.FAIL,
-        "run_failed.heartbeat_lost",
-        reaped_at,
-    )
+    ) == (RunState.FAILED, "heartbeat_lost", reaped_at, None, None)
 
 
 @pytest.mark.parametrize("actor", list(RunActorKind), ids=lambda actor: actor.value)
@@ -167,16 +148,9 @@ async def test_extraction_2994_5_user_ai_and_system_actors_give_the_same_transit
     states.append((await finish_run(db, run.id, extraction_result_id=result.id)).state)
     await db.commit()
     assert states == [RunState.REQUESTED, RunState.RUNNING, RunState.SUCCEEDED] and run.actor_kind is actor
-    assert [
-        (r.assertion_kind, r.assertion_id, r.result, r.reason_code) for r in await run_traces(db, statement.id, run.id)
-    ] == [
-        ("statement_run_transition", "extract.requested", TraceResult.PASS, f"run_requested.{actor.value}.rerun"),
-        ("statement_run_transition", "extract.running", TraceResult.PASS, "run_running"),
-        ("statement_run_transition", "extract.succeeded", TraceResult.PASS, "run_succeeded"),
-    ]
 
 
-async def test_extraction_2994_6_7_hints_row_isolation_and_requested_trace_record(db, test_user):
+async def test_extraction_2994_6_7_hints_and_row_isolation(db, test_user):
     statement = await make_run_statement(db, test_user)
     result = await make_result_record(db, statement)
     for extra in ({}, {"actor_kind": RunActorKind.USER, "trigger": RunTrigger.RERUN, "hints": HINTS}):
@@ -199,75 +173,6 @@ async def test_extraction_2994_6_7_hints_row_isolation_and_requested_trace_recor
         {"keywords": [], "note": None},
         HINTS.model_dump(mode="json"),
     )
-    assert all([len(await run_traces(db, statement.id, r.id)) == 3 for r in rows])
-
-    s2 = await make_run_statement(db, test_user, created_at=datetime.now(UTC) - timedelta(days=2))
-    parent = await create_test_run(db, s2)
-    await fail_run(db, parent.id, error_code="provider_timeout", error_message="The model call timed out.")
-    await db.commit()
-    before = datetime.now(UTC)
-    run2 = await create_test_run(
-        db,
-        s2,
-        actor_kind=RunActorKind.USER,
-        trigger=RunTrigger.RERUN,
-        hints=HINTS,
-        model="provider/model-x",
-        prompt_template_version="2",
-        prompt_digest=PROMPT_DIGEST,
-        parent_run_id=parent.id,
-    )
-    after = datetime.now(UTC)
-    (record,) = await run_traces(db, s2.id, run2.id)
-    expected_digest = canonical_json_digest(
-        {
-            "kind": "extract",
-            "actor_kind": "user",
-            "trigger": "rerun",
-            "seq": 2,
-            "hints": {"keywords": ["DBS", "savings"], "note": "Interest lines are credits.\nThe year is 2026."},
-            "model": "provider/model-x",
-            "prompt_template_version": "2",
-            "prompt_digest": PROMPT_DIGEST,
-            "parent_run_id": str(parent.id),
-        }
-    )
-    assert (
-        run2.hints,
-        record.execution_id,
-        record.scope_id,
-        record.target_kind,
-        record.target_id,
-        record.assertion_id,
-        record.reason_code,
-        record.evidence_manifest_digest,
-        record.occurred_at,
-    ) == (
-        HINTS.model_dump(mode="json"),
-        f"statement:{s2.id}:run:{run2.id}",
-        str(test_user.id),
-        "statement_run",
-        str(run2.id),
-        "extract.requested",
-        "run_requested.user.rerun",
-        expected_digest,
-        run2.requested_at,
-    )
-    assert (
-        before <= record.occurred_at <= after
-        and record.occurred_at - s2.created_at > timedelta(days=1)
-        and all(
-            "Interest lines" not in str(getattr(record, c.key)) and "savings" not in str(getattr(record, c.key))
-            for c in TraceRecordRow.__table__.columns
-        )
-    )
-    other = await make_run_statement(db, test_user)
-    (other_rec,) = await run_traces(
-        db,
-        other.id,
-        (await create_test_run(db, other, actor_kind=RunActorKind.AI, trigger=RunTrigger.RERUN, hints=HINTS)).id,
-    )
-    assert other_rec.evidence_manifest_digest != record.evidence_manifest_digest
 
 
 @pytest.mark.no_db
@@ -430,7 +335,7 @@ def test_issue_codes_contract_and_redacted_diagnostics_snapshot() -> None:
 
 
 async def test_statement_run_record_exposes_persisted_diagnostics(db, test_user) -> None:
-    """StatementRunRecord reads redacted result_summary['diagnostics'] without leaking PII into TraceRecord."""
+    """StatementRunRecord reads redacted result_summary['diagnostics'] without PII."""
     from src.extraction import list_runs
     from src.extraction.base.issue_codes import RunFailureCode, StatementIssueCode, build_redacted_diagnostics
 
@@ -508,7 +413,6 @@ async def test_non_split_parse_documents_runs_without_db_session(db, db_engine, 
     """Non-split parse_documents fallback runs with db=None and no checked-out DB connection."""
     from datetime import date
     from decimal import Decimal
-    from types import SimpleNamespace
 
     from src.composition import compose_statement_posting_dependencies
     from src.extraction import (
@@ -575,7 +479,6 @@ async def test_non_split_parse_documents_runs_without_db_session(db, db_engine, 
         extraction_service_factory=NonSplitService,
         posting_dependencies=compose_statement_posting_dependencies(),
         brokerage_router=no_router,
-        trace_emitter_factory=lambda _db: SimpleNamespace(emit_after_earlier=lambda _build: asyncio.sleep(0)),
         clock=lambda: 0.0,
         sleep=lambda _d: asyncio.sleep(0),
     )

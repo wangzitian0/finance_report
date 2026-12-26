@@ -27,7 +27,6 @@ from __future__ import annotations
 # whole side effect (#1675 — the fact family, statement envelope, and every
 # other domain's ORM all moved out of the former src/models/).
 import src.advisor
-import src.audit
 import src.book
 import src.counter
 import src.extraction
@@ -42,7 +41,6 @@ import src.workflow
 
 for _pkg in (
     src.platform,
-    src.audit,
     src.identity,
     src.counter,
     src.ledger,

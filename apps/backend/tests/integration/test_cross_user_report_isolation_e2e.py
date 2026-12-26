@@ -21,7 +21,7 @@ from src.reporting import (
     generate_income_statement,
 )
 from tests.factories import AccountFactory, UserFactory
-from tests.ledger._ledger_helpers import create_anchored_test_journal_entry as create_journal_entry
+from tests.ledger._ledger_helpers import create_test_journal_entry as create_journal_entry
 
 
 async def _seed_user(db: AsyncSession, uid, prefix: str, cap: str, sal: str) -> None:

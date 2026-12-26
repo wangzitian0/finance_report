@@ -11,7 +11,6 @@ from uuid import UUID
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.audit import SqlTraceRecordRepository, TraceDecisionPolicyRegistry, TraceEmitter
 from src.book import ask_payers, files_to_look_at, lock_book, rebuild, settle_accounts
 from src.database import async_session_maker, create_session_maker_from_db
 from src.extraction import (
@@ -19,7 +18,6 @@ from src.extraction import (
     StatementIngestionUseCase,
     StatementPostingDependencies,
     build_statement_ingestion_use_case,
-    extraction_trace_policy_registry,
     snapshot_currencies,
     submit_classify_run as _ext_submit_classify_run,
     submit_parse_pipeline as _ext_submit_parse_pipeline,
@@ -29,7 +27,6 @@ from src.ledger import (
     JournalEntryLike,
     account_service,
     initialize_opening_positions,
-    ledger_trace_policy_registry,
     used_currencies,
 )
 from src.portfolio import (
@@ -40,11 +37,6 @@ from src.portfolio import (
 )
 from src.pricing import MarketDataScopes, get_exchange_rate
 from src.runtime import StorageService
-
-
-def compose_financial_trace_emitter(db: AsyncSession) -> TraceEmitter:
-    policies = (*extraction_trace_policy_registry().policies, *ledger_trace_policy_registry().policies)
-    return TraceEmitter(SqlTraceRecordRepository(db, TraceDecisionPolicyRegistry(policies)))
 
 
 async def prefetch_guided_opening_balance_fx(
@@ -102,7 +94,6 @@ async def post_guided_opening_balances(
         balances=balances,
         currency=currency,
         fx_rates=resolved_fx_rates,
-        trace_emitter=compose_financial_trace_emitter(db),
         base_currency=resolved_base,
         memo=memo,
     )
@@ -139,7 +130,6 @@ def compose_statement_ingestion_use_case(
         session_maker=session_maker,
         content_loader=_load_content,
         posting_dependencies=compose_statement_posting_dependencies(),
-        trace_emitter_factory=compose_financial_trace_emitter,
     )
 
 

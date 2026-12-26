@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from src.audit import JournalEntrySourceType
 from src.audit.money import Currency, Money
 from src.ledger.base.nature import AccountNature
-from src.ledger.base.vocabulary import AccountType, Direction, JournalEntryAuthorityState, JournalEntryStatus
+from src.ledger.base.vocabulary import AccountType, Direction, JournalEntryStatus
 
 
 class AccountLike(Protocol):
@@ -114,8 +114,6 @@ class JournalEntryView:
     status: JournalEntryStatus
     base_currency: str | None = None
     lines: tuple[JournalLineView, ...] = ()
-    decision_authority_state: JournalEntryAuthorityState = JournalEntryAuthorityState.LEGACY_UNPROVEN
-    decision_anchor_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -219,8 +217,6 @@ class CashEventRowView:
     memo: str
     source_type: JournalEntrySourceType
     source_id: UUID | None
-    decision_anchor_id: UUID | None
-    decision_authority_state: JournalEntryAuthorityState
 
 
 __all__ = [

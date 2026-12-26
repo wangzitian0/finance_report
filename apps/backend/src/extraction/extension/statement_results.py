@@ -31,7 +31,6 @@ async def _insert_or_load_result_record(
     *,
     statement: StatementSummary,
     result: StatementExtractionResult,
-    source_trace_record_id: UUID,
     run_id: UUID | None = None,
 ) -> StatementExtractionResultRecord:
     payload = result.to_payload()
@@ -49,7 +48,6 @@ async def _insert_or_load_result_record(
         caliber=result.caliber,
         run_id=run_id,
         page_numbers=list(result.page_numbers),
-        source_trace_record_id=source_trace_record_id,
         created_at=datetime.now(UTC),
     )
     try:
@@ -80,7 +78,6 @@ async def persist_caliber_observation_result(
     *,
     statement: StatementSummary,
     result: StatementExtractionResult,
-    source_trace_record_id: UUID,
     run_id: UUID | None = None,
 ) -> StatementExtractionResultRecord:
     """Persist an immutable non-reconciled caliber observation without mutating statement.current_extraction_result_id."""
@@ -88,7 +85,6 @@ async def persist_caliber_observation_result(
         db,
         statement=statement,
         result=result,
-        source_trace_record_id=source_trace_record_id,
         run_id=run_id,
     )
 
@@ -98,14 +94,12 @@ async def persist_statement_extraction_result(
     *,
     statement: StatementSummary,
     result: StatementExtractionResult,
-    source_trace_record_id: UUID,
     run_id: UUID | None = None,
 ) -> StatementExtractionResultRecord:
     source_record = await _insert_or_load_result_record(
         db,
         statement=statement,
         result=result,
-        source_trace_record_id=source_trace_record_id,
         run_id=run_id,
     )
 

@@ -19,7 +19,7 @@ export const OP = {
   COV: "list_statement_coverage_statements_coverage_get",
   VAL_LIST: "list_manual_valuations_pricing_manual_valuations_get", VAL_POST: "create_manual_valuation_pricing_manual_valuations_post",
   SET_GET: "get_current_user_settings_users_me_settings_get",
-  SET_PATCH: "patch_current_user_settings_users_me_settings_patch", LIN: "get_evidence_lineage_statements_evidence_lineage_get",
+  SET_PATCH: "patch_current_user_settings_users_me_settings_patch",
   BS: "balance_sheet_reports_balance_sheet_get", IS: "income_statement_reports_income_statement_get", CF: "cash_flow_reports_cash_flow_get",
   PORT_SUM: "get_portfolio_summary_portfolio_summary_get", PORT_HOLD: "get_holdings_portfolio_holdings_get",
 } as const;

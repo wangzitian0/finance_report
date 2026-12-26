@@ -107,7 +107,7 @@ async def _upload_gxs_pdf(page: Page, tmp_path: Path, name: str) -> tuple[str, P
 async def test_balance_sheet_amount_leads_by_clicks_to_the_pdf_it_came_from(
     authenticated_page_unique: Page, tmp_path: Path, record_property
 ) -> None:
-    """Balance sheet amount -> its transactions -> source lineage -> the statement page -> the uploaded PDF."""
+    """Balance sheet amount -> its transactions -> the statement page -> the uploaded PDF."""
     page = authenticated_page_unique
     await assert_pinned_via_page(page, record_property)
     statement_id, pdf = await _upload_gxs_pdf(page, tmp_path, "gxs-provenance.pdf")
@@ -131,13 +131,9 @@ async def test_balance_sheet_amount_leads_by_clicks_to_the_pdf_it_came_from(
     ).click()
     contributing = page.get_by_role("list", name="Contributing transactions")
     await (
-        contributing.get_by_role("button")
+        contributing.get_by_role("listitem")
         .filter(has_text="PayNow from ALVIN GOH")
-        .click()
-    )
-    await (
-        page.get_by_role("list", name="Lineage path")
-        .get_by_role("link", name=f"{pdf.name} ↗")
+        .first.get_by_role("link", name=f"{pdf.name} ↗")
         .click()
     )
 

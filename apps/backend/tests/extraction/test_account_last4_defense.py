@@ -334,7 +334,6 @@ async def test_deterministic_bug_fails_fast_without_retries(db, test_user, monke
         extraction_service_factory=BrokenService,
         posting_dependencies=compose_statement_posting_dependencies(),
         brokerage_router=noop_brokerage,
-        trace_emitter_factory=lambda _s: None,
         clock=lambda: 0.0,
         sleep=fake_sleep,
     )

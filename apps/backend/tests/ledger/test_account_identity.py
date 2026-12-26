@@ -14,12 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.book import settle_accounts
 from src.extraction import create_statement_account
 from src.extraction.extension.custody_binding import resolve_bank_custody_account
+from src.audit import JournalEntrySourceType
 from src.ledger import (
     AccountType,
     Direction,
-    create_transfer_in_entry,
-    create_transfer_out_entry,
-    settle_fx_transfer_pair,
+    account_service,
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalLine
@@ -29,6 +28,7 @@ from src.reporting import generate_annualized_income_schedule
 from tests._support.portfolio_fixtures import _make_atomic_position, _make_managed_position
 from tests.api._statement_router_fixtures import add_statement, add_txn
 from tests.db_lock_probe import backend_pid, backend_waits_for_a_lock
+from tests.reporting._report_fixtures import post_lines
 
 pytestmark = pytest.mark.asyncio
 
@@ -59,17 +59,18 @@ async def _credits(db: AsyncSession, account_id) -> list[Decimal]:
 
 
 async def _book_fx_gain(db: AsyncSession, user_id) -> None:
-    """A transfer pair that arrives with 7.00 more in the base currency than it left with."""
-    source = await _account(db, user_id, "Source Bank")
+    """A transfer between own accounts that arrives with 7.00 more in the base currency than it left with."""
     destination = await _account(db, user_id, "Destination Bank")
-    out_entry = await create_transfer_out_entry(
-        db, user_id, source.id, Decimal("100.00"), DAY, "out", currency="SGD", base_currency="SGD"
+    gain = await account_service.get_or_create_fx_gain_loss_account(
+        db, user_id=user_id, base_currency="SGD", is_gain=True
     )
-    in_entry = await create_transfer_in_entry(
-        db, user_id, destination.id, Decimal("107.00"), DAY, "in", currency="SGD", base_currency="SGD"
-    )
-    assert await settle_fx_transfer_pair(
-        db, user_id=user_id, out_entry_id=out_entry.id, in_entry_id=in_entry.id, base_currency="SGD"
+    await post_lines(
+        db,
+        user_id,
+        DAY,
+        "Gain on a conversion",
+        [(destination, Direction.DEBIT, "7.00", "SGD"), (gain, Direction.CREDIT, "7.00", "SGD")],
+        source_type=JournalEntrySourceType.SYSTEM,
     )
 
 

@@ -21,29 +21,8 @@ from decimal import Decimal
 from enum import Enum, IntEnum, StrEnum
 from uuid import UUID, uuid4
 
-from src.audit import canonical_json_digest
 from src.pricing.base.errors import InvalidObservationError
 from src.pricing.base.subject import PriceableSubject
-
-
-def pricing_valuation_lineage_id(
-    *,
-    subject: PriceableSubject,
-    source: str,
-    as_of: date,
-) -> str:
-    """Stable identity for one corrigible user-owned valuation fact.
-
-    This is an identity key only. It is deliberately not a trust conclusion:
-    the matching TraceRecord decision is required separately.
-    """
-    payload = {
-        "as_of": as_of.isoformat(),
-        "source": source,
-        "subject_key": subject.key,
-        "subject_kind": subject.kind.value,
-    }
-    return f"manual-valuation:{canonical_json_digest(payload)}"
 
 
 class ObservationSource(StrEnum):
@@ -86,11 +65,6 @@ class PriceObservation:
     authority: Authority
     currency: str | None = None
     id: UUID = field(default_factory=uuid4)
-    # Stable identity of a corrigible observation lineage. It is populated by
-    # pricing's storage adapter and lets the decision layer supersede a prior
-    # version without treating a row id, source label, or latest timestamp as
-    # authority.
-    lineage_id: str | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.value, bool) or not isinstance(self.value, Decimal):

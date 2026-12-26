@@ -1,8 +1,8 @@
-"""``ledger.extension`` — impure edges: anchored commands + private SQL persistence.
+"""``ledger.extension`` — impure edges: commands + private SQL persistence.
 
 Depends on ``src.database``-backed ORM models and an ``AsyncSession``. This is
 where the package reaches I/O and persistence. ``post_entry`` is the typed posting
-verb; all new financial facts enter through the decision-anchored command boundary.
+verb.
 """
 
 from __future__ import annotations
@@ -13,21 +13,7 @@ from src.ledger.extension.accounting import (
     get_opening_balance_readiness,
     initialize_opening_positions,
 )
-from src.ledger.extension.anchored_posting import (
-    AnchoredJournalCommand,
-    BalancedPostingCommand,
-    JournalCommandLine,
-    SystemJournalCommandSpec,
-    current_anchored_journal_entries,
-    ledger_trace_policy_registry,
-    submit_anchored_journal_entries,
-    submit_anchored_journal_entry,
-    submit_balanced_posting_command,
-    submit_manual_journal_entry,
-    submit_system_journal_entries,
-    submit_system_journal_entry,
-    validate_manual_journal_entry_for_post,
-)
+from src.ledger.extension.posting import submit_manual_journal_entry, submit_system_journal_entry
 from src.ledger.extension.contribution import list_journal_contributions
 from src.ledger.extension.currencies import used_currencies
 from src.ledger.extension.fx_revaluation import RevaluationError, calculate_unrealized_fx_gains
@@ -70,30 +56,7 @@ from src.ledger.extension.read_ports import (
     owned_account_ids_subquery,
 )
 from src.ledger.base.vocabulary import NAMED_BY_TAG, TO_CONFIRM_TAG
-from src.ledger.extension.processing import (
-    DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
-    FX_TRANSFER_SETTLEMENT_EVENT_TYPE,
-    TRANSFER_OPENING_EVENT_TYPE,
-    TRANSFER_SETTLEMENT_EVENT_TYPE,
-    TransferEntryRequest,
-    create_transfer_entries_batch,
-    create_transfer_in_entry,
-    create_transfer_out_entry,
-    find_processing_account,
-    find_transfer_pairs,
-    get_or_create_processing_account,
-    get_processing_balance,
-    get_unpaired_transfers,
-    list_processing_transfer_legs,
-    list_processing_transfer_legs_page,
-    settle_fx_transfer_pair,
-    void_linked_fx_settlement_entries,
-)
-from src.ledger.extension.transfer_settlement import (
-    LegEvidence,
-    RepeatedRows,
-    settle_open_transfers,
-)
+from src.ledger.extension.processing import get_or_create_processing_account
 from src.ledger.extension.reporting_reads import (
     aggregate_account_balances_sql,
     aggregate_category_breakdown_buckets,
@@ -109,7 +72,6 @@ from src.ledger.extension.reporting_reads import (
     list_account_source_types,
     list_active_ledger_lines_with_accounts,
     list_active_ledger_lines_with_accounts_and_entries,
-    list_anchored_pnl_lines_with_accounts,
     list_cash_eligible_asset_account_ids,
     list_cash_event_rows,
     list_foreign_currency_translation_lines,
@@ -155,7 +117,6 @@ __all__ = [
     "list_account_source_types",
     "list_active_ledger_lines_with_accounts",
     "list_active_ledger_lines_with_accounts_and_entries",
-    "list_anchored_pnl_lines_with_accounts",
     "list_cash_eligible_asset_account_ids",
     "list_cash_event_rows",
     "list_foreign_currency_translation_lines",
@@ -164,12 +125,6 @@ __all__ = [
     "list_unclassified_accounts_with_activity",
     "list_user_accounts",
     "AccountNotFoundError",
-    "AnchoredJournalCommand",
-    "BalancedPostingCommand",
-    "JournalCommandLine",
-    "SystemJournalCommandSpec",
-    "current_anchored_journal_entries",
-    "ledger_trace_policy_registry",
     "list_journal_contributions",
     "list_journal_entries_page",
     "list_reversal_entry_ids",
@@ -179,11 +134,6 @@ __all__ = [
     "active_asset_account_ids_subquery",
     "calculate_unrealized_fx_gains",
     "cash_custody_account_ids_subquery",
-    "create_transfer_entries_batch",
-    "create_transfer_in_entry",
-    "create_transfer_out_entry",
-    "find_processing_account",
-    "find_transfer_pairs",
     "get_account_by_id",
     "get_journal_entry_by_id",
     "get_journal_line_and_entry_by_line_id",
@@ -191,8 +141,6 @@ __all__ = [
     "get_or_create_processing_account",
     "get_owned_account_or_none",
     "get_owned_journal_entry_view",
-    "get_processing_balance",
-    "get_unpaired_transfers",
     "has_posted_entries_for_source_ids_query",
     "latest_income_expense_entry_date_before",
     "list_account_names_by_ids",
@@ -210,29 +158,12 @@ __all__ = [
     "list_journal_entries_by_source_id",
     "rows_to_confirm",
     "list_non_void_source_ids",
-    "list_processing_transfer_legs",
-    "list_processing_transfer_legs_page",
     "owned_account_ids_subquery",
-    "DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE",
-    "FX_TRANSFER_SETTLEMENT_EVENT_TYPE",
     "NAMED_BY_TAG",
     "TO_CONFIRM_TAG",
-    "TRANSFER_OPENING_EVENT_TYPE",
-    "TRANSFER_SETTLEMENT_EVENT_TYPE",
     "post_entry",
-    "settle_fx_transfer_pair",
-    "LegEvidence",
-    "RepeatedRows",
-    "settle_open_transfers",
-    "void_linked_fx_settlement_entries",
-    "TransferEntryRequest",
-    "submit_anchored_journal_entries",
-    "submit_anchored_journal_entry",
-    "submit_balanced_posting_command",
     "submit_manual_journal_entry",
-    "submit_system_journal_entries",
     "submit_system_journal_entry",
-    "validate_manual_journal_entry_for_post",
     "post_journal_entry",
     "initialize_opening_positions",
     "used_currencies",

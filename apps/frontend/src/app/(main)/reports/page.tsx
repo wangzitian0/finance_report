@@ -154,11 +154,10 @@ function ReportsReadinessCockpit({
         </div>
       </div>
 
-      <dl className="mt-5 grid gap-3 text-sm md:grid-cols-4">
+      <dl className="mt-5 grid gap-3 text-sm md:grid-cols-3">
         {([
           ["Readiness", readiness.label],
           ["Blockers", countLabel(readiness.blocking_count, "blocker")],
-          ["Confirmed items", countLabel(coverage?.manifest_decision_count ?? 0, "decision")],
           ["Unconfirmed items", countLabel(unprovenInputCount, "unconfirmed item")],
         ] as const).map(([dt, dd]) => (
           <div key={dt}><dt className="text-xs text-muted">{dt}</dt><dd className="mt-1 font-semibold">{dd}</dd></div>

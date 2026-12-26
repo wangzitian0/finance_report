@@ -2,13 +2,13 @@
 
 `common/pricing/` owns `PriceObservation` / `PriceableSubject` / `resolve(subject, as_of, policy)` (`apps/backend/src/pricing/`, `status="active"`, `tier="CODE-ONLY"`). Overrides are append-only (Axiom A), and bitemporal (`as_of != observed_at`).
 
-## Decision-backed valuation contributions
+## Valuations in a report package
 
-`resolve_valuation_contribution()` and `resolve_manual_valuation_contributions()` return typed DTOs carrying audit `TraceDecisionRef` coordinates (`ManualValuationAttestationPolicy` / `ResolvedMarketValuationPolicy`). Unproven or stale observations remain `unproven` (draft only). Investment schedules pass `MarketValuationSelection` identities for re-verification before freezing a package.
+`list_manual_valuation_contributions()` gives the latest typed value of each thing (kind and name) up to the report date. A price that the investment schedule shows counts when it is a price of the report date (`selected_market_valuation_contribution()`); otherwise the holding has no price and the package says so.
 
 ## <a id="manual-valuation-snapshots"></a>Manual valuation snapshots (pre-#1610-cutover shipped model)
 
-`ManualValuationSnapshot` (`manual_valuation_snapshots`, `apps/backend/src/pricing/orm/manual_valuation.py`) records positive `Decimal` manual assets/liabilities (`property_value`, `rsu`, `other_liability`, etc.) with `liquidity_class`, `provenance="manual"`, optional `evidence_sha256` appraisal digest (`GuidedEvidenceForm.tsx` -> `[evidence_sha256:<hex>]`), and `ManualValuationBasis` (`market_appraisal`, `employer_grant_document`, `bank_statement`, `broker_statement`, `government_statement`, `insurer_statement`, `self_estimate`). Guided updates via `record_manual_valuation()` version by `(component_type, source, as_of_date)`, optionally book valuation deltas to `target_account_id` via `ledger.BalancedPostingCommand` (excluded from `build_manual_valuation_lines` to prevent double-counting), and raise `missing_valuation_basis` when a basis is missing. `split_net_worth_scope()` (`extension/valuation.py`) separates liquid vs excluded restricted/illiquid assets and linked liabilities via language-neutral Unicode discriminating-token matching (`_identifier_tokens`).
+`ManualValuationSnapshot` (`manual_valuation_snapshots`, `apps/backend/src/pricing/orm/manual_valuation.py`) records positive `Decimal` manual assets/liabilities (`property_value`, `rsu`, `other_liability`, etc.) with `liquidity_class`, `provenance="manual"`, optional `evidence_sha256` appraisal digest (`GuidedEvidenceForm.tsx` -> `[evidence_sha256:<hex>]`), and `ManualValuationBasis` (`market_appraisal`, `employer_grant_document`, `bank_statement`, `broker_statement`, `government_statement`, `insurer_statement`, `self_estimate`). Guided updates via `record_manual_valuation()` version by `(component_type, source, as_of_date)`, optionally book valuation deltas to `target_account_id` via `ledger.submit_system_journal_entry` (excluded from `build_manual_valuation_lines` to prevent double-counting), and raise `missing_valuation_basis` when a basis is missing. `split_net_worth_scope()` (`extension/valuation.py`) separates liquid vs excluded restricted/illiquid assets and linked liabilities via language-neutral Unicode discriminating-token matching (`_identifier_tokens`).
 
 ## Market data (pre-#1610-cutover shipped model)
 

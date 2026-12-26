@@ -1,4 +1,4 @@
-"""Resolve posted journal facts through their current DecisionAnchor."""
+"""The posted entries that a report package lists as its inputs."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import TraceDecisionRef, TraceScope, VersionedTraceRef, current_authoritative_trace_decisions
 from src.ledger.base.contribution import JournalLineContribution, ResolvedJournalContribution
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import (
@@ -26,17 +25,12 @@ async def list_journal_contributions(
     start_date: date,
     end_date: date,
 ) -> tuple[ResolvedJournalContribution, ...]:
-    """Publish only ledger-owned facts with explicit current-authority state.
-
-    The query reads the columns of the contribution, not ORM entities. The current-authority
-    read covers only the decision anchors of the selected entries (#2602).
-    """
+    """The posted entries of the period. The query reads the columns of the contribution, not ORM entities (#2602)."""
     rows = (
         await db.execute(
             select(
                 JournalEntry.id,
                 JournalEntry.entry_date,
-                JournalEntry.decision_anchor_id,
                 JournalLine.id,
                 Account.id,
                 Account.type,
@@ -55,30 +49,9 @@ async def list_journal_contributions(
             .order_by(JournalEntry.entry_date, JournalEntry.id, JournalLine.id)
         )
     ).all()
-    authorities = await current_authoritative_trace_decisions(
-        db,
-        TraceScope.tenant(user_id),
-        {anchor_id for _entry_id, _entry_date, anchor_id, *_line in rows if anchor_id is not None},
-    )
-    grouped: dict[UUID, tuple[date, TraceDecisionRef | None, list[JournalLineContribution]]] = {}
-    for entry_id, entry_date, anchor_id, line_id, account_id, account_type, direction, amount, currency in rows:
-        current = grouped.get(entry_id)
-        if current is None:
-            evidence = authorities.get(anchor_id) if anchor_id is not None else None
-            decision = (
-                TraceDecisionRef(
-                    decision_id=evidence.decision_id,
-                    target=VersionedTraceRef(evidence.target_kind, evidence.target_id, evidence.target_version),
-                    assertion=VersionedTraceRef(
-                        evidence.assertion_kind, evidence.assertion_id, evidence.assertion_version
-                    ),
-                )
-                if evidence is not None
-                else None
-            )
-            current = (entry_date, decision, [])
-            grouped[entry_id] = current
-        current[2].append(
+    grouped: dict[UUID, tuple[date, list[JournalLineContribution]]] = {}
+    for entry_id, entry_date, line_id, account_id, account_type, direction, amount, currency in rows:
+        grouped.setdefault(entry_id, (entry_date, []))[1].append(
             JournalLineContribution(
                 line_id=line_id,
                 account_id=account_id,
@@ -89,13 +62,6 @@ async def list_journal_contributions(
             )
         )
     return tuple(
-        ResolvedJournalContribution(
-            entry_id=entry_id,
-            entry_date=entry_date,
-            lines=tuple(lines),
-            state="authoritative" if decision is not None else "unproven",
-            reason_code=None if decision is not None else "missing_current_decision_anchor",
-            decision=decision,
-        )
-        for entry_id, (entry_date, decision, lines) in grouped.items()
+        ResolvedJournalContribution(entry_id=entry_id, entry_date=entry_date, lines=tuple(lines))
+        for entry_id, (entry_date, lines) in grouped.items()
     )

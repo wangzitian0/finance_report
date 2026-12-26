@@ -14,7 +14,7 @@ export type { PersonalDataQualityHealthResponse, PortfolioHolding };
 
 const u = (n: string) => `${n.repeat(8)}-${n.repeat(4)}-4${n.repeat(3)}-8${n.repeat(3)}-${n.repeat(12)}`;
 const D0 = "2025-05-20", D1 = "2026-05-20", T1 = "2026-05-20T12:00:00Z", P_ID = "personal-financial-report-package";
-const PKG_IDS = { stmt: u("1"), entry: u("2"), line: u("3"), doc: u("4"), atomic: u("5"), reportLine: u("6"), decision: u("7") };
+const PKG_IDS = { stmt: u("1"), entry: u("2"), line: u("3"), doc: u("4"), atomic: u("5"), reportLine: u("6") };
 type Req = { path?: Record<string, unknown>; query?: Record<string, unknown>; body?: unknown; headers?: HeadersInit; signal?: AbortSignal };
 
 export async function createCompatApiMock(orig: () => Promise<typeof import("@/lib/api")>, fn: (...a: unknown[]) => unknown, dl?: (...a: unknown[]) => unknown) {
@@ -75,7 +75,6 @@ const withIds = <T extends { identifiers: string[] }>(a: T, ids: string[]) => ({
   details: ids.map((id) => ({
     identifier: id, source_kind: id.split(":")[0], source_id: id.slice(id.indexOf(":") + 1),
     amount: id.startsWith("journal_line:") ? "120.00" : null, currency: id.startsWith("journal_line:") ? "SGD" : null,
-    review_state: "current_authoritative_decision", decision_id: PKG_IDS.decision, reason_code: null,
   })),
 });
 const anc = (s: string, k: string, t: string[], ids: string[]) => withIds({ state: s, [k]: t, identifier_fields: ["ids"], identifiers: [] as string[] }, ids);
@@ -100,7 +99,7 @@ const defaultAppendix = {
 const US = "personal_us_gaap_like", HK = "personal_hkfrs_like";
 export function makePackageDoc(r = makeReadiness(), frameworkId = US, t: unknown = defaultAppendix, lifecycle: "preview" | "frozen" = "preview", snapshotId: string | null = null) {
   return {
-    schema_version: "3" as const, lifecycle, snapshot_id: snapshotId, package_decision_id: lifecycle === "frozen" ? u("8") : null,
+    schema_version: "3" as const, lifecycle, snapshot_id: snapshotId,
     generated_at: T1, frozen_at: lifecycle === "frozen" ? T1 : null, package_id: P_ID,
     status: (r as { blocking_count: number }).blocking_count === 0 ? "trusted" : "draft",
     context: { framework_id: frameworkId, start_date: D0, end_date: D1, as_of_date: D1, currency: "SGD" },
@@ -117,10 +116,6 @@ export function makePackageDoc(r = makeReadiness(), frameworkId = US, t: unknown
       },
     },
     readiness: r,
-    input_manifest: [{
-      decision_id: PKG_IDS.decision, input_refs: [`journal_entry:${PKG_IDS.entry}`], target_kind: "journal_command", target_id: `statement-transaction:${PKG_IDS.stmt}`,
-      target_version: "fixture-v1", assertion_kind: "promotion", assertion_id: "reviewed_statement_posting", assertion_version: "1", authority_tier: "CODE-ONLY",
-    }],
     sections: {
       balance_sheet: makeBalanceSheet(), income_statement: makeIncomeStatement(), cash_flow: makeCashFlow(),
       investment_performance: makeSchedule({
@@ -149,7 +144,7 @@ export function makePackageDoc(r = makeReadiness(), frameworkId = US, t: unknown
   };
 }
 function makePackagePreview(r = makeReadiness(), frameworkId = US, t: unknown = defaultAppendix) {
-  const { snapshot_id: _s, package_decision_id: _d, frozen_at: _f, input_manifest: _m, ...prev } = makePackageDoc(r, frameworkId, t);
+  const { snapshot_id: _s, frozen_at: _f, ...prev } = makePackageDoc(r, frameworkId, t);
   const { operating: _o, investing: _i, financing: _fi, ...cf } = prev.sections.cash_flow;
   const full = t as { lines: Array<Record<string, unknown>> };
   const pa = (a: Record<string, unknown>) => { const { identifiers: _ids, details, ...s } = a; return { ...s, detail_count: Array.isArray(details) ? details.length : 0 }; };
@@ -166,21 +161,8 @@ const defaultSnapshot = {
   readiness_state: "ready", is_latest: true, created_at: T1,
   document: makePackageDoc(makeReadiness({ state: "ready", label: "Ready", blocking_count: 0, blockers: [] }), US, defaultAppendix, "frozen", "snap-001"),
 };
-const defaultLineage = {
-  anchor: { id: "n5", node_kind: "ledger_line", entity_type: "journal_line", entity_id: PKG_IDS.line, properties: {} },
-  nodes: [
-    ["n1", "source_document", "uploaded_document", PKG_IDS.doc], ["n2", "extracted_record", "bank_statement_transaction", PKG_IDS.stmt],
-    ["n3", "atomic_fact", "atomic_transaction", PKG_IDS.atomic], ["n4", "ledger_entry", "journal_entry", PKG_IDS.entry],
-    ["n5", "ledger_line", "journal_line", PKG_IDS.line], ["n6", "report_line", "package_traceability_line", PKG_IDS.reportLine],
-  ].map(([id, node_kind, entity_type, entity_id]) => ({ id, node_kind, entity_type, entity_id, properties: {} })),
-  edges: [
-    ["e1", "parsed_into", "upstream", 4, "n1", "n2"], ["e2", "deduped_into", "upstream", 3, "n2", "n3"], ["e3", "posted_as", "upstream", 2, "n3", "n4"],
-    ["e4", "contains", "upstream", 1, "n4", "n5"], ["e5", "aggregated_into", "downstream", 1, "n5", "n6"],
-  ].map(([id, relation, direction, depth, from_node_id, to_node_id]) => ({ id, relation, direction, depth, from_node_id, to_node_id, properties: {} })),
-  blockers: [], max_depth: 6,
-};
-type RouterOpts = { r?: ReturnType<typeof makeReadiness>; t?: unknown; lin?: unknown; snaps?: unknown[]; gen?: unknown };
-function createPackageRouter({ r = makeReadiness(), t = defaultAppendix, lin = defaultLineage, snaps = [defaultSnapshot], gen = defaultSnapshot }: RouterOpts = {}) {
+type RouterOpts = { r?: ReturnType<typeof makeReadiness>; t?: unknown; snaps?: unknown[]; gen?: unknown };
+function createPackageRouter({ r = makeReadiness(), t = defaultAppendix, snaps = [defaultSnapshot], gen = defaultSnapshot }: RouterOpts = {}) {
   return (path: string, opts?: RequestInit) => {
     if (path === "/api/reports/package/snapshots" && opts?.method === "POST") return gen instanceof Error ? Promise.reject(gen) : Promise.resolve(gen);
     if (path === "/api/reports/package/snapshots") return Promise.resolve(snaps);
@@ -188,15 +170,10 @@ function createPackageRouter({ r = makeReadiness(), t = defaultAppendix, lin = d
     if (path.startsWith("/api/reports/package?")) return Promise.resolve(makePackagePreview(r, US, t));
     if (path.startsWith("/api/reports/package/")) {
       const url = new URL(path, "http://x"), limit = Number(url.searchParams.get("limit")), offset = Number(url.searchParams.get("offset"));
-      if (url.pathname.endsWith("/manifest-entries")) {
-        const entries = makePackageDoc().input_manifest;
-        return Promise.resolve({ total: entries.length, limit, offset, entries: entries.slice(offset, offset + limit) });
-      }
       const lineId = url.searchParams.get("line_id"), anchor = url.searchParams.get("anchor") as "source_anchor" | "ledger_anchor";
       const details = (t as { lines: Array<{ line_id: string; source_anchor: { details?: unknown[] }; ledger_anchor: { details?: unknown[] } }> }).lines.find((i) => i.line_id === lineId)?.[anchor]?.details ?? [];
       return Promise.resolve({ line_id: lineId, anchor, total: details.length, limit, offset, details: details.slice(offset, offset + limit) });
     }
-    if (path.startsWith("/api/statements/evidence-lineage?")) return lin instanceof Error ? Promise.reject(lin) : Promise.resolve(lin);
     return Promise.reject(new Error(`Unexpected ${path}`));
   };
 }
@@ -295,7 +272,8 @@ export const BS_LINEAGE_ASSETS = () => makeBalanceSheet({
 });
 export const BS_LINEAGE_RESP = {
   account_id: "a-root", account_name: "Cash", account_type: "ASSET", currency: "SGD", as_of_date: "2026-02-01", start_date: null, total: "1000.00",
-  lines: [{ journal_line_id: u("8"), journal_entry_id: u("9"), entry_date: "2026-01-15", memo: "Opening deposit", direction: "DEBIT", original_amount: "1000.00", original_currency: "SGD", amount: "1000.00" }],
+  lines: [{ journal_line_id: u("8"), journal_entry_id: u("9"), entry_date: "2026-01-15", memo: "Opening deposit", direction: "DEBIT", original_amount: "1000.00", original_currency: "SGD", amount: "1000.00",
+    source: { statement_id: u("1"), filename: "january.csv", date: "2026-01-15", direction: "IN", amount: "1000.00", currency: "SGD", text: "PAYROLL" } }],
 };
 
 const mkWfSt = (o: Record<string, unknown> = {}): WorkflowStatusResponse => ({
@@ -328,7 +306,7 @@ export const WF_EVS: WorkflowEventListResponse = {
 const CF_LINE_OP = "list_cash_flow_line_events_reports_cash_flow_line_events_get";
 const cfLineEvt = (id: string, memo: string, amount: string, entry_date: string) => ({
   journal_entry_id: id, journal_line_ids: [`${id}-cash`, `${id}-counter`], source_type: "system", source_id: null,
-  decision_anchor_id: null, decision_authority_state: "anchored", event_types: [], activity: "Operating", reason_code: null, entry_date, memo, amount,
+  event_types: [], activity: "Operating", reason_code: null, entry_date, memo, amount,
 });
 const cfRow = (line_id: string, category: string, subcategory: string, amount: string, extra: Record<string, unknown> = {}) => ({ line_id, category, subcategory, amount, description: null, event_count: 1, ...extra });
 const CF_FULL = () => makeCashFlow({
@@ -369,7 +347,7 @@ export const IS_FILLED = () => makeIncomeStatement({
 });
 export const IS_LINEAGE = {
   account_id: "i1", account_name: "Salary", account_type: "INCOME", currency: "SGD", as_of_date: "2026-02-01", start_date: "2026-01-01", total: "5000.00",
-  lines: [{ journal_line_id: u("a"), journal_entry_id: u("b"), entry_date: "2026-01-25", memo: "January payroll", direction: "CREDIT", original_amount: "5000.00", original_currency: "SGD", amount: "5000.00" }],
+  lines: [{ journal_line_id: u("a"), journal_entry_id: u("b"), entry_date: "2026-01-25", memo: "January payroll", direction: "CREDIT", original_amount: "5000.00", original_currency: "SGD", amount: "5000.00", source: null }],
 };
 
 export const HD_ACTIVE = makeHolding({ cost_basis_method: "FIFO" });
@@ -487,7 +465,7 @@ const cfSum = (operating_activities: string, net_cash_flow: string, beginning_ca
 export const CF_RECON_CASES = [
   [{ summary: cfSum("0", "900", "5000", "6500") }, ["⚠ Does not tie", "the reported ending is higher than expected"], /differs from the reported ending/i, ["-"]],
   [{ summary: cfSum("20", "20", "0", "120"), cash_bridge: { opening_stock_adjustment: "100", reconciles: true }, proof_state: "unproven", proof_reasons: ["opening_coverage_starts_after_period"] }, ["Opening balance adjustment", "100.00", "Coverage incomplete"], /records start after the selected period begins/i, ["✓ Reconciles", "Does not tie"]],
-  [{ summary: cfSum("20", "20", "100", "120"), cash_bridge: { reconciles: true }, proof_state: "unproven", proof_reasons: ["opening_position_unproven"] }, ["Not yet verified"], /opening balance evidence needs review/i, ["✓ Reconciles"]],
+  [{ summary: cfSum("20", "20", "100", "120"), cash_bridge: { reconciles: true }, proof_state: "unproven", proof_reasons: ["cash_identity_missing"] }, ["Not yet verified"], /cash flow evidence needs review/i, ["✓ Reconciles"]],
 ] as const;
 export async function assertCfFullAndSankey(api: AnyMock & { mockResolvedValue: (v: unknown) => unknown }, Page: React.ComponentType) {
   api.mockResolvedValue(CF_FULL()); render(React.createElement(Page));
@@ -744,7 +722,7 @@ export async function assertPkgGateTocLeapScope(api: AnyMock & { mock: { calls: 
     clk("Next period"); clk("Next period"); await waitFor(() => expect(dated("2024-03-31").length).toBeGreaterThan(0)); expDates(dated("2024-03-31")[0], "2024-03-31", "2024-03-01");
     act(() => setTestUrl("/reports?tab=package&end=2026-04-30")); await waitFor(() => expect(dated("2026-04-30")).toHaveLength(1)); expDates(dated("2026-04-30")[0], "2026-04-30", "2025-05-01");
     const toc = screen.getByRole("navigation", { name: "Report package table of contents" });
-    for (const [l, h] of [["Report Readiness", "#package-readiness"], ["Authority Coverage", "#package-input-manifest"], ["Balance Sheet ready", "#package-section-balance_sheet"], ["Traceability Summary", "#package-traceability-detail"]] as const) expect(lnk(l, toc)).toHaveAttribute("href", h);
+    for (const [l, h] of [["Report Readiness", "#package-readiness"], ["Balance Sheet ready", "#package-section-balance_sheet"], ["Traceability Summary", "#package-traceability-detail"]] as const) expect(lnk(l, toc)).toHaveAttribute("href", h);
   });
 }
 export async function assertPkgSnapshotsExports(api: AnyMock, dl: AnyMock & { mockResolvedValue: (v: unknown) => unknown; mockRejectedValueOnce: (e: unknown) => unknown }, track: unknown, eventName: string, Page: React.ComponentType) {
@@ -802,14 +780,12 @@ export async function assertPkgSectionsAndAudit(api: AnyMock, Page: React.Compon
   api.mockImplementation(createPackageRouter() as never);
   await withPkg(Page, async () => {
     expect((await fHdg("Report Readiness")).compareDocumentPosition(hdg("Balance Sheet")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(hdg("Authority Coverage").compareDocumentPosition(hdg("Traceability Summary")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    hasAny(["2 blockers must be resolved before package output is trusted.", "Pending source review", "1 decisions", "SGD 100,000", "SGD 22,500", "ACME", "SHOP-RSU", "SGD 12,500", "exclude_restricted_holdings", "Basis of Preparation", "Valuation Basis", "manual_valuation_snapshots", "json, csv", "string", "4 evidence anchors", "Salary"]);
+    hasAny(["2 blockers must be resolved before package output is trusted.", "Pending source review", "SGD 100,000", "SGD 22,500", "ACME", "SHOP-RSU", "SGD 12,500", "exclude_restricted_holdings", "Basis of Preparation", "Valuation Basis", "manual_valuation_snapshots", "json, csv", "string", "4 evidence anchors", "Salary"]);
     expect(txt("Export audit details").closest("details")).toHaveClass("print:hidden");
     for (const a of ["pending_review", "balance_sheet.total_assets", "static_contract_note", "manual_only_source"]) pkgClosedAudit(a);
-    for (const sum of ["Readiness audit details", "Authority manifest audit details", "Traceability audit details", "Export audit details"]) {
+    for (const sum of ["Readiness audit details", "Traceability audit details", "Export audit details"]) {
       const d = txt(sum).closest("details"); expect(d).not.toHaveAttribute("open"); clkTxt(sum); expect(d).toHaveAttribute("open");
     }
-    await see(new RegExp(`${PKG_IDS.decision} journal_command:statement-transaction:${PKG_IDS.stmt}@fixture-v1`));
   });
   api.mockImplementation(createPackageRouter({ r: makeReadiness({ state: "generated", label: "Generated", blocking_count: 0, blockers: [] }), t: { ...defaultAppendix, status: "pending_review" } }) as never);
   await withPkg(Page, async () => {
@@ -819,14 +795,13 @@ export async function assertPkgSectionsAndAudit(api: AnyMock, Page: React.Compon
 }
 
 type ApiCalls = AnyMock & { mock: { calls: unknown[][] }; mockClear: () => void; mockReset: () => void };
-export async function assertPkgLazyDetailsManifest(api: ApiCalls, Page: React.ComponentType) {
+export async function assertPkgLazyDetails(api: ApiCalls, Page: React.ComponentType) {
   api.mockImplementation(createPackageRouter() as never);
   await withPkg(Page, async () => {
-    await fHdg("Traceability Summary"); expect(evReqs(api, "/api/reports/package/line-details?")).toEqual([]); expect(evReqs(api, "/api/reports/package/manifest-entries?")).toEqual([]);
+    await fHdg("Traceability Summary"); expect(evReqs(api, "/api/reports/package/line-details?")).toEqual([]);
     clk("Reopen"); await see("Frozen snapshot snap-001"); clk("Show evidence details for Total Assets");
     await see(`statement_transaction:${PKG_IDS.stmt}`); expect(txt(`journal_line:${PKG_IDS.line}`)).toBeInTheDocument();
-    clkTxt("Authority manifest audit details"); await see(new RegExp(`${PKG_IDS.decision} journal_command`));
-    expect(evReqs(api, "/api/reports/package/line-details?")).toEqual([]); expect(evReqs(api, "/api/reports/package/manifest-entries?")).toEqual([]);
+    expect(evReqs(api, "/api/reports/package/line-details?")).toEqual([]);
   });
   const lids = Array.from({ length: 210 }, (_u, i) => `journal_line:00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
   const r210 = createPackageRouter({ t: { ...defaultAppendix, lines: [{ ...defaultAppendix.lines[0], ledger_anchor: withIds(defaultAppendix.lines[0].ledger_anchor, lids) }] } });
@@ -834,57 +809,18 @@ export async function assertPkgLazyDetailsManifest(api: ApiCalls, Page: React.Co
   await withPkg(Page, async () => {
     await fClk("Show evidence details for Total Assets"); const ledger = await fReg("Ledger evidence for Total Assets");
     await see(lids[199], ledger); expect(ledger).toHaveTextContent("Ledger evidence: 200 of 210 details"); await see("Source evidence unavailable");
-    clk("Load more ledger evidence", ledger); await see(lids[209], ledger); clk("Trace evidence for Total Assets");
-    await wfCall(api, expect.stringContaining("/api/statements/evidence-lineage?entity_type=journal_line"));
+    clk("Load more ledger evidence", ledger); await see(lids[209], ledger);
     expect(evReqs(api, "/api/reports/package/line-details?").filter((p) => p.includes("anchor=ledger_anchor"))).toHaveLength(2);
     clk("Hide evidence details for Total Assets"); expect(screen.queryByText(lids[0])).not.toBeInTheDocument();
   });
-  const entries = Array.from({ length: 201 }, (_u, i) => ({ ...makePackageDoc().input_manifest[0], decision_id: `77777777-7777-4777-8777-${String(i).padStart(12, "0")}` }));
-  const rBase = createPackageRouter();
-  api.mockImplementation(((p: string, o?: RequestInit) => {
-    if (!p.startsWith("/api/reports/package/manifest-entries?")) return rBase(p, o);
-    const off = Number(new URL(p, "http://x").searchParams.get("offset"));
-    return Promise.resolve({ total: 201, limit: 200, offset: off, entries: entries.slice(off, off + 200) });
-  }) as never);
-  await withPkg(Page, async () => { await fClkTxt("Authority manifest audit details"); await see(new RegExp(entries[199].decision_id)); clk("Load more decisions"); await see(new RegExp(entries[200].decision_id)); });
-  api.mockImplementation(((p: string, o?: RequestInit) => (p.startsWith("/api/reports/package/manifest-entries?") || p.startsWith("/api/reports/package/line-details?") ? Promise.reject(new Error("Evidence page unavailable")) : rBase(p, o))) as never);
-  await withPkg(Page, async () => { await fClkTxt("Authority manifest audit details"); await see("Evidence page unavailable"); clk("Trace evidence for Total Assets"); await see("Evidence page unavailable", await fDlg("Evidence Lineage")); });
   api.mockClear();
   api.mockImplementation(createPackageRouter({
-    r: makeReadiness({ input_coverage: { manifest_decision_count: 0, authoritative_input_count: 0, unproven_input_count: 0 } }),
     t: { ...defaultAppendix, lines: [defaultAppendix.lines[0], { ...defaultAppendix.lines[1], source_anchor: withIds(defaultAppendix.lines[1].source_anchor, []) }] },
   }) as never);
   await withPkg(Page, async () => {
-    await fClkTxt("Authority manifest audit details"); await see("No authority decisions are pinned for this document.");
-    clk("Show evidence details for Package Non-Compliance Statement"); await see("This line has no evidence details.");
-    expect(evReqs(api, "/api/reports/package/manifest-entries?")).toEqual([]); expect(evReqs(api, "/api/reports/package/line-details?")).toEqual([]);
+    await fClk("Show evidence details for Package Non-Compliance Statement"); await see("This line has no evidence details.");
+    expect(evReqs(api, "/api/reports/package/line-details?")).toEqual([]);
   });
-}
-export async function assertPkgLineageAndMapping(api: ApiCalls, Page: React.ComponentType) {
-  api.mockImplementation(createPackageRouter() as never);
-  await withPkg(Page, async () => {
-    await fClk("Trace evidence for Total Assets"); await fDlg("Evidence Lineage");
-    await wfCall(api, `/api/statements/evidence-lineage?entity_type=journal_line&entity_id=${PKG_IDS.line}&node_kind=ledger_line&direction=both&max_depth=6`);
-    for (const s of ["source_document", "extracted_record", "atomic_fact", "ledger_entry", "ledger_line", "report_line", "parsed_into", "aggregated_into", `uploaded_document:${PKG_IDS.doc}`]) await see(s);
-    clk("Close evidence lineage"); await waitFor(() => expect(screen.queryByRole("dialog", { name: "Evidence Lineage" })).not.toBeInTheDocument());
-  });
-  const appendixWith = (ledgerIds: string[], sourceIds: string[]) => ({ ...defaultAppendix, lines: [{ ...defaultAppendix.lines[0], ledger_anchor: withIds(defaultAppendix.lines[0].ledger_anchor, ledgerIds), source_anchor: withIds(defaultAppendix.lines[0].source_anchor, sourceIds) }] });
-  for (const [app, lin, msg] of [[appendixWith(["journal_line:not-a-uuid"], []), defaultLineage, "lineage_anchor_missing"], [defaultAppendix, new Error("lineage unavailable"), "lineage unavailable"]] as const) {
-    api.mockImplementation(createPackageRouter({ t: app, lin }) as never);
-    await withPkg(Page, async () => { await fClk("Trace evidence for Total Assets"); await see(msg); });
-  }
-  for (const [id, et, eid, nk] of [
-    [`uploaded_document:${PKG_IDS.doc}`, "uploaded_document", PKG_IDS.doc, "source_document"],
-    [`statement_transaction:${PKG_IDS.stmt}`, "bank_statement_transaction", PKG_IDS.stmt, "extracted_record"],
-    [`atomic_transaction:${PKG_IDS.atomic}`, "atomic_transaction", PKG_IDS.atomic, "atomic_fact"],
-  ] as const) {
-    api.mockReset(); api.mockImplementation(createPackageRouter({ t: appendixWith([], [id]) }) as never);
-    await withPkg(Page, async () => {
-      await fClk("Trace evidence for Total Assets");
-      await wfCall(api, `/api/statements/evidence-lineage?entity_type=${et}&entity_id=${eid}&node_kind=${nk}&direction=both&max_depth=6`);
-      expect(evReqs(api, "/api/reports/package/line-details?")).toEqual([expect.stringContaining("anchor=source_anchor")]);
-    });
-  }
 }
 /** The package that main froze as version 2, before the policy matrix was removed (#3508). */
 export async function assertPkgFrozenVersion2(api: ApiCalls, Page: React.ComponentType) {
@@ -941,6 +877,4 @@ export function assertPkgSectionCardsScope(Cards: React.ComponentType<{ sections
   const v4 = render(React.createElement(Cards, { sections: noRows, includeRestricted: true })); expect(txt("Net worth").nextElementSibling).toHaveTextContent("SGD 20,361"); v4.unmount();
   const v5 = render(React.createElement(Cards, { sections: { ...sec, balance_sheet: { ...oldBal, currency: "SGD", total_assets: "20360.65", total_liabilities: "650000.00" } } as never }));
   noTxt("Net worth"); expect(txt("This snapshot does not record its restricted-holdings scope, so no net worth is shown.")).toBeInTheDocument(); v5.unmount();
-  render(React.createElement(Cards, { sections: { ...sec, investment_performance: { ...sec.investment_performance, holdings: [] }, cash_flow: { ...sec.cash_flow, proof_state: "unproven", proof_reasons: ["opening_position_unproven"] } } as never }));
-  expect(txt(/opening balance evidence needs review/i)).toBeInTheDocument(); noTxt("Opening balance adjustment");
 }

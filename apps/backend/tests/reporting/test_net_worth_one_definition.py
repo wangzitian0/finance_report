@@ -13,9 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.audit import JournalEntrySourceType
 from src.ledger import AccountType, Direction
 from src.pricing import ManualValuationComponentType, ManualValuationLiquidityClass
-from src.reporting import PersonalReportingFrameworkId, ReportError, personal_report_package_decision_ref
+from src.reporting import PersonalReportingFrameworkId, ReportError
 from src.reporting.base.diagnostics import EquationDiagnosticCategory, EquationDiagnosticResult
-from src.reporting.base.package_decision import personal_report_package_target
 from src.reporting.extension.package_document import PackageAssembler, _restricted_asset_treatment_disclosure
 from src.schemas.reporting import ExcludedHoldingRow, PersonalReportPackageContext, PersonalReportPackageDocumentV2
 from tests.reporting._report_fixtures import post_lines, post_pair, seed_accounts, seed_valuations
@@ -30,7 +29,6 @@ ESOP = Decimal("42000.00")
 FULL_NET_WORTH = BANK_BALANCE + PROPERTY + ESOP - MORTGAGE
 LIQUID_NET_WORTH = BANK_BALANCE
 MAIN_SHAPE_DOCUMENT = Path(__file__).resolve().parents[1] / "fixtures" / "package_document_main_shape.json"
-MAIN_SHAPE_DECISION_VERSION = "5d3cf05a636eec9fb6913e7b96c62445cc56cf33640c2a405f50ef9d61c46d66"
 
 _money = lambda v: Decimal(str(v))
 _scope_q = lambda inc: "" if inc is None else f"&include_restricted={'true' if inc else 'false'}"
@@ -356,22 +354,8 @@ def test_reporting_net_worth_scope_11_20_22_pure_disclosures_and_legacy_shape() 
         "include_restricted" not in stored["context"]
         and "restricted_fair_value_total_excludes" not in stored["sections"]["annualized_income_long_term"]
     )
-    assert (
-        personal_report_package_target(
-            snapshot_id=UUID(stored["snapshot_id"]),
-            context=stored["context"],
-            framework_policy=stored["framework_policy"],
-            statement_disposition_policy=stored["statement_disposition_policy"],
-            input_manifest=stored["input_manifest"],
-            sections=stored["sections"],
-        ).version
-        == MAIN_SHAPE_DECISION_VERSION
-    )
     doc = PersonalReportPackageDocumentV2.model_validate(stored)
-    assert (
-        doc.model_dump(mode="json") == stored
-        and personal_report_package_decision_ref(doc).target.version == MAIN_SHAPE_DECISION_VERSION
-    )
+    assert doc.model_dump(mode="json") == stored
 
 
 @pytest.mark.parametrize(

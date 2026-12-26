@@ -23,7 +23,6 @@ _MODULES: dict[str, tuple[str, ...]] = {
     "src.reporting.base.diagnostics": ("EquationDiagnosticCategory", "EquationDiagnosticResult"),
     "src.reporting.base.l1_registry": ("is_valid_line_for_framework",),
     "src.reporting.base.package_contribution": ("PackageSectionContribution",),
-    "src.reporting.base.package_decision": ("personal_report_package_target",),
     "src.reporting.base.package_types": (
         "AnnualizedIncomeScheduleHolding",
         "AnnualizedIncomeScheduleIncome",
@@ -105,7 +104,6 @@ _MODULES: dict[str, tuple[str, ...]] = {
         "PackageAssembler",
         "current_package_readiness",
         "package_preview",
-        "personal_report_package_decision_ref",
         "report_coverage",
     ),
     "src.reporting.extension.report_csv": (
@@ -151,8 +149,6 @@ __all__ = [
     "verify_three_statement_articulation",
     "PackageAssembler",
     "PackageSectionContribution",
-    "personal_report_package_target",
-    "personal_report_package_decision_ref",
     "current_package_readiness",
     "get_effective_reporting_standard",
     "report_coverage",
@@ -290,7 +286,6 @@ if TYPE_CHECKING:
     )
     from src.reporting.base.l1_registry import is_valid_line_for_framework
     from src.reporting.base.package_contribution import PackageSectionContribution
-    from src.reporting.base.package_decision import personal_report_package_target
     from src.reporting.base.package_types import (
         AnnualizedIncomeScheduleHolding,
         AnnualizedIncomeScheduleIncome,
@@ -376,7 +371,6 @@ if TYPE_CHECKING:
         PackageAssembler,
         current_package_readiness,
         package_preview,
-        personal_report_package_decision_ref,
         report_coverage,
     )
     from src.reporting.extension.report_csv import (

@@ -7,21 +7,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import JournalEntrySourceType, Money
-from src.ledger import (
-    AccountType,
-    Direction,
-    Entry,
-    initialize_opening_positions,
-    post_entry,
-    submit_system_journal_entry,
-)
+from src.ledger import AccountType, Direction, Entry, initialize_opening_positions, post_entry
+from src.ledger.base.types.entry import Leg
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry
-from src.ledger.base.types.entry import Leg
 from src.reporting import generate_cash_flow
 from src.reporting.base.cash_flow_types import CashFlowBridge
 from src.reporting.extension.cash_flow import _load_cash_events
 from tests.factories import seed_year_of_journal_entries
+from tests.ledger._ledger_helpers import post_entry as submit_system_journal_entry
 from tests.reporting._report_fixtures import all_pages, count_sql_statements, post_lines, seed_accounts
 
 YEAR_START = date(2025, 1, 1)
@@ -76,7 +70,6 @@ async def _transfer(db, user_id, debit: Account, credit: Account, amount: str, o
         memo=memo,
         entry=Entry.transfer(debit=debit.id, credit=credit.id, money=Money(Decimal(amount), "SGD"), **legs),
         base_currency="SGD",
-        operation=f"cash-flow-preview-{memo}",
     )
 
 
@@ -123,7 +116,6 @@ async def _seed_every_line_kind(db: AsyncSession, user_id) -> None:
             Leg(bank.id, Direction.CREDIT, Money(Decimal("50"), "SGD")),
         ),
         base_currency="SGD",
-        operation="cash-flow-preview-split-dinner",
     )
     await _transfer(db, user_id, equip, bank, "100", date(2026, 1, 14), "equipment-buy", event_type="investment_buy")
     await submit_system_journal_entry(
@@ -150,7 +142,6 @@ async def _seed_every_line_kind(db: AsyncSession, user_id) -> None:
             },
         ],
         base_currency="SGD",
-        operation="cash-flow-preview-loan-repayment",
         source_type=JournalEntrySourceType.AUTO_PARSED,
     )
     await post_lines(
@@ -187,7 +178,6 @@ async def test_reporting_cash_flow_7_line_events_pages_equal_document(client, db
     }
     assert doc["proof_reasons"] == [
         "cash_event_classification_ambiguous",
-        "cash_event_decision_unproven",
         "cash_identity_compatibility_fallback",
         "opening_coverage_starts_after_period",
     ]
@@ -210,33 +200,30 @@ async def test_reporting_cash_flow_7_line_events_pages_equal_document(client, db
         "investing": [("Investing", "Equipment", "Outflow - Equipment", "-100.00", False)],
         "financing": [("Financing", "Loans Payable", "Outflow - Loans Payable", "-400.00", False)],
     }
-    anchored, manual = ("system", "anchored", False), ("manual", "legacy_unproven", True)
     assert [
         (
             i["activity"],
             i["reason_code"],
             i["source_type"],
-            i["decision_authority_state"],
-            i["decision_anchor_id"] is None,
             i["source_id"],
             i["event_types"],
             len(i["journal_line_ids"]),
         )
         for i in doc["event_lineage"]
     ] == [
-        ("Operating", None, *anchored, None, [], 2),
-        ("Operating", None, *anchored, None, [], 2),
-        (None, "opening_stock", *anchored, None, [], 2),
-        ("Operating", None, *anchored, None, [], 2),
-        ("Financing", None, "auto_parsed", "anchored", False, None, ["bank_txn"], 2),
-        ("Operating", None, *anchored, None, [], 2),
-        ("Investing", None, *anchored, None, ["investment_buy"], 2),
-        ("Operating", None, *anchored, None, [], 2),
-        ("Operating", None, *manual, None, [], 2),
-        ("Operating", None, *anchored, None, [], 2),
-        ("Operating", None, *anchored, None, [], 3),
-        (None, "cash_event_classification_ambiguous", *manual, None, [], 2),
-        ("Operating", None, *anchored, None, [], 2),
+        ("Operating", None, "system", None, [], 2),
+        ("Operating", None, "system", None, [], 2),
+        (None, "opening_stock", "system", None, [], 2),
+        ("Operating", None, "system", None, [], 2),
+        ("Financing", None, "auto_parsed", None, ["bank_txn"], 2),
+        ("Operating", None, "system", None, [], 2),
+        ("Investing", None, "system", None, ["investment_buy"], 2),
+        ("Operating", None, "system", None, [], 2),
+        ("Operating", None, "manual", None, [], 2),
+        ("Operating", None, "system", None, [], 2),
+        ("Operating", None, "system", None, [], 3),
+        (None, "cash_event_classification_ambiguous", "manual", None, [], 2),
+        ("Operating", None, "system", None, [], 2),
     ]
     preview = (await client.get("/reports/cash-flow", params=PERIOD)).json()
     assert all(

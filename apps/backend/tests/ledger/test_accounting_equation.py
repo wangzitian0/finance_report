@@ -16,7 +16,7 @@ from src.ledger import (
     verify_accounting_equation,
 )
 from tests.ledger._ledger_helpers import (
-    create_anchored_test_journal_entry,
+    create_test_journal_entry,
     lines_pair,
     make_account,
     make_entry,
@@ -97,7 +97,7 @@ async def test_accounting_equation_holds_with_all_account_types(
 
 
 async def test_posted_entry_cannot_be_reposted(db: AsyncSession, test_user_id, asset_account, income_account):
-    entry = await create_anchored_test_journal_entry(
+    entry = await create_test_journal_entry(
         db, test_user_id, date.today(), "Test entry", lines_pair(asset_account.id, income_account.id)
     )
     posted = await post_journal_entry(db, entry.id, test_user_id)
@@ -143,7 +143,7 @@ async def test_many_lines_complex_salary_correct(db: AsyncSession, test_user_id)
             (bonus, Direction.CREDIT, "500.00"),
         )
     ]
-    entry = await create_anchored_test_journal_entry(db, test_user_id, date.today(), "Salary breakdown", lines_data)
+    entry = await create_test_journal_entry(db, test_user_id, date.today(), "Salary breakdown", lines_data)
     posted = await post_journal_entry(db, entry.id, test_user_id)
     assert posted.status == JournalEntryStatus.POSTED
     assert await verify_accounting_equation(db, test_user_id, base_currency="SGD") is True

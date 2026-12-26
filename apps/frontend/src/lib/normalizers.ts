@@ -14,9 +14,9 @@ import type { MoneyValue } from "./types";
  */
 export type JournalEntryViewModel = Omit<
   Schemas["JournalEntryResponse"],
-  "source_type" | "user_id" | "updated_at" | "decision_authority_state"
+  "source_type" | "user_id" | "updated_at"
 > &
-  Partial<Pick<Schemas["JournalEntryResponse"], "user_id" | "updated_at" | "decision_authority_state">> & {
+  Partial<Pick<Schemas["JournalEntryResponse"], "user_id" | "updated_at">> & {
     source_type: string;
     total_amount?: MoneyValue;
   };

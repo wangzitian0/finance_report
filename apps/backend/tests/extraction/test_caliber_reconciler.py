@@ -1,19 +1,17 @@
-"""Multi-caliber reconciler, V1 page localization, targeted 2.5x splicing, and monotonic trace tests (#3302)."""
+"""Multi-caliber reconciler, V1 page localization, targeted 2.5x splicing tests (#3302)."""
 
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import fitz
 import pytest
 from sqlalchemy import select
 
-from src.audit import TraceResult
 from src.composition import compose_statement_ingestion_use_case
 from src.database import create_session_maker_from_db
 from src.extraction import (
@@ -23,7 +21,6 @@ from src.extraction import (
     ExtractionCaliber,
     ExtractionMethod,
     SourceProvenance,
-    StatementBalanceFact,
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
@@ -32,15 +29,14 @@ from src.extraction import (
 )
 from src.extraction.base.run_vocabulary import RunActorKind, RunKind, RunTrigger
 from src.extraction.base.types import ParseJob, RunHints
-from src.extraction.extension.extraction_trace import build_multi_caliber_extraction_traces
 from src.extraction.extension.prompts.statement import (
     PARSING_PROMPT_TEMPLATE_VERSION,
     parsing_template_fingerprint,
 )
-from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.extension.service import ExtractionService
 from src.extraction.extension.statement_runs import create_run
 from src.extraction.orm.layer1 import UploadedDocument
+from src.extraction.orm.reviewed_statement_envelope import StatementExtractionResultRecord
 from src.extraction.orm.statement_run import StatementRun
 from src.extraction.orm.statement_summary import StatementSummary
 
@@ -598,106 +594,6 @@ async def test_a_statement_that_adds_up_has_nothing_to_say(
     statement, _, _ = await _read_pages(db, test_user, 1, fake_model)
 
     assert (statement.validation_error is None) is clean
-
-
-@pytest.mark.no_db
-def test_multi_caliber_trace_fold_is_strictly_monotonic() -> None:
-    kwargs = dict(
-        producer_version="extractor:glm-5.3-flash",
-        source_content_digest="b" * 64,
-        source_type=StatementSourceType.BANK,
-        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
-        institution="DBS",
-        account_last4="9999",
-        period_start=date(2026, 2, 1),
-        period_end=date(2026, 2, 28),
-        balances=(StatementBalanceFact("SGD", Decimal("100.00"), Decimal("100.00")),),
-        transactions=(),
-        positions=(),
-        confidence=Decimal("0.90"),
-        balance_validated=True,
-        warnings=(),
-        review_reasons=(),
-        provenance=SourceProvenance(
-            intake_mode="pdf",
-            method=ExtractionMethod.LIVE_LLM,
-            provider="zai",
-            model="glm-5.3-flash",
-        ),
-        statement_currency="SGD",
-    )
-    reconciled = StatementExtractionResult.create(**kwargs)
-    calibers = [
-        StatementExtractionResult.create(**kwargs, caliber=ExtractionCaliber.HEADER_SUMMARY, page_numbers=(1, 4)),
-        StatementExtractionResult.create(**kwargs, caliber=ExtractionCaliber.LINE_ITEMS, page_numbers=(1, 2, 3, 4)),
-        StatementExtractionResult.create(
-            **kwargs, caliber=ExtractionCaliber.PAGE_CHECKPOINTS, page_numbers=(1, 2, 3, 4)
-        ),
-        StatementExtractionResult.create(**kwargs, caliber=ExtractionCaliber.TARGETED_PAGE, page_numbers=(2,)),
-    ]
-    now = datetime.now(UTC)
-    uid = uuid4()
-    scores: list[Decimal] = []
-    for k in range(1, len(calibers) + 1):
-        records, _, _ = build_multi_caliber_extraction_traces(
-            reconciled,
-            user_id=uid,
-            execution_id=f"monotonic:{k}",
-            occurred_at=now,
-            caliber_results=calibers[:k],
-        )
-        decision = records[-1]
-        assert decision.score is not None
-        scores.append(decision.score.value)
-        if k >= 2:
-            assert decision.result is TraceResult.AUTHORITATIVE
-    assert scores[0] < scores[1] < scores[2] < scores[3]
-
-
-@pytest.mark.no_db
-def test_multi_caliber_trace_holds_review_when_review_reasons_present() -> None:
-    """Balanced results with non-empty review_reasons remain REVIEW."""
-    kwargs = dict(
-        producer_version="extractor:glm-5.3-flash",
-        source_content_digest="c" * 64,
-        source_type=StatementSourceType.BANK,
-        evidence_type=StatementEvidenceType.TRANSACTION_LEDGER,
-        institution="Liberty National Bank",
-        account_last4="9999",
-        period_start=date(2026, 2, 1),
-        period_end=date(2026, 2, 28),
-        balances=(StatementBalanceFact("USD", Decimal("100.00"), Decimal("100.00")),),
-        transactions=(),
-        positions=(),
-        confidence=Decimal("0.80"),
-        balance_validated=True,
-        warnings=(),
-        provenance=SourceProvenance(
-            intake_mode="pdf",
-            method=ExtractionMethod.LIVE_LLM,
-            provider="zai",
-            model="glm-5.3-flash",
-        ),
-        statement_currency="USD",
-    )
-    reconciled = StatementExtractionResult.create(**kwargs, review_reasons=("Page 2 carry-forward mismatch",))
-    calibers = [
-        StatementExtractionResult.create(
-            **kwargs, caliber=ExtractionCaliber.HEADER_SUMMARY, page_numbers=(1, 2), review_reasons=()
-        ),
-        StatementExtractionResult.create(
-            **kwargs, caliber=ExtractionCaliber.LINE_ITEMS, page_numbers=(1, 2), review_reasons=()
-        ),
-    ]
-    records, _, _ = build_multi_caliber_extraction_traces(
-        reconciled,
-        user_id=uuid4(),
-        execution_id="disagreement:review",
-        occurred_at=datetime.now(UTC),
-        caliber_results=calibers,
-    )
-    decision = records[-1]
-    assert decision.result is TraceResult.REVIEW
 
 
 @pytest.mark.no_db

@@ -1,12 +1,13 @@
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from hashlib import sha256
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import src.reporting.extension.cash_flow as cf_mod
-from src.audit import Money, SqlTraceRecordRepository, TraceEmitter
+from src.audit import Money
 from src.extraction import (
     BankStatementStatus,
     ExtractionMethod,
@@ -15,10 +16,8 @@ from src.extraction import (
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
-    extraction_trace_policy_registry,
     persist_statement_extraction_result,
 )
-from src.extraction.extension.extraction_trace import build_extraction_trace_records
 from src.extraction.orm.statement_summary import StatementSummary
 from src.identity.extension.sql import User
 from src.ledger import (
@@ -29,10 +28,10 @@ from src.ledger import (
     calculate_account_balance,
     initialize_opening_positions,
     post_entry,
-    submit_system_journal_entry,
 )
 from src.reporting import PersonalReportingFrameworkId, generate_balance_sheet, generate_cash_flow
 from src.reporting.extension.package_document import PackageAssembler
+from tests.ledger._ledger_helpers import post_entry as submit_system_journal_entry
 from tests.reporting._report_fixtures import post_pair, seed_accounts, seed_fx_rates
 
 
@@ -140,9 +139,7 @@ async def test_flow26_cash_flow_direct_method_invariants(db: AsyncSession, test_
             ),
         ),
     ):
-        await post_entry(
-            db, user_id=test_user.id, entry_date=dt, memo=memo, entry=entry, base_currency="SGD", operation=op
-        )
+        await post_entry(db, user_id=test_user.id, entry_date=dt, memo=memo, entry=entry, base_currency="SGD")
     await db.commit()
 
     cash_ids = frozenset((cash_hand.id, cash_bank.id))
@@ -199,7 +196,6 @@ async def test_flow26_cash_flow_bridge_exposes_discrepancy_when_imbalanced(
         memo="Inflow",
         entry=Entry.transfer(debit=cash.id, credit=rev.id, money=Money(Decimal("500.00"), "SGD")),
         base_currency="SGD",
-        operation="cf-inflow-test",
     )
     await db.commit()
     kw = dict(
@@ -388,7 +384,6 @@ async def test_cash_flow_card_repayment_and_cash_fx_conversion_spread(db: AsyncS
         memo="Card opening",
         entry=Entry.transfer(debit=eq.id, credit=card.id, money=Money(Decimal("200.00"), "SGD")),
         base_currency="SGD",
-        operation="card-open",
     )
     await post_entry(
         db,
@@ -403,7 +398,6 @@ async def test_cash_flow_card_repayment_and_cash_fx_conversion_spread(db: AsyncS
             tags={"economic_category": "CARD_REPAYMENT"},
         ),
         base_currency="SGD",
-        operation="card-repay",
     )
     await submit_system_journal_entry(
         db,
@@ -426,7 +420,6 @@ async def test_cash_flow_card_repayment_and_cash_fx_conversion_spread(db: AsyncS
             },
         ],
         base_currency="SGD",
-        operation="cash-fx-convert",
     )
     await db.commit()
 
@@ -491,13 +484,7 @@ async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package
         ),
         statement_currency="SGD",
     )
-    traces = build_extraction_trace_records(
-        src_res, user_id=test_user.id, execution_id=f"test-3380:{stmt.id}", occurred_at=datetime.now(UTC)
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
-    await persist_statement_extraction_result(
-        db, statement=stmt, result=src_res, source_trace_record_id=traces[0].record_id
-    )
+    await persist_statement_extraction_result(db, statement=stmt, result=src_res)
     await initialize_opening_positions(
         db,
         test_user.id,
@@ -530,7 +517,6 @@ async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package
             },
         ],
         base_currency="SGD",
-        operation="adjacent-gap-plug",
     )
     await db.commit()
 
@@ -562,12 +548,8 @@ async def test_cash_flow_3198_plug_on_start_date_and_adjacent_gap_blocks_package
 
 async def test_1199_card_repayment_liability_classifies_as_financing(db: AsyncSession, test_user: User) -> None:
     """Credit card repayment through 1199 Processing -> LIABILITY classifies as Financing, never Unclassified."""
-    from src.ledger import (
-        create_transfer_in_entry,
-        create_transfer_out_entry,
-        get_or_create_processing_account,
-        get_processing_balance,
-    )
+    from src.ledger import calculate_account_balance, get_or_create_processing_account
+    from tests.ledger._ledger_helpers import post_entry as submit_system_journal_entry
 
     bank, card = await seed_accounts(
         db,
@@ -584,29 +566,31 @@ async def test_1199_card_repayment_liability_classifies_as_financing(db: AsyncSe
         currency="SGD",
         base_currency="SGD",
     )
-    await create_transfer_out_entry(
-        db,
-        user_id=test_user.id,
-        source_account_id=bank.id,
-        amount=Decimal("500.00"),
-        txn_date=date(2026, 2, 5),
-        description="Credit card payment",
-        currency="SGD",
-        base_currency="SGD",
-    )
-    await create_transfer_in_entry(
-        db,
-        user_id=test_user.id,
-        dest_account_id=card.id,
-        amount=Decimal("500.00"),
-        txn_date=date(2026, 2, 6),
-        description="Payment received",
-        currency="SGD",
-        base_currency="SGD",
-    )
+    for entry_date, memo, event_type, debit, credit in (
+        (date(2026, 2, 5), "Credit card payment", "transfer_out", processing, bank),
+        (date(2026, 2, 6), "Payment received", "transfer_in", card, processing),
+    ):
+        await submit_system_journal_entry(
+            db,
+            user_id=test_user.id,
+            entry_date=entry_date,
+            memo=memo,
+            lines_data=[
+                {
+                    "account_id": account.id,
+                    "direction": direction,
+                    "amount": Decimal("500.00"),
+                    "currency": "SGD",
+                    "event_type": event_type,
+                }
+                for account, direction in ((debit, Direction.DEBIT), (credit, Direction.CREDIT))
+            ],
+            base_currency="SGD",
+            source_id=uuid4(),
+        )
     await db.commit()
 
-    assert await get_processing_balance(db, test_user.id, currency="SGD") == Decimal("0.00")
+    assert await calculate_account_balance(db, processing.id, test_user.id) == Decimal("0.00")
     cf = await generate_cash_flow(
         db,
         test_user.id,

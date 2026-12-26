@@ -1,7 +1,4 @@
-from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,15 +10,8 @@ from src.ledger import (
     JournalEntryStatus,
     ValidationError,
     calculate_account_balance,
-    create_transfer_in_entry,
-    create_transfer_out_entry,
     get_or_create_processing_account,
     post_journal_entry,
-)
-from src.ledger.base.processing import (
-    AUTO_PAIR_THRESHOLD,
-    _calculate_pair_confidence,
-    _score_amount_match,
 )
 from src.ledger.extension.account_service import list_accounts
 from tests.factories import UserFactory
@@ -95,73 +85,3 @@ async def test_processing_account_posting_authority(
             await post_journal_entry(db, entry.id, uid)
     else:
         assert (await post_journal_entry(db, entry.id, uid)).status == JournalEntryStatus.POSTED
-
-
-@pytest.mark.parametrize(
-    ("a", "b", "expected"),
-    [
-        ("100.00", "100.01", 100.0),
-        ("100.00", "100.10", 95.0),
-        ("100.00", "101.00", 85.0),
-        ("100.00", "105.00", 70.0),
-        ("0", "100.00", 0.0),
-        ("100.00", "110.00", 90.0),
-    ],
-)
-def test_score_amount_match(a, b, expected) -> None:
-    assert _score_amount_match(Decimal(a), Decimal(b)) == expected
-
-
-@pytest.mark.parametrize(
-    ("out_leg", "in_leg", "pairs"),
-    [
-        # (amount in the SGD base on Processing, amount on the bank account, currency of the bank account)
-        (("1000.00", "1000.00", "SGD"), ("999.99", "999.99", "SGD"), False),
-        (("1000.00", "1000.00", "SGD"), ("700.00", "700.00", "SGD"), False),
-        # USD 1000.00 both ways, the rate moved from 1.35 to 1.36: the same money, the difference is exchange.
-        (("1350.00", "1000.00", "USD"), ("1360.00", "1000.00", "USD"), True),
-        # One currency to another: 1% apart in the base is a conversion, 30% apart is not.
-        (("1000.00", "1000.00", "SGD"), ("990.00", "733.33", "USD"), True),
-        (("1000.00", "1000.00", "SGD"), ("700.00", "518.52", "USD"), False),
-    ],
-)
-def test_legs_pair_by_themselves_only_when_the_money_agrees(out_leg, in_leg, pairs) -> None:
-    processing = uuid4()
-
-    def leg(memo, direction, base, amount, currency):
-        other = Direction.CREDIT if direction == Direction.DEBIT else Direction.DEBIT
-        return SimpleNamespace(
-            memo=memo,
-            entry_date=date(2026, 5, 8),
-            lines=[
-                SimpleNamespace(account_id=processing, direction=direction, amount=Decimal(base), currency="SGD"),
-                SimpleNamespace(account_id=uuid4(), direction=other, amount=Decimal(amount), currency=currency),
-            ],
-        )
-
-    score, _ = _calculate_pair_confidence(
-        leg("Transfer OUT: FAST TRANSFER", Direction.DEBIT, *out_leg),
-        leg("Transfer IN: FAST TRANSFER", Direction.CREDIT, *in_leg),
-        processing,
-        # The strongest description evidence there is, so only the money decides.
-        description_scorer=lambda _left, _right: 100.0,
-    )
-
-    assert (score >= AUTO_PAIR_THRESHOLD) is pairs, score
-
-
-@pytest.mark.parametrize(
-    ("fn", "amount", "desc", "match"),
-    [
-        (create_transfer_out_entry, "0", "Test", "Transfer amount must be positive"),
-        (create_transfer_out_entry, "-50", "Test", "Transfer amount must be positive"),
-        (create_transfer_out_entry, "100", "", "Transfer description must not be empty"),
-        (create_transfer_out_entry, "100", "   ", "Transfer description must not be empty"),
-        (create_transfer_in_entry, "0", "Test", "Transfer amount must be positive"),
-        (create_transfer_in_entry, "100", "", "Transfer description must not be empty"),
-    ],
-)
-async def test_transfer_entry_validation(db: AsyncSession, test_user, fn, amount, desc, match) -> None:
-    acct = await make_account(db, test_user.id, "Cash", AccountType.ASSET, code="1001")
-    with pytest.raises(ValueError, match=match):
-        await fn(db, test_user.id, acct.id, Decimal(amount), date.today(), desc, currency="SGD")

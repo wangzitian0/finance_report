@@ -26,7 +26,6 @@ from src.ledger.base.vocabulary import (
     NON_CASH_ASSET_CODES,
     TO_CONFIRM_TAG,
     AccountType,
-    JournalEntryAuthorityState,
     JournalEntryStatus,
 )
 from src.ledger.orm.account import Account
@@ -91,8 +90,6 @@ def _to_journal_entry_view(
         status=row.status,
         base_currency=getattr(row, "base_currency", None),
         lines=lines,
-        decision_authority_state=getattr(row, "decision_authority_state", JournalEntryAuthorityState.LEGACY_UNPROVEN),
-        decision_anchor_id=getattr(row, "decision_anchor_id", None),
     )
 
 

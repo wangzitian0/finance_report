@@ -73,6 +73,9 @@ describe("BalanceSheetPage", () => {
     const amtBtn = F.btn("View source transactions for Cash");
     expect(amtBtn).toHaveClass("decoration-dotted");
     await F.assertLineageTriggers([amtBtn, F.btn("Cash")], "Opening deposit");
+    fireEvent.click(F.btn("Cash"));
+    expect(await F.fLnk("january.csv ↗")).toHaveAttribute("href", expect.stringMatching(/^\/statements\//));
+    expect(screen.getByText(/2026-01-15 · In .*1,000\.00 · PAYROLL/)).toBeInTheDocument();
   });
 
   it("shows neutral No entries yet instead of Balanced when ledger has zero entries", async () => {

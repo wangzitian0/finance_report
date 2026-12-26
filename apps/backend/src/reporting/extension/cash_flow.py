@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -19,7 +19,6 @@ from src.ledger import (
     AccountNature,
     AccountType,
     Direction,
-    JournalEntryAuthorityState,
     ProcessingAccount,
     DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE,
     TRANSFER_OPENING_EVENT_TYPE,
@@ -44,7 +43,7 @@ from src.reporting.extension._core import (
     _require_prefetched_rate,
 )
 from src.reporting.extension.category_nature import category_nature
-from src.reporting.extension.reporting_calc import ReportError, _normalize_currency, _quantize_money, is_proven
+from src.reporting.extension.reporting_calc import ReportError, _normalize_currency, _quantize_money
 from src.reporting.extension.reporting_standard import get_effective_reporting_standard
 
 _PROCESSING_ACCOUNT = ProcessingAccount()
@@ -57,15 +56,11 @@ CASH_FLOW_PROOF_REASON_TEXT: dict[str, str] = {
         "Your statements start after the first day of this period. "
         "Upload the earlier statements or choose a period that starts on or after your first statement."
     ),
-    "opening_position_unproven": ("An opening balance has no current source. Set it again under Settings, Accounts."),
     "cash_identity_compatibility_fallback": (
         "No bank account is marked as cash from a statement. Upload a bank statement so its account becomes cash."
     ),
     "cash_identity_missing": (
         "No cash account matches the account of a statement. Say which account your bank statement is of on its page."
-    ),
-    "cash_event_decision_unproven": (
-        "A cash movement of an entry has no current source. Void the entry on the Journal page and enter it again."
     ),
     "cash_event_classification_ambiguous": (
         "A cash movement is not classified as operating, investing, or financing. "
@@ -103,12 +98,6 @@ _EXPLICIT_EVENT_COMPANIONS: dict[str, frozenset[str]] = {
     DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE: frozenset({DEBT_TRANSFER_SETTLEMENT_EVENT_TYPE}),
 }
 # Each key classifies a counterpart line only on the account types listed with it.
-_INTENT_ACTIVITIES: dict[str, tuple[CashActivity, frozenset[AccountType]]] = {
-    "investment_purchase": ("Investing", frozenset({AccountType.ASSET})),
-    "investment_sale": ("Investing", frozenset({AccountType.ASSET})),
-    "loan_principal": ("Financing", frozenset({AccountType.LIABILITY})),
-    "card_repayment": ("Financing", frozenset({AccountType.LIABILITY})),
-}
 _CATEGORY_ACTIVITIES: dict[str, tuple[CashActivity, frozenset[AccountType]]] = {
     "LOAN_PRINCIPAL": ("Financing", frozenset({AccountType.LIABILITY})),
     "CARD_REPAYMENT": ("Financing", frozenset({AccountType.LIABILITY})),
@@ -130,9 +119,6 @@ class _EntryFacts:
     memo: str
     source_type: JournalEntrySourceType
     source_id: UUID | None
-    decision_anchor_id: UUID | None
-    decision_authority_state: JournalEntryAuthorityState
-    reviewed_intent: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,18 +157,10 @@ class _CashEvent:
     cash_lines: tuple[tuple[_LineFacts, AccountLike], ...]
     counterpart_lines: tuple[tuple[_LineFacts, AccountLike], ...]
 
-    @property
-    def has_authoritative_decision(self) -> bool:
-        return is_proven(self.entry)
-
     def _producer_activity(self) -> CashActivity | None:
         """Activity of a whole system event whose producer names it, e.g. a sale with its realized gain."""
         cash_event_types = {line.event_type for line, _account in self.cash_lines}
-        if not (
-            self.entry.source_type == JournalEntrySourceType.SYSTEM
-            and self.has_authoritative_decision
-            and len(cash_event_types) == 1
-        ):
+        if not (self.entry.source_type == JournalEntrySourceType.SYSTEM and len(cash_event_types) == 1):
             return None
         event_type = next(iter(cash_event_types))
         if event_type is None:
@@ -198,17 +176,9 @@ class _CashEvent:
         return self.entry.source_type in (JournalEntrySourceType.MANUAL, JournalEntrySourceType.USER_CONFIRMED)
 
     def _stated_activity(self, line: _LineFacts, account: AccountLike) -> CashActivity | None:
-        """What the event itself says about one counterpart line: the reviewed intent, then the line's category."""
-        if not self.has_authoritative_decision:
-            return None
-        for key, rules in (
-            (self.entry.reviewed_intent, _INTENT_ACTIVITIES),
-            (line.economic_category, _CATEGORY_ACTIVITIES),
-        ):
-            rule = rules.get(key or "")
-            if rule is not None and account.type in rule[1]:
-                return rule[0]
-        return None
+        """What the category of one counterpart line says about its cash."""
+        rule = _CATEGORY_ACTIVITIES.get(line.economic_category or "")
+        return rule[0] if rule is not None and account.type in rule[1] else None
 
     def _counterpart_activity(
         self,
@@ -245,8 +215,7 @@ class _CashEvent:
         if stated is not None:
             return stated
         if account.type in (AccountType.INCOME, AccountType.EXPENSE):
-            category = line.economic_category if self.has_authoritative_decision else None
-            nature = category_nature(category, account.type)
+            nature = category_nature(line.economic_category, account.type)
             if nature:
                 return NATURE_PLACEMENTS[(nature, framework_id)].cash_flow_activity
             if not disposed:
@@ -298,8 +267,6 @@ def _event_lineage(
         "journal_line_ids": [line.id for line, _account in all_lines],
         "source_type": event.entry.source_type.value,
         "source_id": event.entry.source_id,
-        "decision_anchor_id": event.entry.decision_anchor_id,
-        "decision_authority_state": event.entry.decision_authority_state.value,
         "event_types": sorted({line.event_type for line, _account in all_lines if line.event_type is not None}),
         "activity": activity,
         "reason_code": reason_code,
@@ -331,8 +298,6 @@ async def _load_cash_events(
                     memo=row.memo,
                     source_type=row.source_type,
                     source_id=row.source_id,
-                    decision_anchor_id=row.decision_anchor_id,
-                    decision_authority_state=row.decision_authority_state,
                 ),
                 [],
             )
@@ -352,29 +317,8 @@ async def _load_cash_events(
             )
         )
 
-    # Only a balance-sheet counterpart needs the reviewed intent; income, expense and equity speak for themselves.
-    # Earlier entries move the opening cash and claim no activity, so their intent is not read either.
-    intent_anchor_ids = {
-        entry.decision_anchor_id
-        for entry, lines in grouped.values()
-        if entry.decision_anchor_id is not None
-        and entry.entry_date >= start_date
-        and entry.decision_authority_state == JournalEntryAuthorityState.ANCHORED
-        and any(
-            account.id not in cash_account_ids and account.type in (AccountType.ASSET, AccountType.LIABILITY)
-            for _line, account in lines
-        )
-    }
-    intents = {}
-    if intent_anchor_ids:
-        from src.extraction import reviewed_intents_by_anchor
-
-        intents = await reviewed_intents_by_anchor(db, user_id=user_id, anchor_ids=intent_anchor_ids)
-
     events: list[_CashEvent] = []
     for entry, lines in grouped.values():
-        if (intent := intents.get(entry.decision_anchor_id)) is not None:
-            entry = replace(entry, reviewed_intent=intent.value)
         cash_lines = tuple(pair for pair in lines if pair[1].id in cash_account_ids)
         if not cash_lines:
             continue
@@ -660,11 +604,7 @@ async def _build_cash_flow(
         account_by_id=account_by_id,
     )
     opening_positions = await cash_opening_positions(db, user_id, as_of=end_date, cash_account_ids=effective_cash_ids)
-    proven_openings = {
-        (position.journal_entry_id, position.account_id): position
-        for position in opening_positions
-        if position.state == "authoritative"
-    }
+    openings = {(position.journal_entry_id, position.account_id): position for position in opening_positions}
 
     prior_date = start_date - timedelta(days=1) if start_date > date.min else start_date
     fx_needs: set[tuple[str, str, date, date | None, date | None]] = set()
@@ -728,8 +668,6 @@ async def _build_cash_flow(
         if not is_proven_empty:
             proof_reasons.add("cash_identity_missing")
 
-    if any(position.state != "authoritative" for position in opening_positions):
-        proof_reasons.add("opening_position_unproven")
     earliest_opening = earliest_opening_start(opening_positions)
     earliest_by_account: dict[UUID, date] = {}
     for position in opening_positions:
@@ -754,8 +692,6 @@ async def _build_cash_flow(
         beginning_cash += beginning_movement
         ending_movement = sum((converted_delta(line, end_date) for line, _ in event.cash_lines), Decimal("0"))
         ending_cash += ending_movement
-        if not event.has_authoritative_decision and (beginning_movement or ending_movement):
-            proof_reasons.add("cash_event_decision_unproven")
         if not (start_date <= event.entry.entry_date <= end_date):
             continue
 
@@ -763,7 +699,7 @@ async def _build_cash_flow(
             (line, account)
             for line, account in event.cash_lines
             if (
-                (position := proven_openings.get((event.entry.id, account.id))) is not None
+                (position := openings.get((event.entry.id, account.id))) is not None
                 and position.effective_date == event.entry.entry_date
                 and position.currency == line.currency
                 and position.amount == _cash_delta(line)
@@ -775,7 +711,6 @@ async def _build_cash_flow(
             if (
                 line.event_type in (account_service.CROSS_PERIOD_GAP_PLUG_EVENT_TYPE, TRANSFER_OPENING_EVENT_TYPE)
                 and event.entry.source_type in (JournalEntrySourceType.SYSTEM, JournalEntrySourceType.BOOK)
-                and event.has_authoritative_decision
             )
         )
         if true_opening_lines:

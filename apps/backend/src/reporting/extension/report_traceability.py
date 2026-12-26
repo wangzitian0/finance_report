@@ -40,7 +40,6 @@ def _write_anchor_details(lines_by_id: dict[str, dict[str, Any]], collected: _Co
 
 
 def _detail(
-    c: PackageSectionContribution[Any],
     *,
     identifier: str,
     source_kind: str,
@@ -49,23 +48,18 @@ def _detail(
     amount: Decimal | None,
     currency: str | None,
     basis: str,
-    reason_after_extra: bool = False,
     **extra: str | Decimal | None,
 ) -> dict[str, str | Decimal | None]:
-    base: dict[str, str | Decimal | None] = {
+    return {
         "identifier": identifier,
         "source_kind": source_kind,
         "source_id": source_id,
         "source_type": source_type,
         "amount": amount,
         "currency": currency,
-        "review_state": "current_authoritative_decision" if c.is_authoritative else "unproven",
-        "decision_id": str(c.decision_id) if c.decision_id else None,
         "contribution_basis": basis,
+        **extra,
     }
-    if reason_after_extra:
-        return {**base, **extra, "reason_code": c.reason_code}
-    return {**base, "reason_code": c.reason_code, **extra}
 
 
 def _details_for_line(
@@ -77,7 +71,6 @@ def _details_for_line(
         ccy = src.statement_currency if src is not None else None
         return "source_anchor", [
             _detail(
-                c,
                 identifier=ref,
                 source_kind="statement_extraction_result",
                 source_id=ref.partition(":")[2],
@@ -93,7 +86,6 @@ def _details_for_line(
         stype = val.source.value if val.source is not None else "valuation_observation"
         return "source_anchor", [
             _detail(
-                c,
                 identifier=ref,
                 source_kind="pricing_valuation_observation",
                 source_id=ref.partition(":")[2],
@@ -111,7 +103,6 @@ def _details_for_line(
         pos = c.payload
         return "ledger_anchor", [
             _detail(
-                c,
                 identifier=c.input_refs[0],
                 source_kind="opening_position",
                 source_id=str(pos.account_id),
@@ -124,15 +115,13 @@ def _details_for_line(
     expected_type = _LINE_ACCOUNT_TYPES.get(line_id)
     return "ledger_anchor", [
         _detail(
-            c,
             identifier=f"journal_line:{jl.line_id}",
             source_kind="journal_line",
             source_id=str(jl.line_id),
-            source_type="decision_anchored_journal",
+            source_type="journal_entry",
             amount=jl.amount,
             currency=jl.currency,
             basis="ledger_line_amount",
-            reason_after_extra=True,
             journal_entry_id=str(c.payload.entry_id),
             account_id=str(jl.account_id),
             account_type=jl.account_type.value.lower(),
@@ -154,7 +143,7 @@ async def build_personal_report_package_traceability_payload(
             if section_id in c.section_ids:
                 anchor_name, details = _details_for_line(c, line_id=line_id)
                 _collect_anchor_details(collected, line_id, anchor_name, details)
-                if not c.is_authoritative:
+                if c.reason_code:
                     line["blocker_codes"] = sorted({*line.get("blocker_codes", []), "unproven_package_input"})
 
     _collect_anchor_details(
@@ -169,10 +158,7 @@ async def build_personal_report_package_traceability_payload(
                 "source_type": "static_contract",
                 "amount": None,
                 "currency": None,
-                "review_state": "not_applicable",
-                "decision_id": None,
                 "contribution_basis": "static_disclosure_contract",
-                "reason_code": None,
             }
         ],
     )

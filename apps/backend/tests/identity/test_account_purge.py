@@ -7,8 +7,6 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import func, select
 
-from src.audit.base.trace import TraceCausality, TraceRecordType, TraceResult, TraceScopeKind, TraceTargetClass
-from src.audit.orm.trace_record import TraceRecordParentRow, TraceRecordRow
 from src.extraction import BankStatementStatus, Stage1Status, TransactionDirection
 from src.extraction.orm.layer2 import AtomicTransaction, AtomicTransactionSourceDocument
 from src.extraction.orm.reviewed_statement_envelope import ReviewedStatementEnvelope, StatementExtractionResultRecord
@@ -25,10 +23,11 @@ from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
 from src.old_tables import (
     DispositionKind,
-    ReconciliationMatch,
     ReconciliationStatus,
     ReconciliationTransferPair,
     ReconciliationTransferPairLeg,
+    TraceRecordParentRow,
+    TraceRecordRow,
     TransferPairDecision,
     TransferPairLegRole,
     TransferPairReviewState,
@@ -225,7 +224,7 @@ class TestStagingTenantRotation:
             target_kind="STATEMENT",
             target_id=str(stmt.id),
             target_version="1",
-            target_class=TraceTargetClass.GENERAL,
+            target_class="GENERAL",
             assertion_kind="CHECK",
             assertion_id="balance",
             assertion_version="1",
@@ -244,11 +243,11 @@ class TestStagingTenantRotation:
             [
                 TraceRecordRow(
                     id=obs_id,
-                    scope_kind=TraceScopeKind.TENANT,
+                    scope_kind="TENANT",
                     scope_id=str(victim.id),
-                    record_type=TraceRecordType.OBSERVATION,
+                    record_type="OBSERVATION",
                     authority_tier="CODE-ONLY",
-                    result=TraceResult.PASS,
+                    result="PASS",
                     causality=None,
                     parent_count=0,
                     content_digest="1" * 64,
@@ -256,23 +255,23 @@ class TestStagingTenantRotation:
                 ),
                 TraceRecordRow(
                     id=dec_id,
-                    scope_kind=TraceScopeKind.TENANT,
+                    scope_kind="TENANT",
                     scope_id=str(victim.id),
-                    record_type=TraceRecordType.DECISION,
+                    record_type="DECISION",
                     authority_tier="CODE-ONLY",
-                    result=TraceResult.AUTHORITATIVE,
-                    causality=TraceCausality.DIRECT,
+                    result="AUTHORITATIVE",
+                    causality="DIRECT",
                     parent_count=1,
                     content_digest="2" * 64,
                     **common_trace,
                 ),
                 TraceRecordRow(
                     id=uuid4(),
-                    scope_kind=TraceScopeKind.TENANT,
+                    scope_kind="TENANT",
                     scope_id=str(bystander.id),
-                    record_type=TraceRecordType.OBSERVATION,
+                    record_type="OBSERVATION",
                     authority_tier="CODE-ONLY",
-                    result=TraceResult.PASS,
+                    result="PASS",
                     causality=None,
                     parent_count=0,
                     content_digest="3" * 64,
@@ -283,9 +282,7 @@ class TestStagingTenantRotation:
         await db.flush()
         db.add_all(
             [
-                TraceRecordParentRow(
-                    scope_kind=TraceScopeKind.TENANT, scope_id=str(victim.id), record_id=dec_id, parent_id=obs_id
-                ),
+                TraceRecordParentRow(scope_kind="TENANT", scope_id=str(victim.id), record_id=dec_id, parent_id=obs_id),
                 StatementExtractionResultRecord(
                     id=ext_res_id,
                     user_id=victim.id,

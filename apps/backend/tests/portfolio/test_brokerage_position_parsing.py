@@ -1,13 +1,11 @@
-import asyncio
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.audit import SqlTraceRecordRepository, TraceEmitter
 from src.book import settle_accounts
 from src.composition import compose_statement_posting_dependencies
 from src.extraction import (
@@ -19,9 +17,7 @@ from src.extraction import (
     StatementEvidenceType,
     StatementExtractionResult,
     StatementSourceType,
-    TransactionDirection,
     book_read_statement,
-    extraction_trace_policy_registry,
     parse_brokerage_csv_payload,
 )
 from src.extraction.extension.brokerage_positions import (
@@ -33,7 +29,6 @@ from src.extraction.extension.brokerage_positions import (
     detect_broker,
     parse_brokerage_positions,
 )
-from src.extraction.extension.extraction_trace import build_extraction_trace_records
 from src.extraction.extension.statement_results import persist_statement_extraction_result
 from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.layer2 import AssetType, AtomicPosition, AtomicTransaction
@@ -470,16 +465,7 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_cleanu
             model="fixture-model-v1",
         ),
     )
-    traces = build_extraction_trace_records(
-        ext_del,
-        user_id=test_user.id,
-        execution_id=f"clean-del:{stmt_del.id}",
-        occurred_at=datetime.now(UTC),
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces)
-    await persist_statement_extraction_result(
-        db, statement=stmt_del, result=ext_del, source_trace_record_id=traces[0].record_id
-    )
+    await persist_statement_extraction_result(db, statement=stmt_del, result=ext_del)
     await db.commit()
 
     await _book(db, stmt_del.id, test_user.id)
@@ -555,16 +541,7 @@ async def test_brokerage_cash_vs_securities_custody_separation_and_retire_cleanu
             model="fixture-model-v1",
         ),
     )
-    traces_rej = build_extraction_trace_records(
-        ext_rej,
-        user_id=test_user.id,
-        execution_id=f"clean-rej:{stmt_rej.id}",
-        occurred_at=datetime.now(UTC),
-    )
-    await TraceEmitter(SqlTraceRecordRepository(db, extraction_trace_policy_registry())).emit_many(traces_rej)
-    await persist_statement_extraction_result(
-        db, statement=stmt_rej, result=ext_rej, source_trace_record_id=traces_rej[0].record_id
-    )
+    await persist_statement_extraction_result(db, statement=stmt_rej, result=ext_rej)
     await db.flush()
     await InvestmentAccountingService().post_buy(
         db,

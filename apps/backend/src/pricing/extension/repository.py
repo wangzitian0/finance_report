@@ -26,7 +26,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.pricing.base.observation import Authority, ObservationSource, PriceObservation, pricing_valuation_lineage_id
+from src.pricing.base.observation import Authority, ObservationSource, PriceObservation
 from src.pricing.base.subject import PriceableSubject, SubjectKind
 from src.pricing.orm.manual_valuation import ManualValuationSnapshot
 from src.pricing.orm.market_data import FxRate, StockPrice
@@ -84,7 +84,6 @@ class SqlObservationRepository:
                 source=ObservationSource.STATEMENT,
                 authority=Authority.STATEMENT,
                 currency=row.currency,
-                lineage_id=f"statement-price:{row.source_observation_id}",
             )
             for row in rows
         ]
@@ -113,7 +112,6 @@ class SqlObservationRepository:
                 source=ObservationSource.CRAWLER,
                 authority=Authority.CRAWLER,
                 currency=None,
-                lineage_id=f"fx-rate:{row.id}",
             )
             for row in rows
         ]
@@ -140,7 +138,6 @@ class SqlObservationRepository:
                 source=ObservationSource.CRAWLER,
                 authority=Authority.CRAWLER,
                 currency=row.currency,
-                lineage_id=f"stock-price:{row.id}",
             )
             for row in price_rows
         ]
@@ -167,11 +164,6 @@ class SqlObservationRepository:
                     source=ObservationSource.OVERRIDE,
                     authority=Authority.OVERRIDE,
                     currency=row.currency,
-                    lineage_id=pricing_valuation_lineage_id(
-                        subject=subject,
-                        source="override",
-                        as_of=row.price_date,
-                    ),
                 )
                 for row in override_rows
             )
@@ -212,11 +204,6 @@ class SqlObservationRepository:
                 source=ObservationSource.MANUAL,
                 authority=Authority.MANUAL,
                 currency=row.currency,
-                lineage_id=pricing_valuation_lineage_id(
-                    subject=subject,
-                    source=row.source,
-                    as_of=row.as_of_date,
-                ),
             )
             for row in rows
         ]

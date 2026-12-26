@@ -1,7 +1,6 @@
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
 
@@ -42,14 +41,8 @@ async def test_midperiod_source_lineage_preserves_cutoff(uploaded_pdf, client, d
             )
         ).json()["details"]
         assert len(details) == line["source_anchor"]["detail_count"] and any(
-            i["identifier"] == f"statement_result:{source.source_result_id}"
-            and i["decision_id"] == str(source.decision_id)
-            for i in details
+            i["identifier"] == f"statement_result:{source.source_result_id}" for i in details
         )
-        manifest = (await client.get("/reports/package/manifest-entries", params={**period, "limit": 500})).json()[
-            "entries"
-        ]
-        assert any(i["decision_id"] == str(source.decision_id) for i in manifest)
         contribs = await assembler._contributions(
             db, user_id=uploaded_pdf.user_id, start_date=date(2026, 1, 1), end_date=cutoff, as_of_date=cutoff
         )
@@ -88,7 +81,6 @@ def test_future_positions_are_not_stock_evidence(source_end: date, stock_allowed
         effective_period_start=date(2026, 1, 1),
         effective_period_end=source_end,
         input_refs=("statement:future",),
-        decision=None,
     )
     contrib = _statement_section_contribution(
         source, start_date=date(2026, 1, 1), end_date=date(2026, 1, 7), as_of_date=date(2026, 1, 7)

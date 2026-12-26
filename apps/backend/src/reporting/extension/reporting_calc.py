@@ -16,11 +16,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from src.audit import DataProvenance, JournalEntrySourceType, normalize_currency_code, normalize_source_type
 from src.audit.money import to_money
-from src.ledger import AccountLike, AccountType, Direction, JournalEntryAuthorityState, JournalLineLike
+from src.ledger import AccountLike, AccountType, Direction, JournalLineLike
 from src.platform.base.errors import DomainError
 
 _IMPORTED_SOURCE_TYPES = {
@@ -150,13 +150,6 @@ def _provenance_from_source_type(source_type: JournalEntrySourceType | str | Non
     if normalized in _DERIVED_SOURCE_TYPES:
         return "derived"
     return None
-
-
-def is_proven(entry: Any) -> bool:
-    """An entry of the book follows from the statement rows. Any other entry names the decision that made it."""
-    return entry.source_type == JournalEntrySourceType.BOOK or (
-        entry.decision_authority_state == JournalEntryAuthorityState.ANCHORED and entry.decision_anchor_id is not None
-    )
 
 
 def _combine_provenance(values: Sequence[DataProvenance | None]) -> DataProvenance | None:

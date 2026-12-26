@@ -13,7 +13,6 @@ from src.ledger import (
     MAX_JOURNAL_LINE_FX_RATE as _MAX_FX,
     ConfidenceTier,
     Direction,
-    JournalEntryAuthorityState,
     JournalEntryStatus,
     validate_journal_line_amount,
     validate_journal_line_fx_rate,
@@ -64,7 +63,6 @@ class JournalEntryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     entry_date: date
     memo: Text500
-    rationale: Text500 = "Manual entry submitted by account owner."
     lines: Annotated[list[JournalLineCreate], Field(min_length=2)]
 
 
@@ -73,8 +71,6 @@ class JournalEntryResponse(JournalEntryBase, BaseResponse):
     user_id: UUID
     status: JournalEntryStatus
     confidence_tier: ConfidenceTier | None = None
-    decision_authority_state: JournalEntryAuthorityState
-    decision_anchor_id: UUID | None = None
     void_reason: str | None = None
     void_reversal_entry_id: UUID | None = None
     is_reversal: bool = False

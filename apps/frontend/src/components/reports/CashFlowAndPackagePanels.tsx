@@ -10,12 +10,10 @@ import { ExportCsvButton, FxWarningBanner, ReportPageShell, ReportToolbar } from
 import { UnconfirmedCashAccounts } from "@/components/reports/UnconfirmedCashAccounts";
 import {
   FRAMEWORK_LABELS,
-  LineagePanelModal,
   PackageAnnualizedScheduleSection,
   PackageCover,
   PackageExportContractSection,
   PackageFrameworkSelection,
-  PackageInputManifestSection,
   PackageLoadingSkeleton,
   PackageNotesSection,
   PackageReadinessSection,
@@ -25,14 +23,11 @@ import {
   PackageTableOfContents,
   PackageTraceabilitySection,
   packageTocLinks,
-  type LineagePanelState,
 } from "@/components/reports/package/shared";
 import { track, ANALYTICS_EVENTS } from "@/lib/observability/analytics";
 import { apiOperation, apiOperationDownload } from "@/lib/api";
 import { compareAmounts, formatCurrencyLocale, toDecimal } from "@/lib/audit/money";
 import { formatDateDisplay } from "@/lib/date";
-import { lineageQuery } from "@/lib/reporting/lineage";
-import { loadLineageAnchorForLine } from "@/lib/reporting/packageEvidence";
 import { useApiQuery } from "@/hooks/useApiQuery";
 import { useReportingStandard } from "@/hooks/useReportingStandard";
 import {
@@ -328,9 +323,7 @@ export function CashFlowPanel({ filters }: { filters: ReportFilters }) {
             )}
             {unverified && !incompleteOpeningCoverage && (
               <p className="mt-2 text-xs text-[var(--warning)]">
-                {report?.proof_reasons?.includes("opening_position_unproven")
-                  ? "Opening balance evidence needs review before cash flow can be verified."
-                  : "Cash flow evidence needs review before this report can be verified."}
+                Cash flow evidence needs review before this report can be verified.
               </p>
             )}
             <UnconfirmedCashAccounts names={report?.unconfirmed_cash_accounts} />
@@ -394,7 +387,6 @@ export function PackagePanel({ filters }: { filters: ReportFilters }) {
   const periodKey = `${startDate}|${reportDate}|${currency ?? ""}`;
   const [openSnapshot, setOpenSnapshot] = useState<{ id: string; periodKey: string } | null>(null);
   const selectedSnapshotId = openSnapshot?.periodKey === periodKey ? openSnapshot.id : null;
-  const [lineagePanel, setLineagePanel] = useState<LineagePanelState | null>(null);
   const [snapshotError, setSnapshotError] = useState<string | null>(null);
   const [generatingSnapshot, setGeneratingSnapshot] = useState(false);
   const [downloadingSnapshot, setDownloadingSnapshot] = useState<string | null>(null);
@@ -410,50 +402,6 @@ export function PackagePanel({ filters }: { filters: ReportFilters }) {
   } = usePersonalReportPackage(pickedFrameworkId, reportDate, selectedSnapshotId, startDate, currency, filters.ready);
   const reportingStandard = useReportingStandard();
   const selectedFrameworkId = pickedFrameworkId ?? reportingStandard.standard;
-
-  async function openLineagePanel(shownDocument: PersonalReportPackageDocument, line: PersonalReportPackageTraceabilityLineSummary) {
-    setLineagePanel({ line, response: null, isLoading: true, error: null });
-    // The preview has no identifiers: read the first page of the line, then ask the graph (#2583 S8).
-    let anchor;
-    try {
-      anchor = await loadLineageAnchorForLine(queryClient, shownDocument, line);
-    } catch (err) {
-      setLineagePanel({
-        line,
-        response: null,
-        isLoading: false,
-        error: err instanceof Error ? err.message : "Failed to load the evidence of this line.",
-      });
-      return;
-    }
-    if (!anchor) {
-      setLineagePanel({
-        line,
-        response: {
-          anchor: null,
-          nodes: [],
-          edges: [],
-          blockers: [{ code: "lineage_anchor_missing", message: "No graph-compatible UUID anchor exists for this traceability row." }],
-          max_depth: 6,
-        },
-        isLoading: false,
-        error: null,
-      });
-      return;
-    }
-
-    try {
-      const response = await apiOperation("get_evidence_lineage_statements_evidence_lineage_get", { query: lineageQuery(anchor) });
-      setLineagePanel({ line, response, isLoading: false, error: null });
-    } catch (err) {
-      setLineagePanel({
-        line,
-        response: null,
-        isLoading: false,
-        error: err instanceof Error ? err.message : "Failed to load evidence lineage.",
-      });
-    }
-  }
 
   async function createPackageSnapshot(frameworkId: PersonalReportingFrameworkId) {
     setGeneratingSnapshot(true);
@@ -592,18 +540,11 @@ export function PackagePanel({ filters }: { filters: ReportFilters }) {
       </section>
 
       <PackageReadinessSection readiness={packageDocument.readiness} />
-      <PackageInputManifestSection coverage={packageDocument.readiness.input_coverage} document={packageDocument} />
       <PackageSectionCards sections={packageDocument.sections} includeRestricted={packageDocument.context.include_restricted} />
       <PackageAnnualizedScheduleSection schedule={packageDocument.sections.annualized_income_long_term} />
       <PackageNotesSection notes={packageDocument.sections.notes} />
-      <PackageTraceabilitySection
-        appendix={packageDocument.sections.traceability_appendix}
-        document={packageDocument}
-        onTrace={(line) => void openLineagePanel(packageDocument, line)}
-      />
+      <PackageTraceabilitySection appendix={packageDocument.sections.traceability_appendix} document={packageDocument} />
       <PackageExportContractSection contract={packageDocument.contract} frameworkId={packageDocument.context.framework_id} />
-
-      {lineagePanel ? <LineagePanelModal panel={lineagePanel} onClose={() => setLineagePanel(null)} /> : null}
     </div>
   );
 }

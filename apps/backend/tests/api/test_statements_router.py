@@ -5,41 +5,30 @@ import hashlib
 import time
 from datetime import date
 from decimal import Decimal
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
 
 import pytest
 from fastapi import status
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import settings
 from src.extraction import (
     BankStatementStatus,
     DocumentSource,
     DocumentStatus,
-    DocumentType,
     ExtractedTransactionRow,
     ExtractionError,
     ParseJob,
     TransactionDirection,
-    get_current_statement_extraction_result,
-    load_evidence_lineage,
 )
-from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.extension import (
     statement_parsing as statement_parsing_mod,
     statement_pipeline,
-    statement_validation as statement_validation_mod,
 )
 from src.extraction.extension.deduplication import DeduplicationService
-from src.extraction.orm.layer2 import AtomicTransaction
+from src.extraction.orm.layer1 import UploadedDocument
 from src.extraction.orm.statement_summary import StatementSummary
-from src.ledger import JournalEntryStatus
-from src.ledger.orm.journal import JournalEntry, JournalLine
-from src.runtime import StorageError
 from tests.api._statement_router_fixtures import (
     _compose_mock_ingestion,
     add_statement,
@@ -50,7 +39,6 @@ from tests.api._statement_router_fixtures import (
     seed_uploaded_document,
 )
 from tests.api.conftest import DummyStorage
-from tests.extraction._statement_run_helpers import make_account
 from tests.factories import AccountFactory, UserFactory
 
 pytestmark = pytest.mark.asyncio
@@ -193,22 +181,16 @@ async def test_upload_ocr_pipeline_source_and_audit_logs(client: AsyncClient, db
     assert (resp := await _post_upload(client, "staging-audit.pdf", content)).status_code == status.HTTP_202_ACCEPTED
     created = resp.json()
     document = await db.get(UploadedDocument, (await db.get(StatementSummary, created["id"])).uploaded_document_id)
-    bundle = await load_evidence_lineage(
-        db, user_id=document.user_id, entity_type="uploaded_document", entity_id=document.id
-    )
-    assert bundle.anchor is not None
     assert (
         created["status"],
         document.original_filename,
         document.file_path,
         document.status,
-        bundle.anchor.properties["original_filename"],
     ) == (
         BankStatementStatus.PARSING.value,
         "staging-audit.pdf",
         created["file_path"],
         DocumentStatus.UPLOADED,
-        "staging-audit.pdf",
     )
     await statement_pipeline.wait_for_parse_tasks()
     job = mock_parse.await_args.kwargs["job"]

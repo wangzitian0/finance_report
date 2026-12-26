@@ -98,7 +98,7 @@ class JournalEntry(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
         default=JournalEntrySourceType.MANUAL,
     )
     source_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
-    # TraceRecord is the sole owner of target, policy, and assurance metadata.
+    # Only entries of the old books have a value in these two columns. A later migration drops them.
     decision_anchor_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("trace_records.id", ondelete="RESTRICT"),

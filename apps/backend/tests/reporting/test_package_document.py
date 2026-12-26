@@ -4,11 +4,11 @@ import ast
 import copy
 import json
 import typing
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -16,25 +16,10 @@ from pydantic import BaseModel, ValidationError
 import src.reporting.extension.framework_report as framework_report_mod
 import src.reporting.extension.income_statement as income_statement_mod
 import src.reporting.extension.package_document as package_document_mod
-from src.audit import (
-    Money,
-    TraceAuthorityProfile,
-    TraceCausality,
-    TraceDecisionOutcome,
-    TraceDecisionRef,
-    TraceRecord,
-    TraceRecordValidationError,
-    TraceResult,
-    TraceScope,
-    TraceTargetClass,
-    VersionedTraceRef,
-)
-from src.extraction import StatementSourceType
+from src.audit import Money
 from src.ledger import AccountType, Entry, post_entry
-from src.reporting import personal_report_package_decision_ref, personal_report_package_target
 from src.reporting.base.cash_flow_types import CashFlowBridge
 from src.reporting.base.package_contribution import PackageCashInputs, PackageSectionContribution
-from src.reporting.base.package_decision import PackageReadinessDecisionPolicy
 from src.reporting.extension.balance_sheet import generate_balance_sheet as real_generate_balance_sheet
 from src.reporting.extension.package_document import (
     PackageAssembler,
@@ -46,185 +31,14 @@ from src.reporting.extension.report_traceability import (
     build_personal_report_package_traceability_payload as real_build_traceability,
 )
 from src.schemas.reporting import (
-    PersonalReportPackageDocument,
-    PersonalReportPackageDocumentLifecycle,
     PersonalReportPackageDocumentV2,
-    PersonalReportPackageInputCoverage,
-    PersonalReportPackageReadinessState,
 )
 from tests.reporting._report_fixtures import seed_accounts
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 
 
-class _InputPolicy:
-    assertion = VersionedTraceRef("ledger_authority", "fixture", "1")
-    authority = TraceAuthorityProfile(
-        package="ledger",
-        tier="CODE-ONLY",
-        proof_kind="exact",
-        provenance="deterministic",
-        execution_stage="product.runtime",
-        assertion_owner_digest="a" * 64,
-        producer_version="1",
-    )
-    causality = TraceCausality.DIRECT
-    target_class = TraceTargetClass.FINANCIAL
-
-    def fold(self, parents):
-        return TraceDecisionOutcome(TraceResult.AUTHORITATIVE, "fixture_authorized")
-
-
-def _obs(*, scope, target, reason_code: str = "fixture_input"):
-    return TraceRecord.observation(
-        scope=scope,
-        target=target,
-        target_class=TraceTargetClass.FINANCIAL,
-        assertion=VersionedTraceRef("invariant", reason_code, "1"),
-        authority=_InputPolicy.authority,
-        result=TraceResult.PASS,
-        execution_id="package-fixture",
-        evidence_manifest_digest="b" * 64,
-        occurred_at=datetime(2026, 7, 18, tzinfo=UTC),
-        score=None,
-        reason_code=reason_code,
-    )
-
-
-def test_reporting_package_document_1_2_6_7_contract_and_closure() -> None:
-    schema = PersonalReportPackageDocument.model_json_schema()
-    assert {
-        "schema_version",
-        "lifecycle",
-        "status",
-        "contract",
-        "readiness",
-        "input_manifest",
-        "sections",
-    } <= set(schema["required"])
-    sec_schema = schema["$defs"]["PersonalReportPackageSections"]
-    assert {
-        "balance_sheet",
-        "income_statement",
-        "cash_flow",
-        "investment_performance",
-        "annualized_income_long_term",
-        "notes",
-        "traceability_appendix",
-    } <= set(sec_schema["required"]) and sec_schema["additionalProperties"] is False
-
-    assert "framework_policy" not in schema["properties"]
-
-    ready = PackageAssembler._readiness(
-        coverage=PersonalReportPackageInputCoverage(manifest_decision_count=1, authoritative_input_count=1),
-    )
-    draft = PackageAssembler._readiness(
-        coverage=PersonalReportPackageInputCoverage(
-            manifest_decision_count=1, authoritative_input_count=1, unproven_input_count=3
-        ),
-    )
-    assert (
-        ready.state is PersonalReportPackageReadinessState.READY
-        and draft.state is PersonalReportPackageReadinessState.BLOCKED
-    )
-    assert {b.code for b in draft.blockers} == {"unproven_package_input"}
-
-    router_src = "\n".join(
-        p.read_text() for p in sorted((REPOSITORY_ROOT / "apps/backend/src/routers/reports").glob("*.py"))
-    )
-    asm_src = (REPOSITORY_ROOT / "apps/backend/src/reporting/extension/package_document.py").read_text()
-    trace_src = (REPOSITORY_ROOT / "apps/backend/src/reporting/extension/report_traceability.py").read_text()
-    assert "PackageAssembler," in router_src and all(
-        s not in router_src
-        for s in (
-            "async def _personal_report_package_section_payloads",
-            "async def _build_personal_report_package_snapshot_data",
-            "elif report_type == ExportReportType.PACKAGE",
-        )
-    )
-    assert (
-        '"get_personal_report_package_readiness"'
-        not in (REPOSITORY_ROOT / "apps/backend/src/reporting/__init__.py").read_text()
-    )
-    assert all(raw not in asm_src for raw in ("AtomicPosition", "ManualValuationSnapshot", "DividendIncome"))
-    assert (
-        "class PackageSectionContribution"
-        in (REPOSITORY_ROOT / "apps/backend/src/reporting/base/package_contribution.py").read_text()
-    )
-    assert all(
-        b in asm_src
-        for b in (
-            "list_statement_contributions",
-            "list_journal_contributions",
-            "resolve_manual_valuation_contributions",
-            "resolve_selected_market_valuation_contribution",
-        )
-    )
-    sig = asm_src.split("async def _input_manifest", 1)[1].split(") ->", 1)[0]
-    assert (
-        "contributions:" in sig
-        and "traceability:" not in sig
-        and "contributions: tuple[PackageSectionContribution" in trace_src
-    )
-    assert all(
-        raw not in trace_src
-        for raw in (
-            "AtomicPosition",
-            "ManualValuationSnapshot",
-            "DividendIncome",
-            "MarketDataOverride",
-            "JournalEntry",
-            "StatementSummary",
-        )
-    )
-
-    prod = REPOSITORY_ROOT / "apps/backend/src"
-    assert [
-        p.relative_to(REPOSITORY_ROOT).as_posix()
-        for p in prod.rglob("*.py")
-        if any(
-            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "PersonalReportPackageDocument"
-            for n in ast.walk(ast.parse(p.read_text()))
-        )
-    ] == ["apps/backend/src/reporting/extension/package_document.py"]
-    assert all(
-        not (REPOSITORY_ROOT / r).exists()
-        for r in (
-            "apps/backend/src/reporting/extension/report_readiness.py",
-            "apps/backend/src/reporting/extension/confidence_metric.py",
-        )
-    )
-    assert all("get_personal_report_package_readiness" not in p.read_text() for p in prod.rglob("*.py"))
-
-
-def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None:
-    scope, input_t, pkg_t = (
-        TraceScope.tenant(uuid4()),
-        VersionedTraceRef("journal_command", "entry-1", "1"),
-        VersionedTraceRef("personal_report_package", "snapshot-1", "c" * 64),
-    )
-    in_obs = _obs(scope=scope, target=input_t)
-    in_dec = TraceRecord.decision(
-        scope=scope,
-        target=input_t,
-        policy=_InputPolicy(),
-        execution_id=in_obs.execution_id,
-        occurred_at=in_obs.occurred_at,
-        parents=(in_obs,),
-    )
-    sec_obs = _obs(scope=scope, target=pkg_t, reason_code="package_sections_valid")
-    dec = TraceRecord.decision(
-        scope=scope,
-        target=pkg_t,
-        policy=PackageReadinessDecisionPolicy(),
-        execution_id="package-fixture",
-        occurred_at=sec_obs.occurred_at,
-        parents=(sec_obs, in_dec),
-    )
-    assert dec.result is TraceResult.AUTHORITATIVE and dec.parent_ids == tuple(
-        sorted((sec_obs.record_id, in_dec.record_id), key=str)
-    )
-
+def test_the_sections_of_a_package_that_disagree_block_it() -> None:
     p_start, p_end = date(2025, 1, 1), date(2025, 12, 31)
     sections = SimpleNamespace(
         balance_sheet=SimpleNamespace(
@@ -283,15 +97,8 @@ def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None
         contributions=c,
         cash_inputs=PackageCashInputs.missing(),
     )
-    b_auth = blockers((SimpleNamespace(is_authoritative=True, section_ids=("balance_sheet",)),))
-    assert (
-        PackageAssembler._readiness(
-            coverage=PersonalReportPackageInputCoverage(manifest_decision_count=1, authoritative_input_count=1),
-            section_blockers=b_auth,
-        ).state
-        is PersonalReportPackageReadinessState.BLOCKED
-    )
-    assert {b.code for b in b_auth} == {
+    found = blockers((object(),))
+    assert {b.code for b in found} == {
         "balance_sheet_equation_failed",
         "cash_flow_bridge_failed",
         "cash_flow_rollforward_failed",
@@ -315,15 +122,11 @@ def test_reporting_package_document_3_trust_is_one_trace_decision_fold() -> None
         ["cash_event_classification_ambiguous"],
     )
     assert "cash_event_classification_ambiguous" not in {b.code for b in blockers()}
-    assert "cash_event_classification_ambiguous" in {
-        b.code for b in blockers((SimpleNamespace(is_authoritative=False, section_ids=("cash_flow",)),))
-    }
+    assert "cash_event_classification_ambiguous" in {b.code for b in blockers((object(),))}
     sections.cash_flow.proof_reasons = ["opening_coverage_starts_after_period"]
-    assert next(
-        b
-        for b in blockers((SimpleNamespace(is_authoritative=True, section_ids=("cash_flow",)),))
-        if b.code == "opening_coverage_starts_after_period"
-    ).reason.startswith("Your statements start after the first day of this period.")
+    assert next(b for b in blockers((object(),)) if b.code == "opening_coverage_starts_after_period").reason.startswith(
+        "Your statements start after the first day of this period."
+    )
 
     sections.cash_flow.cash_bridge.opening_gap_months = ["2026-02", "2026-03"]
     gap_blocker = next(b for b in blockers() if b.code == "statement_continuity_gap")
@@ -349,7 +152,7 @@ def test_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
         and n.args
         and isinstance(n.args[0], ast.Constant)
     }
-    assert len(emitted) >= 6 and emitted == set(CASH_FLOW_PROOF_REASON_TEXT)
+    assert len(emitted) >= 4 and emitted == set(CASH_FLOW_PROOF_REASON_TEXT)
     texts = [cash_flow_proof_reason_text(c) for c in sorted(emitted)]
     assert (
         CASH_FLOW_UNPROVEN_FALLBACK_TEXT not in texts
@@ -374,175 +177,23 @@ def test_reporting_2466_1_proof_reasons_cash_inputs_and_contributions() -> None:
         with pytest.raises(ValueError, match=m):
             PackageCashInputs(**kw)
 
-    dec = TraceDecisionRef(
-        decision_id=uuid4(),
-        target=VersionedTraceRef("journal_command", "entry-1", "1"),
-        assertion=VersionedTraceRef("ledger_authority", "posted", "1"),
-    )
-    for st in (
-        {"section_ids": (), "state": "unproven", "decision": None, "reason_code": "m"},
-        {
-            "section_ids": ("balance_sheet",),
-            "state": "unproven",
-            "decision": None,
-            "reason_code": "m",
-            "input_refs": (),
-        },
-        {"section_ids": ("balance_sheet",), "state": "unproven", "decision": None, "reason_code": None},
-        {"section_ids": ("balance_sheet",), "state": "unproven", "decision": dec, "reason_code": "m"},
-    ):
+    for section_ids, input_refs in (((), ("journal_entry:entry-1",)), (("balance_sheet",), ())):
         with pytest.raises(ValueError):
             PackageSectionContribution(
-                contribution_type="ledger_command",
-                payload=object(),
-                input_refs=st.pop("input_refs", ("journal_entry:entry-1",)),
-                **st,
+                contribution_type="ledger_command", section_ids=section_ids, payload=object(), input_refs=input_refs
             )
 
     assert _valuation_section_contribution(
         SimpleNamespace(
             input_refs=(),
-            lineage_id=None,
             subject=SimpleNamespace(kind=SimpleNamespace(value="security"), key="ACME"),
-            state="unproven",
-            decision=None,
             reason_code="missing",
         )
     ).input_refs == ("valuation:security:ACME",)
 
 
-async def test_reporting_package_document_9_requires_exact_decision_coordinates() -> None:
-    t_ok, a_ok = (
-        VersionedTraceRef("journal_command", "expected", "v1"),
-        VersionedTraceRef("ledger_authority", "expected", "v1"),
-    )
-    t_bad, a_bad = (
-        VersionedTraceRef("journal_command", "other", "v1"),
-        VersionedTraceRef("ledger_authority", "other", "v1"),
-    )
-    for kw, m in (
-        ({"decision_id": "bad", "target": t_ok, "assertion": a_ok}, "UUID"),
-        ({"decision_id": uuid4(), "target": "bad", "assertion": a_ok}, "VersionedTraceRef"),
-        ({"decision_id": uuid4(), "target": t_ok, "assertion": "bad"}, "VersionedTraceRef"),
-    ):
-        with pytest.raises(TraceRecordValidationError, match=m):
-            TraceDecisionRef(**kw)
-    exact_id, t_id, a_id, cross_id = uuid4(), uuid4(), uuid4(), uuid4()
-    rows = [
-        SimpleNamespace(
-            _mapping={
-                "decision_id": did,
-                "target_kind": t.kind,
-                "target_id": t.id,
-                "target_version": t.version,
-                "assertion_kind": a.kind,
-                "assertion_id": a.id,
-                "assertion_version": a.version,
-                "authority_tier": "CODE-ONLY",
-            },
-            decision_id=did,
-            target_kind=t.kind,
-            target_id=t.id,
-            target_version=t.version,
-            assertion_kind=a.kind,
-            assertion_id=a.id,
-            assertion_version=a.version,
-            authority_tier="CODE-ONLY",
-        )
-        for did, t, a in ((exact_id, t_ok, a_ok), (t_id, t_bad, a_ok), (a_id, t_ok, a_bad))
-    ]
-    contribs = tuple(
-        PackageSectionContribution(
-            contribution_type="ledger_command",
-            section_ids=("balance_sheet",),
-            payload=object(),
-            state="authoritative",
-            decision=TraceDecisionRef(decision_id=did, target=t_ok, assertion=a_ok),
-            input_refs=(ref,),
-            reason_code=None,
-        )
-        for did, ref in (
-            (exact_id, "journal_entry:exact"),
-            (t_id, "journal_entry:wrong-target"),
-            (a_id, "journal_entry:wrong-assertion"),
-            (cross_id, "journal_entry:cross-scope"),
-        )
-    )
-    manifest, unproven = await PackageAssembler()._input_manifest(
-        SimpleNamespace(info={}, execute=lambda _q: _async_val(rows)), user_id=uuid4(), contributions=contribs
-    )
-    assert [m.decision_id for m in manifest] == [exact_id] and unproven == [
-        "journal_entry:cross-scope",
-        "journal_entry:wrong-assertion",
-        "journal_entry:wrong-target",
-    ]
-
-
-async def _async_val(v):
-    return v
-
-
-def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults() -> None:
-    sid, did = UUID("10000000-0000-0000-0000-000000000001"), UUID("20000000-0000-0000-0000-000000000002")
-    sem = {
-        "context": {
-            "framework_id": "personal_financial_reporting",
-            "start_date": "2026-01-01",
-            "end_date": "2026-12-31",
-            "as_of_date": "2026-12-31",
-            "currency": "SGD",
-        },
-        "framework_policy": {"result_id": "policy-1", "gaps": []},
-        "statement_disposition_policy": {"policy_version": "2026-07-19"},
-        "input_manifest": [{"decision_id": str(did), "input_refs": ["statement:1"]}],
-        "sections": {"balance_sheet": {"total_assets": "125.00"}},
-    }
-    jv = lambda v: SimpleNamespace(model_dump=lambda *, mode: copy.deepcopy(v))
-    target = personal_report_package_target(snapshot_id=sid, **sem)
-    assert target == VersionedTraceRef(
-        kind="personal_report_package",
-        id=str(sid),
-        version="9d136a722c6fee121996a72b47f70e46633ea8828c57d96899a96f56f56ec5ae",
-    )
-    doc = SimpleNamespace(
-        schema_version="2",
-        lifecycle=PersonalReportPackageDocumentLifecycle.FROZEN,
-        snapshot_id=sid,
-        package_decision_id=did,
-        context=jv(sem["context"]),
-        framework_policy=jv(sem["framework_policy"]),
-        statement_disposition_policy=jv(sem["statement_disposition_policy"]),
-        input_manifest=[jv(i) for i in sem["input_manifest"]],
-        sections=jv(sem["sections"]),
-    )
-    assert personal_report_package_decision_ref(doc) == TraceDecisionRef(
-        decision_id=did, target=target, assertion=PackageReadinessDecisionPolicy().assertion
-    )
-    # A version 3 document has no policy, so the same content is another decision target.
-    current = {key: value for key, value in sem.items() if key != "framework_policy"}
-    written = personal_report_package_target(snapshot_id=sid, **current)
-    assert written != target
-    assert (
-        personal_report_package_decision_ref(SimpleNamespace(**vars(doc) | {"schema_version": "3"})).target == written
-    )
-    for upd, m in (
-        ({"schema_version": "1"}, "schema version"),
-        ({"lifecycle": PersonalReportPackageDocumentLifecycle.PREVIEW}, "frozen document"),
-        ({"package_decision_id": None}, "snapshot and decision ids"),
-        ({"statement_disposition_policy": None}, "statement disposition policy"),
-    ):
-        with pytest.raises(ValueError, match=m):
-            personal_report_package_decision_ref(SimpleNamespace(**vars(doc) | upd))
-    for field in sem:
-        ch = copy.deepcopy(sem)
-        ch[field].append({"decision_id": str(uuid4()), "input_refs": ["statement:c"]}) if isinstance(
-            ch[field], list
-        ) else ch[field].__setitem__("counterfactual", field)
-        assert personal_report_package_target(snapshot_id=sid, **ch) != target
-    assert personal_report_package_target(snapshot_id=uuid4(), **sem) != target
-    asm_src = (REPOSITORY_ROOT / "apps/backend/src/reporting/extension/package_document.py").read_text()
-    assert "personal_report_package_target(" in asm_src and "semantic_payload =" not in asm_src
-
+def test_a_stored_version_2_document_keeps_every_field() -> None:
+    """A frozen document is read as it was written: a field that it lacks is not added, and none is dropped."""
     post_stored = json.loads(
         (REPOSITORY_ROOT / "apps/backend/tests/fixtures/package_document_main_shape.json").read_text()
     )
@@ -557,22 +208,6 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
         and "excluded_holdings" in post_doc.sections.balance_sheet.model_fields_set
     )
     assert pre_doc.model_dump(mode="json") == pre_stored and post_doc.model_dump(mode="json") == post_stored
-    assert personal_report_package_decision_ref(pre_doc).target == personal_report_package_target(
-        snapshot_id=UUID(pre_stored["snapshot_id"]),
-        context=pre_stored["context"],
-        framework_policy=pre_stored["framework_policy"],
-        statement_disposition_policy=pre_stored["statement_disposition_policy"],
-        input_manifest=pre_stored["input_manifest"],
-        sections=pre_stored["sections"],
-    )
-    assert (
-        personal_report_package_decision_ref(post_doc).target.version
-        == "5d3cf05a636eec9fb6913e7b96c62445cc56cf33640c2a405f50ef9d61c46d66"
-    )
-    assert (
-        personal_report_package_decision_ref(pre_doc).target.version
-        != personal_report_package_decision_ref(post_doc).target.version
-    )
     legacy_stored = json.loads(json.dumps(post_stored).replace('"owner_domain"', '"owner_epic"'))
     with pytest.raises(ValidationError):
         PersonalReportPackageDocumentV2.model_validate(legacy_stored)
@@ -609,6 +244,7 @@ def test_reporting_package_document_10_and_2667_1_coordinates_and_bound_defaults
         ("CashFlowBridge", "opening_gap_months"),
         ("CashFlowBridge", "opening_stock_adjustment"),
         ("CashFlowEventLineage", "decision_anchor_id"),
+        ("CashFlowEventLineage", "decision_authority_state"),
         ("CashFlowEventLineage", "event_types"),
         ("CashFlowEventLineage", "reason_code"),
         ("CashFlowEventLineage", "source_id"),

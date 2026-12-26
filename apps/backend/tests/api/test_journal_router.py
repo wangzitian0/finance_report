@@ -1,11 +1,18 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
+
 import pytest
 from fastapi import status
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import Result, Select, event, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import ORMExecuteState, Session
+
+from src.audit.money import Currency
+from src.config import settings
 from src.identity.extension.sql import User
 from src.ledger import (
     AccountType,
@@ -13,6 +20,9 @@ from src.ledger import (
 )
 from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine
+from src.platform import BASE_CURRENCY_KEY
+from src.platform.orm.app_config import AppConfig
+from tests.ledger._ledger_helpers import make_account
 
 pytestmark = pytest.mark.asyncio
 
@@ -214,36 +224,11 @@ async def test_post_journal_entry(
 ):
     draft_entry = next((e for e in seeded_entries if e.status == JournalEntryStatus.DRAFT), None)
     assert draft_entry is not None, "No draft entry found"
-    legacy_response = await client.post(f"/journal-entries/{draft_entry.id}/postings")
-    assert legacy_response.status_code == status.HTTP_400_BAD_REQUEST
-    assert "legacy-unproven" in legacy_response.json()["detail"]
-    create_response = await client.post(
-        "/journal-entries",
-        json={
-            "entry_date": draft_entry.entry_date.isoformat(),
-            "memo": f"Anchored replacement for {draft_entry.memo}",
-            "rationale": "Operator attested this exact draft before posting.",
-            "lines": [
-                {
-                    "account_id": str(line.account_id),
-                    "direction": getattr(line.direction, "value", line.direction),
-                    "amount": str(line.amount),
-                    "currency": line.currency,
-                    "fx_rate": str(line.fx_rate) if line.fx_rate is not None else None,
-                }
-                for line in draft_entry.lines
-            ],
-        },
-    )
-    assert create_response.status_code == status.HTTP_201_CREATED
-    anchored_entry_id = create_response.json()["id"]
-    response = await client.post(f"/journal-entries/{anchored_entry_id}/postings")
+    response = await client.post(f"/journal-entries/{draft_entry.id}/postings")
     assert response.status_code == status.HTTP_200_OK
     data = response.json()
     assert data["status"] == "posted"
-    await db.refresh(draft_entry)
-    assert draft_entry.status == JournalEntryStatus.DRAFT
-    response = await client.post(f"/journal-entries/{anchored_entry_id}/postings")
+    response = await client.post(f"/journal-entries/{draft_entry.id}/postings")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert "draft" in response.json()["detail"].lower()
     non_existent_id = uuid4()
@@ -343,7 +328,6 @@ async def test_journal_wire_bounds_and_tags_validation(client: AsyncClient, db: 
 
     from src.ledger import Direction
     from src.schemas.journal import JournalLineCreate
-    from tests.ledger._ledger_helpers import make_account
 
     cash = await make_account(db, test_user.id, "Wire Cash", AccountType.ASSET)
     rev = await make_account(db, test_user.id, "Wire Rev", AccountType.INCOME, commit=True)
@@ -385,7 +369,6 @@ async def test_void_journal_entry_truncates_memo_to_500_chars(
         json={
             "entry_date": "2026-01-01",
             "memo": memo,
-            "rationale": "At-limit memo reversal truncation check",
             "lines": [
                 {"account_id": str(seeded_accounts[0].id), "direction": "DEBIT", "amount": "10.00", "currency": "SGD"},
                 {"account_id": str(seeded_accounts[1].id), "direction": "CREDIT", "amount": "10.00", "currency": "SGD"},
@@ -399,3 +382,92 @@ async def test_void_journal_entry_truncates_memo_to_500_chars(
     assert void_resp.status_code == status.HTTP_200_OK
     reversal_memo = void_resp.json()["memo"]
     assert len(reversal_memo) == 500 and reversal_memo == ("VOID: " + memo)[:500]
+
+
+async def _post_draft(
+    client: AsyncClient,
+    debit_id,
+    credit_id,
+    memo: str,
+    d_amt: str,
+    c_amt: str,
+    d_ccy: str = "SGD",
+    c_ccy: str = "SGD",
+    fx_rate: str | None = None,
+) -> tuple[dict, object]:
+    d_line = {"account_id": str(debit_id), "direction": "DEBIT", "amount": d_amt, "currency": d_ccy}
+    if fx_rate:
+        d_line["fx_rate"] = fx_rate
+    payload = {
+        "entry_date": "2026-07-18",
+        "memo": memo,
+        "lines": [d_line, {"account_id": str(credit_id), "direction": "CREDIT", "amount": c_amt, "currency": c_ccy}],
+    }
+    return payload, await client.post("/journal-entries", json=payload)
+
+
+@pytest.mark.parametrize("change", ["user_override", "operator_default"])
+async def test_ledger_79_9_post_uses_the_base_currency_stored_on_the_draft(
+    client: AsyncClient, db: AsyncSession, test_user, change: str
+) -> None:
+    created_base = Currency(settings.base_currency).code
+    changed_base = "USD" if created_base != "USD" else "EUR"
+    debit = await make_account(db, test_user.id, f"payroll cash {uuid4()}", AccountType.ASSET, created_base)
+    credit = await make_account(
+        db, test_user.id, f"payroll income {uuid4()}", AccountType.INCOME, created_base, commit=True
+    )
+    _, created = await _post_draft(
+        client, debit.id, credit.id, "Monthly payroll", "8000.00", "8000.00", created_base, created_base
+    )
+    assert created.status_code == 201
+    entry_id = UUID(created.json()["id"])
+    if change == "user_override":
+        assert (
+            await client.put("/users/me/settings/base-currency", json={"base_currency": changed_base})
+        ).status_code == 200
+    else:
+        db.add(AppConfig(key=BASE_CURRENCY_KEY, value=changed_base))
+        await db.commit()
+    assert (await client.get("/users/me/settings/base-currency")).json() == {"base_currency": changed_base}
+    posted = await client.post(f"/journal-entries/{entry_id}/postings")
+    assert posted.status_code == 200 and {ln["currency"] for ln in posted.json()["lines"]} == {created_base}
+    assert await db.scalar(select(JournalEntry.base_currency).where(JournalEntry.id == entry_id)) == created_base
+
+
+def _reverse_unordered_journal_line_reads(state: ORMExecuteState) -> Result | None:
+    stmt = state.statement
+    if (
+        state.is_select
+        and isinstance(stmt, Select)
+        and not stmt._order_by_clauses
+        and any(col.get("expr") is JournalLine for col in stmt.column_descriptions)
+    ):
+        return state.invoke_statement(statement=stmt.order_by(JournalLine.line_no.desc()))
+    return None
+
+
+@contextmanager
+def _reverse_line_reads() -> Iterator[None]:
+    event.listen(Session, "do_orm_execute", _reverse_unordered_journal_line_reads)
+    try:
+        yield
+    finally:
+        event.remove(Session, "do_orm_execute", _reverse_unordered_journal_line_reads)
+
+
+async def test_a_posted_entry_keeps_the_order_of_its_lines(client: AsyncClient, db: AsyncSession, test_user) -> None:
+    debit = await make_account(db, test_user.id, f"checking {uuid4()}", AccountType.ASSET)
+    credit = await make_account(db, test_user.id, f"equity {uuid4()}", AccountType.EQUITY, commit=True)
+
+    _, r1 = await _post_draft(client, debit.id, credit.id, "Checking Deposit", "1000.00", "1000.00")
+    draft1 = r1.json()["id"]
+    with _reverse_line_reads():
+        assert [
+            ln.account_id
+            for ln in await db.scalars(select(JournalLine).where(JournalLine.journal_entry_id == UUID(draft1)))
+        ] == [credit.id, debit.id]
+        posted = await client.post(f"/journal-entries/{draft1}/postings")
+    assert posted.status_code == 200 and [ln["account_id"] for ln in posted.json()["lines"]] == [
+        str(debit.id),
+        str(credit.id),
+    ]
