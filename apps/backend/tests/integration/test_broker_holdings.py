@@ -12,7 +12,7 @@ import pytest
 from httpx import AsyncClient
 
 from src.extraction import wait_for_parse_tasks
-from src.pricing.orm.market_data import FxRate
+from src.pricing.orm.market_data import FxRate, StockPrice
 from tests._support.fake_llm import install_fake_model
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
 from tests.integration.test_user_case_journeys import _get
@@ -154,6 +154,54 @@ async def test_a_list_without_the_account_number_is_not_a_second_account(client,
         await upload(_file(month, _holding("VOO", "10", value), number=number))
 
     assert await _total(client) == "5100.00"
+
+
+@NO_ENTRY
+@pytest.mark.parametrize(
+    ("priced_on", "price", "worth"),
+    [
+        (date(2026, 3, 31), "520.00", "5000.00"),
+        (date(2026, 3, 15), "400.00", "5000.00"),
+        (date(2026, 4, 15), "520.00", "5200.00"),
+    ],
+    ids=["same-day-the-list", "older-the-list", "newer-the-provider"],
+)
+async def test_a_holding_is_worth_the_newest_price_and_the_list_wins_its_day(
+    client, upload, db, priced_on, price, worth
+):
+    db.add(StockPrice(symbol="VOO", price=Decimal(price), currency="SGD", price_date=priced_on, source="test"))
+    await db.commit()
+    await upload(_file(MARCH, _holding("VOO", "10", "5000.00")))
+
+    day = "2026-04-30"
+    assert await _total(client, day) == worth
+    assert await _held(client) == {"VOO": worth}
+    [dated] = (await _get(client, f"/portfolio/holdings?as_of_date={day}"))["items"]
+    series = await _get(client, f"/reports/net-worth/timeseries?from={day}&to={day}&granularity=daily&currency=SGD")
+    [of_kind] = await _get(client, f"/portfolio/allocation/asset-class?as_of_date={day}")
+    assert (dated["market_value"], series["points"][0]["total_assets"], of_kind["value"]) == (worth, worth, worth)
+
+
+@NO_ENTRY
+async def test_a_holding_is_priced_by_the_list_of_its_own_account(client, upload, db):
+    """Two brokers hold one symbol: the later list, in USD, states no price for the other broker's holding."""
+    db.add(StockPrice(symbol="VOO", price=Decimal("500.00"), currency="SGD", price_date=date(2026, 3, 15), source="t"))
+    db.add(
+        FxRate(base_currency="USD", quote_currency="SGD", rate=Decimal("1.35"), rate_date=date(2026, 3, 1), source="t")
+    )
+    await db.commit()
+    await upload(_file(MARCH, _holding("VOO", "10", "5000.00")))
+    other = _file(APRIL, {**_holding("VOO", "10", "3800.00"), "currency": "USD"}, number="9999")
+    await upload({**other, "institution": "Futu", "currency": "USD"})
+
+    day = "2026-04-30"
+    today = (await _get(client, "/portfolio/holdings"))["items"]
+    dated = (await _get(client, f"/portfolio/holdings?as_of_date={day}"))["items"]
+    series = await _get(client, f"/reports/net-worth/timeseries?from={day}&to={day}&granularity=daily&currency=SGD")
+
+    assert sorted(item["market_value"] for item in today) == ["5000.00", "5130.00"]
+    assert sorted(item["market_value"] for item in dated) == ["5000.00", "5130.00"]
+    assert (await _total(client, day), series["points"][0]["total_assets"]) == ("10130.00", "10130.00")
 
 
 @NO_ENTRY

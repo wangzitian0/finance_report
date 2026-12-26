@@ -487,32 +487,6 @@ async def test_get_portfolio_summary_cases(db, test_user, svc, account):
     )
 
 
-async def test_get_latest_price_and_atomic_helpers(db, test_user, svc, active_position, account):
-    with pytest.raises(AssetNotFoundError):
-        await svc._get_latest_price(db, active_position, date.today(), test_user.id)
-    await _flush(
-        db,
-        _atom(test_user.id, "AAPL", "B", qty=Decimal("100"), mv=Decimal("12000.00"), dedup_hash="aapl_normal"),
-    )
-    atomic_price = await svc._get_latest_price(db, active_position, date.today(), test_user.id)
-    await _flush(
-        db,
-        MarketDataOverride(
-            user_id=test_user.id,
-            asset_identifier="AAPL",
-            price_date=date.today(),
-            price=Decimal("200.00"),
-            currency="SGD",
-            source=PriceSource.MANUAL,
-        ),
-    )
-    override_price = await svc._get_latest_price(db, active_position, date.today(), test_user.id)
-    assert (atomic_price, override_price) == (
-        Decimal("120"),
-        Decimal("200.00"),
-    )
-
-
 async def test_get_holdings_sql_count_is_constant_across_portfolio_size(db, db_engine, test_user, svc, account):
     today = date.today()
     earliest = today - timedelta(days=40)
@@ -558,7 +532,7 @@ async def test_get_holdings_sql_count_is_constant_across_portfolio_size(db, db_e
                 qty=Decimal("10"),
                 mv=Decimal("1200.00"),
                 currency=ccy,
-                snap_date=as_of,
+                snap_date=as_of - timedelta(days=1),  # the provider's prices of as_of are newer than the lists
                 sector=f"Sector{i % 4}",
                 geography="US",
                 asset_type="stock",

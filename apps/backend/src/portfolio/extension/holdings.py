@@ -25,8 +25,6 @@ from src.audit.unit_price import UnitPrice
 from src.extraction import (
     AtomicPositionFact,
     atomic_position_max_snapshot_date_scalar,
-    batch_latest_atomic_positions_by_asset,
-    get_latest_atomic_position_for_asset,
     list_atomic_position_asset_brokers_for_user,
     list_latest_atomic_positions_by_asset_broker,
 )
@@ -97,6 +95,19 @@ def _atomic_snapshot_unit_price(snapshot: AtomicPositionFact) -> Decimal:
     """Derive unit price from an AtomicPosition market value and quantity."""
     snapshot_quantity = Quantity(snapshot.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
     return snapshot.market_value / snapshot_quantity.value if not snapshot_quantity.is_zero() else snapshot.market_value
+
+
+def priced_list(listed: AtomicPositionFact | None) -> AtomicPositionFact | None:
+    """The broker's list, if it states a price: a list that holds nothing of the asset states none."""
+    return listed if listed is not None and listed.quantity else None
+
+
+def price_newer_than_list(price: StockPriceFact | None, listed: AtomicPositionFact | None) -> StockPriceFact | None:
+    """The provider's price, unless the broker's own list is as new: on one day the list wins."""
+    listed = priced_list(listed)
+    if price is None or (listed is not None and listed.snapshot_date >= price.price_date):
+        return None
+    return price
 
 
 def _atomic_snapshot_cost_money(snapshot: AtomicPositionFact | None, target_quantity: Quantity) -> Money | None:
@@ -199,22 +210,6 @@ async def _batch_latest_synced_stock_prices(
         db,
         symbols=asset_identifiers,
         as_of_date=eval_date,
-    )
-
-
-async def _batch_latest_atomic_positions(
-    db: AsyncSession,
-    user_id: UUID,
-    asset_identifiers: set[str],
-    *,
-    max_snapshot_date: date | None = None,
-) -> dict[str, AtomicPositionFact]:
-    """Load latest AtomicPosition per asset_identifier for a user."""
-    return await batch_latest_atomic_positions_by_asset(
-        db,
-        user_id,
-        asset_identifiers,
-        max_snapshot_date=max_snapshot_date,
     )
 
 
@@ -442,14 +437,8 @@ async def resolve_point_in_time_positions(
     for position in all_positions:
         managed_by_asset.setdefault(position.asset_identifier, []).append(position)
 
-    snap_by_pos_id: dict[UUID, AtomicPositionFact] = {}
     for snapshot in snapshots_le:
-        matched = _resolve_managed_position_for_snapshot(
-            snapshot,
-            managed_by_asset.get(snapshot.asset_identifier, ()),
-            account_names,
-        )
-        if matched is None:
+        if snapshot.asset_identifier not in managed_by_asset:
             logger.warning(
                 "Skipping atomic snapshot without reconciled managed position",
                 snapshot_id=str(snapshot.id),
@@ -469,13 +458,11 @@ async def resolve_point_in_time_positions(
                         ),
                     }
                 )
-            continue
-        existing = snap_by_pos_id.get(matched.id)
-        if existing is None or snapshot.snapshot_date >= existing.snapshot_date:
-            snap_by_pos_id[matched.id] = snapshot
 
     if not all_positions:
         return []
+
+    snap_by_pos_id = _match_lists_to_positions(snapshots_le, managed_by_asset, account_names)
 
     summaries = await _batch_trade_activity_summary(
         db,
@@ -682,7 +669,7 @@ async def list_point_in_time_valued_positions(
     trade_price_pos_ids = {
         item.position.id
         for item in resolved
-        if item.snapshot is None
+        if priced_list(item.snapshot) is None
         and item.position.asset_identifier not in overrides
         and item.position.asset_identifier.strip().upper() not in synced_prices
     }
@@ -697,7 +684,7 @@ async def list_point_in_time_valued_positions(
             continue
         pos = item.position
         override_price = overrides.get(pos.asset_identifier)
-        synced_price = synced_prices.get(pos.asset_identifier.strip().upper())
+        synced_price = price_newer_than_list(synced_prices.get(pos.asset_identifier.strip().upper()), item.snapshot)
         trade_price = trade_prices.get(pos.id)
 
         native_money: Money | None = None
@@ -708,11 +695,9 @@ async def list_point_in_time_valued_positions(
                 UnitPrice(synced_price.price, Currency.of(synced_price.currency), PORTFOLIO_QUANTITY_UNIT)
                 * item.quantity
             )
-        elif item.snapshot is not None:
-            snap_unit = _atomic_snapshot_unit_price(item.snapshot)
-            native_money = (
-                UnitPrice(snap_unit, Currency.of(item.snapshot.currency), PORTFOLIO_QUANTITY_UNIT) * item.quantity
-            )
+        elif (listed := priced_list(item.snapshot)) is not None:
+            snap_unit = _atomic_snapshot_unit_price(listed)
+            native_money = UnitPrice(snap_unit, Currency.of(listed.currency), PORTFOLIO_QUANTITY_UNIT) * item.quantity
         elif trade_price is not None:
             native_money = (
                 UnitPrice(trade_price[0], Currency.of(trade_price[1]), PORTFOLIO_QUANTITY_UNIT) * item.quantity
@@ -816,30 +801,6 @@ def _resolve_position_cost_money(
     return Money(recorded.net_cost, Currency.of(recorded.currency))
 
 
-async def _batch_managed_positions_by_asset(
-    db: AsyncSession,
-    user_id: UUID,
-    asset_identifiers: set[str],
-) -> dict[str, list[ManagedPosition]]:
-    """Load managed positions grouped by asset_identifier for snapshot reconciliation."""
-    if not asset_identifiers:
-        return {}
-    rows = (
-        await db.scalars(
-            select(ManagedPosition)
-            .where(
-                ManagedPosition.user_id == user_id,
-                ManagedPosition.asset_identifier.in_(asset_identifiers),
-            )
-            .order_by(ManagedPosition.asset_identifier, ManagedPosition.id)
-        )
-    ).all()
-    grouped: dict[str, list[ManagedPosition]] = {}
-    for position in rows:
-        grouped.setdefault(position.asset_identifier, []).append(position)
-    return grouped
-
-
 def _resolve_managed_position_for_snapshot(
     snapshot: AtomicPositionFact,
     positions: Sequence[ManagedPosition],
@@ -856,6 +817,60 @@ def _resolve_managed_position_for_snapshot(
             if metadata_broker == broker or account_name == broker:
                 return position
     return next((p for p in positions if p.status == PositionStatus.ACTIVE), positions[0])
+
+
+def _match_lists_to_positions(
+    lists: Sequence[AtomicPositionFact],
+    positions_by_asset: dict[str, list[ManagedPosition]],
+    account_names: dict[UUID, str],
+) -> dict[UUID, AtomicPositionFact]:
+    """The latest of ``lists`` of each position's own broker, by position."""
+    own: dict[UUID, AtomicPositionFact] = {}
+    for listed in lists:
+        positions = positions_by_asset.get(listed.asset_identifier, ())
+        position = _resolve_managed_position_for_snapshot(listed, positions, account_names)
+        if position is None:
+            continue
+        if position.id not in own or listed.snapshot_date >= own[position.id].snapshot_date:
+            own[position.id] = listed
+    return own
+
+
+async def _positions_with_account_names(
+    db: AsyncSession,
+    user_id: UUID,
+    asset_identifiers: set[str] | None = None,
+) -> tuple[list[ManagedPosition], dict[UUID, str]]:
+    """Every position of the user, or of ``asset_identifiers``, and the name of each account, in one query."""
+    query = select(
+        ManagedPosition,
+        account_name_scalar_subquery(ManagedPosition.account_id, user_id=user_id),
+    ).where(ManagedPosition.user_id == user_id)
+    if asset_identifiers is not None:
+        query = query.where(ManagedPosition.asset_identifier.in_(asset_identifiers))
+    rows = (await db.execute(query.order_by(ManagedPosition.asset_identifier, ManagedPosition.id))).all()
+    return [p for p, _ in rows], {p.account_id: name for p, name in rows if name is not None}
+
+
+async def list_of_each_position(
+    db: AsyncSession,
+    user_id: UUID,
+    asset_identifiers: set[str],
+    as_of_date: date | None,
+    of_assets: tuple[list[ManagedPosition], dict[UUID, str]] | None = None,
+) -> dict[UUID, AtomicPositionFact]:
+    """The latest list of each position's own broker, by position.
+
+    ``of_assets`` is every position of the assets: a list of a broker that is left out would go to another one.
+    """
+    positions, account_names = of_assets or await _positions_with_account_names(db, user_id, asset_identifiers)
+    positions_by_asset: dict[str, list[ManagedPosition]] = {}
+    for position in positions:
+        positions_by_asset.setdefault(position.asset_identifier, []).append(position)
+    lists = await list_latest_atomic_positions_by_asset_broker(
+        db, user_id, asset_identifiers=asset_identifiers, as_of_date=as_of_date, order_by_asset=True
+    )
+    return _match_lists_to_positions(lists, positions_by_asset, account_names)
 
 
 def _build_holding_response(
@@ -936,29 +951,12 @@ class PortfolioService:
             )
 
         eval_date = await self._default_holdings_eval_date(db, user_id)
-        positions_query = (
-            select(
-                ManagedPosition,
-                account_name_scalar_subquery(ManagedPosition.account_id, user_id=user_id),
-            )
-            .where(
-                ManagedPosition.user_id == user_id,
-                *(() if include_disposed else (ManagedPosition.status == PositionStatus.ACTIVE,)),
-            )
-            .order_by(ManagedPosition.asset_identifier, ManagedPosition.id)
-        )
-        rows = (await db.execute(positions_query)).all()
-        if not rows:
+        of_assets = await _positions_with_account_names(db, user_id)
+        positions = [p for p in of_assets[0] if include_disposed or p.status == PositionStatus.ACTIVE]
+        if not positions:
             raise PortfolioNotFoundError(f"No holdings found for user {user_id}")
-        positions = [position for position, _ in rows]
-        account_names = {position.account_id: name for position, name in rows if name is not None}
         return await self._materialize_current_holdings(
-            db,
-            user_id,
-            positions,
-            eval_date=eval_date,
-            base_currency=base_currency,
-            account_names=account_names,
+            db, user_id, positions, eval_date=eval_date, base_currency=base_currency, of_assets=of_assets
         )
 
     async def get_holdings_page(
@@ -1014,53 +1012,52 @@ class PortfolioService:
         *,
         eval_date: date,
         base_currency: str | None,
-        account_names: dict[UUID, str] | None = None,
+        of_assets: tuple[list[ManagedPosition], dict[UUID, str]] | None = None,
     ) -> list[HoldingResponse]:
-        if account_names is None:
-            account_names = await _account_names_by_id(db, user_id, {p.account_id for p in positions})
         resolved_base = require_base_currency(base_currency)
         asset_identifiers = {p.asset_identifier for p in positions}
+        of_assets = of_assets or await _positions_with_account_names(db, user_id, asset_identifiers)
+        account_names = of_assets[1]
 
         overrides = await _batch_manual_overrides(db, user_id, asset_identifiers, eval_date)
         synced_prices = await _batch_latest_synced_stock_prices(db, asset_identifiers, eval_date)
-        latest_atomics = await _batch_latest_atomic_positions(
-            db, user_id, asset_identifiers, max_snapshot_date=eval_date
-        )
+        lists = await list_of_each_position(db, user_id, asset_identifiers, eval_date, of_assets)
         position_ids = {p.id for p in positions}
         missing_price_ids = {
             p.id
             for p in positions
             if p.asset_identifier not in overrides
             and p.asset_identifier.strip().upper() not in synced_prices
-            and p.asset_identifier not in latest_atomics
+            and priced_list(lists.get(p.id)) is None
         }
         trade_prices = (
             await _batch_latest_trade_prices(db, user_id, missing_price_ids, eval_date) if missing_price_ids else {}
         )
         recorded_summary = await _batch_recorded_positions_summary(db, user_id, position_ids)
 
+        price_by_position: dict[UUID, tuple[Decimal, str]] = {}
         cost_by_position: dict[UUID, Money | None] = {}
         cost_date_by_position: dict[UUID, date] = {}
         fx_pairs: list[tuple[str, str, date, date | None, date | None]] = []
         for position in positions:
             asset = position.asset_identifier
-            override_price = overrides.get(asset)
-            synced_price = synced_prices.get(asset.strip().upper()) if override_price is None else None
-            latest_atomic = latest_atomics.get(asset)
-            trade_price = trade_prices.get(position.id)
-            if override_price is None and synced_price is None and latest_atomic is None and trade_price is None:
+            latest_atomic = lists.get(position.id)
+            if asset in overrides:
+                price = (overrides[asset], position.currency)
+            elif (synced := price_newer_than_list(synced_prices.get(asset.strip().upper()), latest_atomic)) is not None:
+                price = (synced.price, synced.currency)
+            elif (listed := priced_list(latest_atomic)) is not None:
+                price = (_atomic_snapshot_unit_price(listed), position.currency)
+            elif position.id in trade_prices:
+                price = trade_prices[position.id]
+            elif position.quantity_qty.is_zero():
+                price = (Decimal("0"), position.currency)
+            else:
                 raise AssetNotFoundError(f"No price data available for {asset} on {eval_date}")
+            price_by_position[position.id] = price
 
-            if synced_price is not None and synced_price.currency != position.currency:
-                fx_pairs.append((synced_price.currency, position.currency, eval_date, None, None))
-            elif (
-                override_price is None
-                and synced_price is None
-                and latest_atomic is None
-                and trade_price is not None
-                and trade_price[1] != position.currency
-            ):
-                fx_pairs.append((trade_price[1], position.currency, eval_date, None, None))
+            if price[1] != position.currency:
+                fx_pairs.append((price[1], position.currency, eval_date, None, None))
             if normalize_currency_code(position.currency) != resolved_base:
                 fx_pairs.append((position.currency, resolved_base, eval_date, None, None))
             cost_money = _resolve_position_cost_money(
@@ -1085,35 +1082,11 @@ class PortfolioService:
         holdings: list[HoldingResponse] = []
         for position in positions:
             asset = position.asset_identifier
-            latest_atomic = latest_atomics.get(asset)
-            if asset in overrides:
-                latest_price = overrides[asset]
-            elif (synced_price := synced_prices.get(asset.strip().upper())) is not None:
-                latest_price = (
-                    synced_price.price
-                    if synced_price.currency == position.currency
-                    else _convert_amount_with_prefetched(
-                        synced_price.price,
-                        synced_price.currency,
-                        position.currency,
-                        eval_date,
-                        fx_rates,
-                    )
-                )
-            elif latest_atomic is not None:
-                latest_price = _atomic_snapshot_unit_price(latest_atomic)
-            else:
-                trade_unit_price, trade_ccy = trade_prices[position.id]
-                latest_price = (
-                    trade_unit_price
-                    if trade_ccy == position.currency
-                    else _convert_amount_with_prefetched(
-                        trade_unit_price,
-                        trade_ccy,
-                        position.currency,
-                        eval_date,
-                        fx_rates,
-                    )
+            latest_atomic = lists.get(position.id)
+            latest_price, price_currency = price_by_position[position.id]
+            if price_currency != position.currency:
+                latest_price = _convert_amount_with_prefetched(
+                    latest_price, price_currency, position.currency, eval_date, fx_rates
                 )
 
             position_quantity = position.quantity_qty.quantize()
@@ -1203,7 +1176,7 @@ class PortfolioService:
         trade_price_ids = {
             item.position.id
             for item in resolved_facts
-            if item.snapshot is None
+            if priced_list(item.snapshot) is None
             and item.position.asset_identifier not in overrides
             and item.position.asset_identifier.strip().upper() not in synced_prices
         }
@@ -1218,7 +1191,11 @@ class PortfolioService:
             snapshot = item.snapshot
             qty = item.quantity
             override_price = overrides.get(pos.asset_identifier)
-            synced_price = synced_prices.get(pos.asset_identifier.strip().upper()) if override_price is None else None
+            synced_price = (
+                price_newer_than_list(synced_prices.get(pos.asset_identifier.strip().upper()), snapshot)
+                if override_price is None
+                else None
+            )
             trade_price = trade_prices.get(pos.id)
 
             if override_price is not None:
@@ -1227,23 +1204,25 @@ class PortfolioService:
                 market_money = (
                     UnitPrice(synced_price.price, Currency(synced_price.currency), PORTFOLIO_QUANTITY_UNIT) * qty
                 )
-            elif snapshot is not None:
-                snap_qty = Quantity(snapshot.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
+            elif (listed := priced_list(snapshot)) is not None:
+                snap_qty = Quantity(listed.quantity, PORTFOLIO_QUANTITY_UNIT).quantize()
                 if qty == snap_qty:
-                    market_money = Money(snapshot.market_value, Currency(snapshot.currency))
+                    market_money = Money(listed.market_value, Currency(listed.currency))
                 elif qty.is_zero():
-                    market_money = Money.zero(Currency(snapshot.currency))
+                    market_money = Money.zero(Currency(listed.currency))
                 else:
                     market_money = (
                         UnitPrice(
-                            _atomic_snapshot_unit_price(snapshot), Currency(snapshot.currency), PORTFOLIO_QUANTITY_UNIT
+                            _atomic_snapshot_unit_price(listed), Currency(listed.currency), PORTFOLIO_QUANTITY_UNIT
                         )
                         * qty
                     )
             elif trade_price is not None:
                 market_money = UnitPrice(trade_price[0], Currency(trade_price[1]), PORTFOLIO_QUANTITY_UNIT) * qty
+            elif qty.is_zero():
+                market_money = Money.zero(Currency((snapshot or pos).currency))
             else:
-                if pos.cost_basis_money is not None and not pos.quantity_qty.is_zero() and not qty.is_zero():
+                if pos.cost_basis_money is not None and not pos.quantity_qty.is_zero():
                     unit_cost_px = pos.cost_basis_money.amount / pos.quantity_qty.value
                     market_money = UnitPrice(unit_cost_px, pos.cost_basis_money.currency, PORTFOLIO_QUANTITY_UNIT) * qty
                 else:
@@ -1371,8 +1350,12 @@ class PortfolioService:
         position: ManagedPosition,
         eval_date: date,
         user_id: UUID,
+        listed: AtomicPositionFact | None,
     ) -> Decimal:
-        """Resolve per-unit price in position currency (override > synced price > snapshot)."""
+        """Resolve the per-unit price in the currency of the position, whose own latest list is ``listed``.
+
+        A price typed for the day, then the newer of the provider's price and the broker's list, then a typed trade.
+        """
         override_price = await get_manual_override_price_on_date(
             db,
             user_id=user_id,
@@ -1382,7 +1365,9 @@ class PortfolioService:
         if override_price is not None:
             return override_price
 
-        synced_price = await self._get_latest_synced_stock_price(db, position.asset_identifier, eval_date)
+        synced_price = price_newer_than_list(
+            await self._get_latest_synced_stock_price(db, position.asset_identifier, eval_date), listed
+        )
         if synced_price is not None:
             if synced_price.currency == position.currency:
                 return synced_price.price
@@ -1396,14 +1381,8 @@ class PortfolioService:
                 derive_stored=True,
             )
 
-        snapshot = await get_latest_atomic_position_for_asset(
-            db,
-            user_id,
-            position.asset_identifier,
-            as_of_date=eval_date,
-        )
-        if snapshot:
-            return _atomic_snapshot_unit_price(snapshot)
+        if (held := priced_list(listed)) is not None:
+            return _atomic_snapshot_unit_price(held)
 
         trade_txn = await db.scalar(
             select(InvestmentTransaction)

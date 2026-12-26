@@ -14,6 +14,7 @@ Holdings follow from the broker files in the books, like the book. Every rebuild
 
 ## Services & Reconciliation
 
+- **Price of a holding on a day (`extension/holdings.py`)**: a price that a person typed for that day. Else the newer of the provider's latest price and the latest list of the holding's own broker up to that day; on one day the list wins, and a list that holds nothing of the asset states no price. Else the latest typed trade.
 - **Write (`extension/accounting.py`)**: `InvestmentAccountingService` exposes `post_buy`, `post_sell`, `post_dividend` using `TradeOrder`, `TradeAccounts`, and `DividendEvent`, ensuring open quantity `>= 0` and deterministic `source_type=system` entries (`common/audit/readme.md#source-type-trust-hierarchy-provenance`).
 - **Atomic -> Managed (`extension/positions.py`)**: Windowed latest `AtomicPosition` per `(asset_identifier, broker)` upserts `ACTIVE` `ManagedPosition` rows and marks absent holdings `DISPOSED` (never deleted). Historical `as_of_date` checks `acquisition_date <= as_of_date < disposal_date`.
 - **One writer per field (#2920, #2922)**: the snapshot import (`reconcile_positions`) writes the quantity, status, and `latest_snapshot_date` of a `ManagedPosition` (clearing `position.cost_basis` if a snapshot switches currency). Only `post_buy`, `post_sell`, and `POST /api/portfolio/trades` write `cost_basis`, `InvestmentLot` lots, `InvestmentTransaction` rows, and realized P&L.

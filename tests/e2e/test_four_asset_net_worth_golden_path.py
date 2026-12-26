@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+import fitz
 import httpx
 import pytest
 from common.testing import money_amount
@@ -38,6 +40,13 @@ def _dashboard_amount(amount: Decimal) -> str:
 
 def _report_amount(amount: Decimal) -> str:
     return f"{amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}"
+
+
+def _printed_closing_balance(pdf: Path) -> Decimal:
+    """The paper's account summary prints the opening balance and then the closing balance."""
+    with fitz.open(pdf) as document:
+        _opening, closing = re.findall(r"SGD ([\d,]+\.\d{2})", "".join(page.get_text() for page in document))
+    return Decimal(closing.replace(",", ""))
 
 
 def _line_total_matching(lines: list[dict], *, key: str, value: str, exact: bool = False) -> Decimal:
@@ -118,6 +127,9 @@ async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique:
             )
         )
         assert brokerage_value > Decimal("0.00")
+        broker_cash = _printed_closing_balance(pdf_path)
+        broker_account_id = (await get_json(client, f"/statements/{brokerage_id}")).get("account_id")
+        assert broker_account_id
 
         for ctype, value, source, liq in (
             ("property_value", PROPERTY_VALUE, "Four Asset Condo", "illiquid"),
@@ -152,18 +164,27 @@ async def test_four_asset_as_of_net_worth_golden_path(authenticated_page_unique:
             [ln for ln in bs.get("assets", []) if isinstance(ln, dict)],
             [ln for ln in bs.get("liabilities", []) if isinstance(ln, dict)],
         )
-        expected_assets = money_amount(BANK_CASH + brokerage_value + PROPERTY_VALUE + ESOP_VALUE)
+        [adjustment] = [
+            ln for ln in asset_lines if ln.get("allocation_source_type") == "portfolio_market_adjustment"
+        ]
+        holdings_rows = [ln for ln in asset_lines if ln.get("account_id") == adjustment["account_id"]]
+        # What the books hold on the holdings account depends on what the model calls a row of the paper.
+        booked = line_total([ln for ln in holdings_rows if ln is not adjustment])
+        expected_assets = money_amount(BANK_CASH + broker_cash + brokerage_value + PROPERTY_VALUE + ESOP_VALUE)
         expected_net_worth = money_amount(expected_assets - MORTGAGE_BALANCE)
         assert (
             _line_total_matching(asset_lines, key="account_id", value=str(bank_account_id), exact=True) == BANK_CASH
-            and line_total(asset_lines, "market valuation adjustment") == brokerage_value
+            and _line_total_matching(asset_lines, key="account_id", value=str(broker_account_id), exact=True)
+            == broker_cash
+            # The holdings account is worth its holdings: the adjustment is what the books do not already hold.
+            and money_amount(adjustment["amount"]) == brokerage_value - booked
             and _line_total_matching(asset_lines, key="name", value="Four Asset Condo") == PROPERTY_VALUE
             and _line_total_matching(asset_lines, key="name", value="Four Asset ESOP") == ESOP_VALUE
             and _line_total_matching(liability_lines, key="name", value="Four Asset Mortgage") == MORTGAGE_BALANCE
             and money_amount(bs["total_assets"]) == expected_assets
             and money_amount(bs["total_liabilities"]) == MORTGAGE_BALANCE
             and money_amount(bs["net_worth_adjustment_gain_loss"])
-            == money_amount(brokerage_value + PROPERTY_VALUE + ESOP_VALUE - MORTGAGE_BALANCE)
+            == money_amount(brokerage_value - booked + PROPERTY_VALUE + ESOP_VALUE - MORTGAGE_BALANCE)
             and money_amount(bs["equation_delta"]) == Decimal("0.00")
             and bs["is_balanced"] is True
         )

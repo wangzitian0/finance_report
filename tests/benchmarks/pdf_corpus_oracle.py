@@ -120,6 +120,8 @@ class CorpusStatementSpec:
     secondary_opening_balance: Decimal | None = None
     secondary_closing_balance: Decimal | None = None
     secondary_txn_count: int | None = None
+    # The total of the holdings that the paper prints, if it lists holdings.
+    holdings_value: Decimal | None = None
 
     def __post_init__(self) -> None:
         for attr in (
@@ -132,7 +134,11 @@ class CorpusStatementSpec:
             val = getattr(self, attr)
             if isinstance(val, float) or not isinstance(val, Decimal):
                 raise TypeError(f"CorpusStatementSpec.{attr} must be Decimal")
-        for attr in ("secondary_opening_balance", "secondary_closing_balance"):
+        for attr in (
+            "secondary_opening_balance",
+            "secondary_closing_balance",
+            "holdings_value",
+        ):
             val = getattr(self, attr)
             if val is not None and (
                 isinstance(val, float) or not isinstance(val, Decimal)
@@ -356,6 +362,9 @@ def load_pdf_benchmark_corpus(
                 secondary_opening_balance=sec_open,
                 secondary_closing_balance=sec_close,
                 secondary_txn_count=sec_txns,
+                holdings_value=_to_dec(str(gt["holdings_value"]))
+                if gt.get("holdings_value") is not None
+                else None,
             )
         )
     return tuple(specs)
@@ -630,14 +639,37 @@ def _is_clearing_or_investment_row(row: Mapping[str, Any]) -> bool:
     return _is_transit_row(row) or "Investments" in name or code in ("1300",)
 
 
+def _holding_account_ids(bs_report: Mapping[str, Any]) -> set[str]:
+    """Accounts that the sheet values as holdings: all their rows are holdings, not cash."""
+    return {
+        str(r.get("account_id"))
+        for r in bs_report.get("assets") or []
+        if r.get("allocation_source_type") == "portfolio_market_adjustment"
+    }
+
+
+def _extract_bs_holdings_value(bs_report: Mapping[str, Any]) -> Decimal:
+    held = _holding_account_ids(bs_report)
+    return sum(
+        (
+            _to_dec(r.get("amount") or "0.00")
+            for r in bs_report.get("assets") or []
+            if str(r.get("account_id")) in held
+        ),
+        ZERO,
+    )
+
+
 def _extract_bs_custody_row_amounts(bs_report: Mapping[str, Any]) -> list[Decimal]:
     assets = bs_report.get("assets")
     if not isinstance(assets, list):
         return []
+    held = _holding_account_ids(bs_report)
     return [
         _to_dec(r.get("amount") or r.get("balance") or "0.00")
         for r in assets
         if not _is_clearing_or_investment_row(r)
+        and str(r.get("account_id")) not in held
     ]
 
 
@@ -800,6 +832,7 @@ def compare_oracle_with_platform_reports(
     allow_ambiguous_transfer_bounds: bool = False,
     extracted_txn_count: int | None = None,
     expected_txn_count: int | None = None,
+    expected_holdings_value: Decimal | None = None,
     tolerance: Decimal = Decimal("0.01"),
 ) -> OracleComparisonResult:
     if isinstance(tolerance, float) or not isinstance(tolerance, Decimal):
@@ -1051,6 +1084,18 @@ def compare_oracle_with_platform_reports(
                 Decimal(abs(extracted_txn_count - expected_txn_count)),
             ),
         )
+    if expected_holdings_value is not None:
+        holdings_value = _extract_bs_holdings_value(balance_sheet)
+        holdings_delta = _q2(abs(holdings_value - expected_holdings_value))
+        verdicts = (
+            *verdicts,
+            InvariantVerdict(
+                "holdings_value_match",
+                holdings_delta <= tolerance,
+                f"Holdings on the balance sheet ({holdings_value}) vs printed ({expected_holdings_value})",
+                holdings_delta,
+            ),
+        )
     failures = tuple(f"{v.invariant_id}: {v.message}" for v in verdicts if not v.passed)
     return OracleComparisonResult(not failures, verdicts, failures)
 
@@ -1228,6 +1273,7 @@ def run_live_pdf_statement_verification(
             allow_ambiguous_transfer_bounds=True,
             extracted_txn_count=extracted_txn_count,
             expected_txn_count=expected_txns,
+            expected_holdings_value=spec.holdings_value,
         )
         return {
             "fixture_id": spec.fixture_id,
