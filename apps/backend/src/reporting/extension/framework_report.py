@@ -99,7 +99,7 @@ def _map_l2_line(line: dict[str, Any], framework_id: PersonalReportingFrameworkI
     # 2. An account that nobody has classified takes the line of its type. It never fails the report.
     # An income or expense line always states its category above.
     if statement == "balance_sheet" and line_type is not None:
-        # The allocation class states whether the code of the account marks it as holding securities.
+        # Without a nature, the allocation class is public_equity exactly where the code marks securities.
         holds_securities = line.get("allocation_asset_class") == "public_equity"
         if (
             fallback := unclassified_balance_sheet_line(line_type, framework_id, holds_securities=holds_securities)

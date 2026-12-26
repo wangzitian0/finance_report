@@ -20,6 +20,8 @@ from src.ledger import Direction, HandLine
 
 # A transfer can wait so long for its other side: the next monthly statement of another account shows it.
 WAITS = timedelta(days=45)
+#: The account of the money that went to, or came from, an own account that has no statements here.
+OUTSIDE_ACCOUNT_NAME = "Own Accounts Outside These Books"
 
 
 class Side(StrEnum):

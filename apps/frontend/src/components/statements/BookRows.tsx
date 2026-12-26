@@ -99,7 +99,7 @@ export function BookRowTable({ rows }: { rows: BookRow[] }) {
                     Between your own accounts: {row.transfer_with.account}, {row.transfer_with.on}
                   </Link>
                 )}
-                {!row.transfer_with && row.by_person && <Badge variant="success">{row.single ? "You said, for this row" : "You said"}</Badge>}
+                {!row.transfer_with && row.by_person && <Badge variant="success">{row.single ? "You said, for this row" : "You said, for all from this payer"}</Badge>}
               </span>
               <span className="flex items-center justify-end gap-1">
                 <Amount moneyIn={row.money_in} amount={row.amount} currency={row.currency} />

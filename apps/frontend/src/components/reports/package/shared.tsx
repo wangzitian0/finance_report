@@ -325,7 +325,7 @@ export function PackageSectionCards({
         <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
           <PackageMetric label="Total Assets" value={bs.total_assets} currency={bs.currency} />
           <PackageMetric label="Total Liabilities" value={bs.total_liabilities} currency={bs.currency} />
-          <PackageMetric label="Total Equity" value={bs.total_equity} currency={bs.currency} />
+          <PackageMetric label="Opening Equity" value={bs.total_equity} currency={bs.currency} />
           <PackageMetric label="Net Income" value={bs.net_income} currency={bs.currency} />
           {netWorthLabel && (
             <PackageMetric

@@ -185,6 +185,20 @@ def unclassified_balance_sheet_line(
     return NATURE_PLACEMENTS[(nature, framework_id)].balance_sheet_line if nature is not None else None
 
 
+#: The net worth allocation class of an asset account of each nature. Any other asset, or no nature, is "other".
+ALLOCATION_CLASS_BY_NATURE: Mapping[AccountNature, str] = MappingProxyType(
+    {
+        AccountNature.CASH: "cash",
+        AccountNature.CASH_IN_TRANSIT: "cash",
+        AccountNature.LISTED_SECURITY: "public_equity",
+        AccountNature.FUND: "public_equity",
+        AccountNature.RESTRICTED_COMPENSATION: "restricted_comp",
+        AccountNature.PROPERTY: "real_estate",
+        AccountNature.INVESTMENT_PROPERTY: "real_estate",
+        AccountNature.RETIREMENT_AND_INSURANCE: "retirement_and_benefit_assets",
+    }
+)
+
 #: The nature of a holding of each asset type. A holding without an asset type has none.
 NATURE_BY_ASSET_TYPE: Mapping[AssetType, AccountNature] = MappingProxyType(
     {
@@ -199,6 +213,7 @@ NATURE_BY_ASSET_TYPE: Mapping[AssetType, AccountNature] = MappingProxyType(
 )
 
 __all__ = [
+    "ALLOCATION_CLASS_BY_NATURE",
     "NATURE_BY_ASSET_TYPE",
     "NATURE_BY_COMPONENT_TYPE",
     "NATURE_PLACEMENTS",

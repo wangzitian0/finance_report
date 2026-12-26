@@ -78,6 +78,14 @@ describe("BalanceSheetPage", () => {
     expect(screen.getByText(/2026-01-15 · In .*1,000\.00 · PAYROLL/)).toBeInTheDocument();
   });
 
+  it("shows what shares cost and what they gained as two lines that add up to the total", async () => {
+    api.mockImplementation((() => Promise.resolve(F.BS_SHARES())) as never);
+    render(<ReportsPage />);
+    await F.fBtn("Shares market valuation adjustment");
+    const lines = screen.getAllByRole("treeitem").map((line) => line.textContent);
+    expect(lines).toEqual([expect.stringMatching(/^Shares.*10,000\.00/), expect.stringMatching(/adjustment.*1,412\.10/)]);
+  });
+
   it("shows neutral No entries yet instead of Balanced when ledger has zero entries", async () => {
     api.mockImplementation(((op: string) =>
       Promise.resolve(

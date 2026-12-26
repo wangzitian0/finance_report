@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import DataProvenance
+from src.extraction import coverage_bank_custody_account_ids
 from src.ledger import AccountNature, AccountType, RevaluationError, calculate_unrealized_fx_gains
 from src.observability import ErrorIds, get_logger
 from src.platform import ServiceUnavailableError, require_base_currency
@@ -204,6 +205,8 @@ async def generate_balance_sheet(
         else {}
     )
 
+    # A statement says that its account holds cash, also where nothing else does.
+    statement_account_ids = await coverage_bank_custody_account_ids(db, user_id=user_id, as_of=date.max)
     assets, liabilities, equity = (
         _build_account_lines(
             accounts,
@@ -211,6 +214,7 @@ async def generate_balance_sheet(
             acct_type,
             provenance_by_account=provenance_by_account,
             native_balances=native_balances,
+            statement_account_ids=statement_account_ids,
         )
         for acct_type in account_types
     )
@@ -322,7 +326,12 @@ async def generate_balance_sheet(
         cta_adjustment = absorb_translation_rounding(
             cta_adjustment=cta_adjustment,
             residual=rounding_residual,
-            rounded_figure_count=len(assets) + len(liabilities) + len(equity) + 4,
+            # Every account, also one without a line, and every valuation line.
+            rounded_figure_count=len(accounts)
+            + len(portfolio_adjustments)
+            + len(valuation_assets)
+            + len(valuation_liabilities)
+            + 4,
             unrounded_delta=unrounded_delta,
         )
     else:

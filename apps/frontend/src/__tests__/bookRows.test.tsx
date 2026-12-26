@@ -66,10 +66,16 @@ describe("the rows of a file", () => {
     ]));
   });
 
+  it("says whether the person answered for this row or for its payer", () => {
+    show(<BookRowTable rows={[row("a", "GROCER", { by_person: true }), row("b", "CHEQUE", { by_person: true, single: true })]} />);
+
+    expect(screen.getByText("You said, for all from this payer")).toBeInTheDocument();
+    expect(screen.getByText("You said, for this row")).toBeInTheDocument();
+  });
+
   it("takes an answer back", async () => {
     show(<BookRowTable rows={[row("a", "GROCER", { by_person: true })]} />);
 
-    expect(screen.getByText("You said")).toBeInTheDocument();
     await choose("GROCER", "take-back");
     await waitFor(() => expect(said()).toEqual([{ about: "out GROCER", category: null }]));
   });

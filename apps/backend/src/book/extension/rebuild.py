@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.book.base.categories import CATEGORIES, Category
-from src.book.base.postings import Book, Entry, Line, Side, booked_by_hand
+from src.book.base.postings import OUTSIDE_ACCOUNT_NAME, Book, Entry, Line, Side, booked_by_hand
 from src.book.base.resolution import LATEST, Event, Word, events_of, judge, pair_transfers
 from src.book.extension.accounts import settle_accounts
 from src.book.orm.tables import Judgement, Resolution
@@ -35,7 +35,7 @@ from src.platform import ServiceUnavailableError
 from src.pricing import get_exchange_rate_series
 
 _OTHER_SIDES: dict[Side, tuple[str, AccountType, AccountNature]] = {
-    Side.OUTSIDE: ("Own Accounts Outside These Books", AccountType.EQUITY, AccountNature.OWNER_EQUITY),
+    Side.OUTSIDE: (OUTSIDE_ACCOUNT_NAME, AccountType.EQUITY, AccountNature.OWNER_EQUITY),
     Side.CARD_BILL: ("Expense - Card Bills", AccountType.EXPENSE, AccountNature.OPERATING_EXPENSE),
     Side.CONFIRM_INCOME: ("Income - To Confirm", AccountType.INCOME, AccountNature.OPERATING_INCOME),
     Side.CONFIRM_EXPENSE: ("Expense - To Confirm", AccountType.EXPENSE, AccountNature.OPERATING_EXPENSE),

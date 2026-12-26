@@ -15,7 +15,7 @@ from src.extraction import wait_for_parse_tasks
 from src.pricing.orm.market_data import FxRate, StockPrice
 from tests._support.fake_llm import install_fake_model
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_user_case_journeys import _get
+from tests.integration.test_user_case_journeys import _account, _bank_csv, _get, _say, _upload
 
 MARCH = ("2026-03-01", "2026-03-31")
 APRIL = ("2026-04-01", "2026-04-30")
@@ -322,3 +322,35 @@ async def test_a_renamed_securities_account_stays_the_brokers(client, upload, or
     assert await _total(client) == "26600.00"
     accounts = (await _get(client, "/accounts"))["items"]
     assert [of["name"] for of in accounts if of["code"] == "AUTO-ASSET"] == ["My shares"]
+
+
+@pytest.mark.uc("UC-32")
+async def test_an_account_that_the_program_made_has_no_line_at_zero(client, upload):
+    """The securities account, the money under way and the accounts outside are made by the program."""
+    await upload(_file(MARCH, _holding("VOO", "20", "10200.00"), opening="0.00", closing="0.00"))
+    await _account(client, "Cash tin", "ASSET")
+    await _account(client, "My own money", "EQUITY")
+    # An own transfer that arrives two days later: under way, and outside until the second file is there.
+    for name, opening, closing, day, out, into in [
+        ("DBS Current", "5000.00", "4000.00", "2026-03-08", "1000.00", ""),
+        ("DBS Savings", "0.00", "1000.00", "2026-03-10", "", "1000.00"),
+    ]:
+        bank = await _account(client, name, "ASSET")
+        export = _bank_csv("2026-03-01", "2026-03-31", opening, closing, [(day, "FAST TRANSFER", out, into)])
+        statement = await _upload(client, f"{name}.csv", export, "DBS", account_id=bank)
+        await _say(client, statement, "FAST TRANSFER", "TRANSFER")
+
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-03-31&currency=SGD")
+
+    lines = {side: [(line["name"], line["amount"]) for line in sheet[side]] for side in ("assets", "equity")}
+    assert lines == {
+        "assets": [
+            ("Cash tin", "0.00"),
+            ("DBS Current", "4000.00"),
+            ("DBS Savings", "1000.00"),
+            ("Moomoo ••1582", "0.00"),  # the cash of the broker, which its statement prints
+            ("Moomoo market valuation adjustment", "10200.00"),
+        ],
+        "equity": [("My own money", "0.00"), ("Opening Balance Equity", "5000.00")],
+    }
+    assert (sheet["total_assets"], sheet["is_balanced"]) == ("15200.00", True)
