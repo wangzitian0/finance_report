@@ -354,3 +354,36 @@ async def test_an_account_that_the_program_made_has_no_line_at_zero(client, uplo
         "equity": [("My own money", "0.00"), ("Opening Balance Equity", "5000.00")],
     }
     assert (sheet["total_assets"], sheet["is_balanced"]) == ("15200.00", True)
+
+
+async def test_an_asset_account_is_in_the_allocation_row_of_what_it_holds(client):
+    """Cash is what was said to be cash, what a statement is of, or what reads as cash. A flat is none of these."""
+    accounts = {}
+    for name, nature in (
+        ("Condo at Tembusu", None),
+        ("Rented flat", "investment_property"),
+        ("Cash tin", None),
+        ("Everyday", None),
+    ):
+        body = {"name": name, "type": "ASSET", "currency": "SGD", "nature": nature}
+        created = await client.post("/accounts", json=body)
+        assert created.status_code == 201, created.text
+        accounts[name] = created.json()["id"]
+    # "Everyday" reads as nothing: its statement says that it is cash.
+    export = _bank_csv("2026-03-01", "2026-03-31", "1000.00", "1500.00", [("2026-03-05", "PAY", "", "500.00")])
+    await _upload(client, "everyday.csv", export, "DBS", account_id=accounts["Everyday"])
+    opening = {accounts["Condo at Tembusu"]: "450000", accounts["Rented flat"]: "200000", accounts["Cash tin"]: "300"}
+    opened = await client.post("/accounts/opening-balances", json={"entry_date": "2026-03-01", "balances": opening})
+    assert opened.status_code in (200, 201), opened.text
+
+    alloc = (await client.get("/reports/net-worth/allocation?as_of_date=2026-03-31&currency=SGD")).json()
+
+    rows = {
+        r["asset_class"]: (Decimal(r["value"]), {line["label"] for line in r["source_lines"]}) for r in alloc["rows"]
+    }
+    assert rows == {
+        "cash": (Decimal("1800.00"), {"Cash tin", "Everyday"}),
+        "other": (Decimal("450000.00"), {"Condo at Tembusu"}),
+        "real_estate": (Decimal("200000.00"), {"Rented flat"}),
+    }
+    assert Decimal(alloc["total_assets"]) == Decimal("651800.00")
