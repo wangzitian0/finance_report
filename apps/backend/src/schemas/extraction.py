@@ -113,7 +113,7 @@ class BankStatementListItemResponse(BaseModel):
     validation_error: str | None
     active_run_kind: str | None = Field(
         default=None,
-        description="The kind of the requested or running run of the statement. Only the list routes fill it.",
+        description="The kind of the requested or running run of the statement. The routes that read a statement fill it.",
     )
     issue_codes: list[StatementIssueCode] = Field(
         default_factory=list,

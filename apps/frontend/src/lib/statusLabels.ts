@@ -86,12 +86,15 @@ export function allocationClassLabel(value: string): string {
     return humanizeIdentifier(value);
 }
 
-/** The state of a file in plain words. */
-export function statementStatus(status: string, accountId?: string | null): { label: string; variant: "success" | "error" | "warning" | "muted" } {
+/** The state of a file in plain words. Between the reading and the books, a run still works on the file. */
+export function statementStatus({ status, account_id, active_run_kind }: { status: string; account_id?: string | null; active_run_kind?: string | null }): { label: string; variant: "success" | "error" | "warning" | "muted" } {
     switch (status) {
         case "approved": return { label: "In the books", variant: "success" };
         case "rejected": return { label: "Could not be read", variant: "error" };
-        case "parsed": return { label: accountId ? "Not in the books" : "Which account is it?", variant: "warning" };
+        case "parsed":
+            // A look at the pictures of the file does not put it in the books, so it waits for the person all the same.
+            if (active_run_kind && active_run_kind !== "look") return { label: "Being read", variant: "muted" };
+            return { label: account_id ? "Not in the books" : "Which account is it?", variant: "warning" };
         case "parsing":
         case "uploaded": return { label: "Being read", variant: "muted" };
         default: return { label: status, variant: "muted" };

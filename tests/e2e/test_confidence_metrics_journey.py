@@ -98,6 +98,7 @@ async def test_proportion_of_low_confidence_data_is_measured(authenticated_page_
             poll_seconds=0.5,
             target_statuses=("parsed", "approved", "rejected"),
             fail_statuses=(),
+            settled=True,
         )
         assert (
             low_parsed["balance_validated"] is False

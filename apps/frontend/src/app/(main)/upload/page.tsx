@@ -49,6 +49,7 @@ export default function UploadPage() {
   const listItems = statementsQuery.data?.items;
   const statements = useMemo(() => (listItems ?? []).map(normalizeBankStatement), [listItems]);
   const polling = statements.some((s) => s.status === "parsing");
+  const inState = (variant: string) => statements.filter((s) => statementStatus(s).variant === variant).length;
   const loading = statementsQuery.isPending;
   const error = actionError ?? (statementsQuery.isError ? (statementsQuery.error?.message ?? "Failed to load statements") : null);
 
@@ -139,7 +140,7 @@ export default function UploadPage() {
             {statements.length > 0 && (
               <span data-testid="upload-processing-summary">
                 <Badge variant="muted">
-                  {`${statements.filter((s) => s.status === "parsing").length} being read · ${statements.filter((s) => s.status === "parsed").length} waiting · ${statements.filter((s) => s.status === "approved").length} in the books`}
+                  {`${inState("muted")} being read · ${inState("warning")} waiting · ${inState("success")} in the books`}
                 </Badge>
               </span>
             )}
@@ -168,7 +169,7 @@ export default function UploadPage() {
         ) : (
           <div className="divide-y divide-[var(--border)]">
             {statements.map((statement) => {
-              const state = statementStatus(statement.status, statement.account_id);
+              const state = statementStatus(statement);
               const balanceCheck = balanceCheckDisplay(statement);
               const isParsing = statement.status === "parsing";
               const currency = statement.currency || "SGD";

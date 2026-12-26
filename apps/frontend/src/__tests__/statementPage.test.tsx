@@ -39,14 +39,17 @@ describe("the page of a file", () => {
   });
 
   it.each([
-    ["parsing", null, "Being read"],
-    ["approved", "a1", "In the books"],
-    ["rejected", null, "Could not be read"],
-    ["parsed", null, "Which account is it?"],
-    ["parsed", "a1", "Not in the books"],
-  ])("says the status of a file that is %s with account %s", async (status, account_id, label) => {
-    expect(statementStatus(status, account_id).label).toBe(label);
-    open({ stmt: { ...stmt, status, account_id } });
+    ["parsing", null, null, "Being read"],
+    ["approved", "a1", null, "In the books"],
+    ["rejected", null, null, "Could not be read"],
+    ["parsed", null, null, "Which account is it?"],
+    ["parsed", null, "look", "Which account is it?"],
+    ["parsed", null, "classify", "Being read"],
+    ["parsed", "a1", null, "Not in the books"],
+    ["parsed", "a1", "classify", "Being read"],
+  ])("says the status of a file that is %s with account %s and run %s", async (status, account_id, active_run_kind, label) => {
+    expect(statementStatus({ status, account_id, active_run_kind }).label).toBe(label);
+    open({ stmt: { ...stmt, status, account_id, active_run_kind } });
     await see(label);
   });
 
