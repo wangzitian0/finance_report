@@ -331,6 +331,38 @@ async def test_a_payment_that_a_person_splits_by_hand_counts_once(client: AsyncC
     assert (await _balances(client))["DBS Savings"] == Decimal("1310.00")
 
 
+@pytest.mark.parametrize(
+    "answers,category",
+    [
+        (["CARD_REPAYMENT", "SALES", "CARD_REPAYMENT"], "CARD_REPAYMENT"),
+        (["SALES", "REFUND", "CARD_REPAYMENT"], "TO_CONFIRM"),
+        (["CARD_REPAYMENT", None, None], "CARD_REPAYMENT"),
+    ],
+    ids=["one-is-wrong", "all-differ", "two-refused"],
+)
+async def test_what_most_answers_of_the_model_say_counts(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, answers: list[str | None], category: str
+) -> None:
+    """A payment of the card bill was called sales by one answer in forty, which made the income too high."""
+    left = list(answers)
+
+    async def model(_site, _role, prompt: str, **_options) -> str:
+        said = left.pop(0)
+        if said is None:
+            raise ModelCallFailed(ModelFailureKind.UNAVAILABLE, "the stub refuses")
+        rows = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
+        known = {"PAYMENT THANK YOU": said, "SHOES": "SHOPPING"}
+        return json.dumps([{"index": row["index"], "category": known[row["text"]]} for row in rows])
+
+    monkeypatch.setattr(payers, "complete_text", model)
+    monkeypatch.setattr(settings, "enable_ai_classification", True)
+
+    await _upload(client, "card.csv", FILES["card"][1], "Citi", account_id=await _account(client, "Citi", "LIABILITY"))
+
+    judged = {of["payer"]: of["category"] for of in (await _get(client, "/book/payers"))["items"]}
+    assert judged == {"in PAYMENT THANK YOU": category, "out SHOES": "SHOPPING"}
+
+
 JANUARY_PAYERS = {"in PAY ACME", "out CITI CARD PAYMENT", "out GROCER"}
 
 
@@ -363,13 +395,13 @@ async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
             await asyncio.sleep(60)
         if fault == "error":
             raise RuntimeError("the model is gone")
-        if fault == "refused" or len(calls) == 1:
+        if fault == "refused" or len(calls) <= payers.ANSWERS:
             raise ModelCallFailed(ModelFailureKind.UNAVAILABLE, "the stub refuses")
         rows = [json.loads(line) for line in prompt.splitlines() if line.startswith('{"index"')]
         return json.dumps([{"index": row["index"], "category": SAYS.get(row["text"], "TO_CONFIRM")} for row in rows])
 
     monkeypatch.setattr(payers, "complete_text", model)
-    # One payer in each question, so that three calls are made.
+    # One payer in each question, so that three questions are asked.
     monkeypatch.setattr(payers, "AT_ONCE", 1)
     monkeypatch.setattr(settings, "enable_ai_classification", True)
     monkeypatch.setattr(
@@ -397,8 +429,8 @@ async def test_a_statement_is_in_the_books_when_asking_the_model_goes_wrong(
 async def test_a_proven_file_is_in_the_books_while_the_model_is_still_asked(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, asked: list[str]
 ) -> None:
-    """The first pass gives the reports, for every account of the file. The model is asked once for all of them.
-    Its answer makes the reports more right, and a person's word stays."""
+    """The first pass gives the reports, for every account of the file. The model is asked for all of them at
+    once. Its answer makes the reports more right, and a person's word stays."""
     called, may_answer = asyncio.Event(), asyncio.Event()
     model, calls = payers.complete_text, []
 
@@ -458,7 +490,7 @@ async def test_a_proven_file_is_in_the_books_while_the_model_is_still_asked(
         {"Income - Other": Decimal("500.00"), "Expense - Housing": Decimal("100.00")},
         ["succeeded", "succeeded"],
     )
-    assert (len(calls), sorted(asked)) == (1, ["PAY ACME", "RENT"])
+    assert (len(calls), set(asked)) == (payers.ANSWERS, {"PAY ACME", "RENT"})
 
 
 @pytest.mark.parametrize("arrived,outside", [("1000.00", "0.00"), ("950.00", "50.00")])

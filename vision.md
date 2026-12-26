@@ -52,16 +52,16 @@ One loop, run after the first pass and only while there is budget:
 3. Write a source row or a judgement, like the first pass does. The books follow.
 4. Stop when the budget is spent or when a round gains nothing.
 
-Thinking longer over the same rows is not evidence: by hand it gained nothing. Measured on 2026-12-25 on real statements, as the share of the spending that is in the owner's own category, at the default budget, in three runs without a cache:
+Thinking longer over the same rows is not evidence: by hand it gained nothing. What does help is to look at the same evidence in another way: a page is read whole and cut down to its pictures, and a payer is judged three times, each time without the other answers. Measured on 2026-12-26 on real statements, as the share of the spending that is in the owner's own category, at the default budget, in three runs without a cache:
 
 | Files | First pass | Pictures looked at too | Tokens for the pictures |
 |---|---:|---:|---:|
-| Club, September and October | 1 % | 97, 100, 100 % | 25,000 to 31,000 |
-| Club, December | 73 % | 90, 97, 97 % | 24,000 to 38,000 |
-| Club, both at once (December counted) | 73 % | 66, 97, 97 % | 65,000 to 67,000 |
+| Club, September and October | 1 % | 97, 99, 100 % | 44,000 to 46,000 |
+| Club, December | 73 % | 97, 97, 97 % | 33,000 to 53,000 |
+| Club, both at once (December counted) | 73 % | 97, 97, 97 % | 86,000 to 115,000 |
 | Company, one month | has no totals by category | has no pictures | 0 |
 
-All totals were right in every run. What stays uncertain is one answer of the model: asked again, it puts the same cheque in another category now and then, and the run with 66 % is one large cheque that landed in "other". The company's largest payment names no payee anywhere in its file, so it stays on the person's list. The loop is built for the pictures in a file. It does not yet read a page again when rows do not reach a printed balance.
+All totals were right in every run. Before a page was read twice and a payer judged three times, the same files gave 66 to 100 % from run to run: one misread word on one large cheque, or one odd answer of the model, moved up to a third of the spending. The files are of one club, so how well another hand is read is not known. The company's largest payment names no payee anywhere in its file, so it stays on the person's list. The loop is built for the pictures in a file. It does not yet read a page again when rows do not reach a printed balance.
 
 ## What is measured
 
