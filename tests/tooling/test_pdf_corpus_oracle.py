@@ -53,6 +53,8 @@ def test_a_wrong_file_is_reported_as_wrong(status: str, failure: str) -> None:
             return httpx.Response(204)
         if path.endswith("/runs"):
             return httpx.Response(200, json={"items": []})
+        if path == "/api/statements":
+            return httpx.Response(200, json={"items": [{"id": "s1"}]})
         if path == "/api/statements/s1":
             return httpx.Response(200, json={"status": status, "transactions": []})
         return httpx.Response(200, json={})

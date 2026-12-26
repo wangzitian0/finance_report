@@ -64,6 +64,7 @@ from src.extraction.base.source_vocabulary import BankStatementStatus, DocumentT
 from src.extraction.base.types import DocumentSource, ExtractedTransactionRow, RunHints
 from src.extraction.base.validation import (
     UNVERIFIED_SOURCE_SCORE_CAP,
+    WORKED_OUT_BALANCES,
     AccountExtractionSlice,
     DuplicateCurrencyError,
     balance_gap_suspect_rows,
@@ -160,6 +161,9 @@ _CREDIT_CARD_DIRECTION_GUIDANCE = (
     '"OUT" (spending that increases the balance owed), and payments, refunds, and credits are ALWAYS '
     '"IN" (money paid to the card that reduces the balance owed) — even when the statement prints '
     "purchases as positive (+) or unsigned and payments as negative (-) or CR.\n"
+)
+_WORKED_OUT_NOTE = (
+    "An opening or closing balance that this file does not print is worked out from the balance beside its rows."
 )
 _ESCALATE_THINKING_CV: ContextVar[bool] = ContextVar("extraction_escalate_thinking", default=False)
 _RETRY_ESCALATE_CV: ContextVar[bool] = ContextVar("extraction_retry_escalate", default=False)
@@ -553,6 +557,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             if currency_balances_value is not None:
                 statement.currency_balances = currency_balances_value
             notes = left_out
+            worked_out = extracted.get("balance_source") == WORKED_OUT_BALANCES
+            if worked_out:
+                notes.insert(0, _WORKED_OUT_NOTE)
             if is_position_snapshot:
                 per_currency_invalid_note = None
                 notes += self._keep_only_cash(statement, extracted.get("transactions") or [], brokerage_positions)
@@ -704,14 +711,15 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
                     source_review_reason = (
                         f"{source_review_reason}; {caliber_reason}" if source_review_reason else caliber_reason
                     )
-                    if balance_evaluable:
+                    # The two readings are compared before a balance is worked out, so they miss it.
+                    if balance_evaluable and not worked_out:
                         to_say = f"{to_say}; {caliber_reason}" if to_say else caliber_reason
             breakdown = compute_confidence_breakdown(
                 extracted,
                 {
                     **effective_balance_result,
                     "balance_valid": is_valid if balance_evaluable else False,
-                    "balance_proof_available": balance_evaluable,
+                    "balance_proof_available": balance_evaluable and not worked_out,
                     "notes": source_review_reason or effective_balance_result.get("notes"),
                 },
                 is_brokerage=is_brokerage_payload,
@@ -726,9 +734,9 @@ class ExtractionService(_MediaMixin, _CoerceMixin, _CsvMixin):
             # It is booked after this, by the run that follows.
             status = BankStatementStatus.PARSED
 
-            statement.balance_validated = (
-                None if (not balance_evaluable and per_currency_invalid_note is None) else is_valid
-            )
+            # A worked-out balance comes from the rows that it would check: it can show a break and proves nothing.
+            no_proof = not balance_evaluable or (worked_out and is_valid)
+            statement.balance_validated = None if (no_proof and per_currency_invalid_note is None) else is_valid
 
             prints_balances = balance_evaluable or bool(statement.currency_balances)
             if not transactions and not brokerage_positions and not prints_balances:

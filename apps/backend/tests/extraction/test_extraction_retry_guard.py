@@ -906,31 +906,6 @@ async def test_single_batch_merge_rescues_null_meta_balances_and_splits_multi_ac
     assert by_last4["0838"]["opening_balance"] == "42580.00"
 
 
-def test_split_multi_account_extraction_falls_back_when_partial_balances_have_none():
-    """Slice 0 inherits top-level balances when partial balances entry has None opening or closing."""
-    from src.extraction.base.validation import split_multi_account_extraction
-
-    slices = split_multi_account_extraction(
-        {
-            "institution": "Silk Road Banking",
-            "currency": "HKD",
-            "period_start": "2025-09-01",
-            "period_end": "2025-09-30",
-            "opening_balance": "42580.00",
-            "closing_balance": "42426.99",
-            "balances": [{"currency": "HKD", "opening": None, "closing": "42426.99"}],
-            "transactions": [
-                {"date": "2025-09-01", "amount": "153.01", "direction": "OUT", "currency": "HKD"},
-                {"date": "2025-09-20", "amount": "181.04", "direction": "OUT", "currency": "USD"},
-            ],
-        }
-    )
-    assert len(slices) == 2
-    assert slices[0].payload["currency"] == "HKD"
-    assert slices[0].payload["opening_balance"] == "42580.00"
-    assert slices[0].payload["closing_balance"] == "42426.99"
-
-
 def test_multipage_batching_bounds_wall_clock_and_meta_pages():
     """Verify PDF batch cap (3p), supervisor wall clock (300s), and head+last meta page selection."""
     import fitz

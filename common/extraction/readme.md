@@ -55,7 +55,8 @@
 
 - The score is shown. It holds no file back.
 - Image uploads are correlation-capped (`<= 80`, `#2918`).
-- Missing printed opening/closing balances (`balance_proof_available=False`) force `balance_validated=None` and cap confidence at `<= 59`. No balance is made up (`#3112`).
+- Missing printed opening/closing balances (`balance_proof_available=False`) force `balance_validated=None` and cap confidence at `<= 59`.
+- A file that prints a balance beside its rows, and no opening or closing balance, gets the missing one worked out from them, per currency (`work_out_balances` in `extraction/base/validation.py`). The page of the file says so. A printed balance is never replaced. A worked-out balance is booked and is no proof (`#3112`): it comes from the rows that it would check, so `balance_validated` is never True, and it is False where a step between those balances does not add up. Nothing is worked out where fewer than half of the steps add up, or for a card whose balances may not be what is owed.
 - Brokerage under-extraction (`< 2` txns) is capped at `UNDER_EXTRACTION_SCORE_CAP` (`60`).
 
 ## What a File Leaves to a Person
