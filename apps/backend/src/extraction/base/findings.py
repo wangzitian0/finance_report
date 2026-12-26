@@ -17,6 +17,7 @@ from typing import Any
 
 from src.extraction.base.caliber_reconciler import check_brokerage_positions
 from src.extraction.base.validation import (
+    WORKED_OUT_BALANCES,
     _safe_parse_decimal,
     balance_is_evaluable,
     bank_currency_balances,
@@ -136,13 +137,17 @@ def _balance_result(reading: dict[str, Any]) -> dict[str, Any] | None:
     opening, closing = reading.get("opening_balance"), reading.get("closing_balance")
     if not balance_is_evaluable(opening, closing, per_currency):
         return None
-    return evaluate_statement_balance(
+    result = evaluate_statement_balance(
         opening=_number(opening),
         closing=_number(closing),
         currency=reading.get("currency"),
         currency_balances=per_currency,
         transactions=_rows_of(reading),
     )
+    # A balance worked out from the rows cannot prove them. It can only show a step that does not add up.
+    if result.get("balance_valid") and reading.get("balance_source") == WORKED_OUT_BALANCES:
+        return None
+    return result
 
 
 def _balance_finding(reading: dict[str, Any], transactions: list[dict[str, Any]]) -> Finding | None:
@@ -346,6 +351,8 @@ class PassScore:
 
 
 def _states_balance(reading: dict[str, Any], field: str, bucket_field: str) -> bool:
+    if reading.get("balance_source") == WORKED_OUT_BALANCES:
+        return False
     if _number(reading.get(field)) is not None:
         return True
     balances = reading.get("balances")

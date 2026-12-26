@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from itertools import takewhile
+from itertools import islice, takewhile
 from typing import Any
 
 from src.audit.base.promotion import STATEMENT_BALANCE_TOLERANCE as BALANCE_TOLERANCE
@@ -459,37 +459,163 @@ class ChainBreak:
         return self.observed_balance - self.expected_balance
 
 
-def detect_balance_chain_break(
-    transactions: list[dict[str, Any]],
-    *,
-    opening_balance: Decimal | None = None,
-    tolerance: Decimal = BALANCE_TOLERANCE,
-) -> ChainBreak | None:
-    """Follow the rows from one printed balance to the next.
+#: A row of the chain: its place in the list, its day, its signed amount and the balance beside it.
+_ChainRow = tuple[int, Any, Decimal, Decimal | None]
 
-    A bank may print one balance for a day of several rows. Then the rows without one count towards the next balance,
-    and a balance beside the first row of the day may already hold the rest of that day.
-    """
-    rows: list[tuple[int, Any, Decimal, Decimal | None]] = []
+
+def _chain_rows(transactions: list[dict[str, Any]]) -> list[_ChainRow]:
+    """The rows that have an amount, as the chain reads them."""
+    rows: list[_ChainRow] = []
     for index, txn in enumerate(transactions):
         amount = _safe_parse_decimal(txn.get("amount"))
         if amount is not None:
             amount, direction = normalize_amount_direction(amount, txn.get("direction"))
             signed = amount if direction == "IN" else -amount
             rows.append((index, txn.get("date"), signed, _safe_parse_decimal(txn.get("balance_after"))))
-    running = opening_balance
+    return rows
+
+
+def _rest_of_day(rows: list[_ChainRow], start: int, day: Any) -> Decimal:
+    """What the rows from ``start`` on move on ``day``, up to the next printed balance."""
+    unprinted = takewhile(lambda row: row[1] == day and row[3] is None, islice(rows, start, None))
+    return sum((row[2] for row in unprinted), Decimal("0"))
+
+
+def _walk_chain(
+    rows: list[_ChainRow], opening: Decimal | None = None, tolerance: Decimal = BALANCE_TOLERANCE
+) -> tuple[list[ChainBreak | None], Decimal | None]:
+    """Follow the rows from one printed balance to the next.
+
+    A bank may print one balance for a day of several rows. Then the rows without one count towards the next balance,
+    and a balance beside the first row of the day may already hold the rest of that day.
+
+    Return one entry for each step to a printed balance (``None``: it adds up), and the balance after the last row.
+    """
+    steps: list[ChainBreak | None] = []
+    running = opening
     for place, (index, day, signed, observed) in enumerate(rows, start=1):
         running = running + signed if running is not None else None
         if observed is None:
             continue
         rest_of_day = Decimal("0")
-        if running is not None and abs(observed - running) > tolerance:
-            unprinted = takewhile(lambda row, day=day: row[1] == day and row[3] is None, rows[place:])
-            rest_of_day = sum((row[2] for row in unprinted), Decimal("0"))
-            if abs(observed - running - rest_of_day) > tolerance:
-                return ChainBreak(index=index, expected_balance=running, observed_balance=observed)
+        if running is not None:
+            broken = None
+            if abs(observed - running) > tolerance:
+                rest_of_day = _rest_of_day(rows, place, day)
+                if abs(observed - running - rest_of_day) > tolerance:
+                    broken = ChainBreak(index=index, expected_balance=running, observed_balance=observed)
+                    rest_of_day = Decimal("0")
+            steps.append(broken)
         running = observed - rest_of_day
-    return None
+    return steps, running
+
+
+def detect_balance_chain_break(
+    transactions: list[dict[str, Any]],
+    *,
+    opening_balance: Decimal | None = None,
+    tolerance: Decimal = BALANCE_TOLERANCE,
+) -> ChainBreak | None:
+    """The first printed balance to which the rows do not lead."""
+    steps, _ = _walk_chain(_chain_rows(transactions), opening_balance, tolerance)
+    return next((step for step in steps if step is not None), None)
+
+
+def _balances_beside(
+    transactions: list[dict[str, Any]], *, is_credit_card: bool
+) -> tuple[Decimal, Decimal, bool] | None:
+    """The balance before the first row and after the last one, from the balances beside the rows.
+
+    The third value says that the file prints what is owed, so that a purchase raises it; the two balances are then
+    below zero. ``None``: no row has a balance, fewer than half of the steps between them add up, or a card's
+    balances are above zero and the steps do not say that they are owed, or they are all credit.
+    """
+    listed = _chain_rows(transactions)
+    if all(row[3] is None for row in listed):
+        return None
+    # A file may list the newest row first. The dates say so; on one day only the balances can.
+    first, last = str(listed[0][1]), str(listed[-1][1])
+    orders = [listed, listed[::-1]] if first == last else [listed[::-1] if first > last else listed]
+    # The normal sign comes first, so it wins a tie.
+    readings = [(order, False) for order in orders] + [
+        ([(*row[:3], None if row[3] is None else -row[3]) for row in order], True) for order in orders
+    ]
+    rows, owed = max(readings, key=lambda reading: _walk_chain(reading[0])[0].count(None))
+    steps = _walk_chain(rows)[0]
+    if steps.count(None) * 2 < len(steps):
+        return None
+    place = next(place for place, row in enumerate(rows, start=1) if row[3] is not None)
+    _, day, _, balance = rows[place - 1]
+    opening = balance - sum(row[2] for row in rows[:place])
+    # The first printed balance may stand beside the first row of its day. Then the next steps say so.
+    opening = max(
+        (opening, opening - _rest_of_day(rows, place, day)), key=lambda start: _walk_chain(rows, start)[0].count(None)
+    )
+    closing = _walk_chain(rows, opening)[1]
+    # On a card, a balance above zero may be what can still be spent: only the steps can say that it is owed. A pair
+    # that is all credit would be read as owed further on, which turns its rows round.
+    if is_credit_card and max(opening, closing) > 0 and (not owed or min(opening, closing) >= 0):
+        return None
+    return opening, closing, owed
+
+
+#: ``balance_source`` of a reading of which a balance comes from the balances beside its rows.
+WORKED_OUT_BALANCES = "worked_out_from_rows"
+
+
+def _code(item: dict[str, Any]) -> str:
+    return str(item.get("currency") or "").strip().upper()
+
+
+def work_out_balances(reading: dict[str, Any], *, is_credit_card: bool = False) -> None:
+    """Give a reading of one account the opening and closing balance that its file does not print, per currency.
+
+    A bank may print the balance beside the rows only. A balance that the file prints is never replaced. A reading
+    of several currencies lists each of them in ``balances``.
+    """
+    rows = [txn for txn in reading.get("transactions") or [] if isinstance(txn, dict)]
+    if reading.get("positions") or all(txn.get("balance_after") is None for txn in rows):
+        return
+    raw = reading.get("balances")
+    listed = [entry for entry in raw if isinstance(entry, dict)] if isinstance(raw, list) else []
+    main = next(filter(None, map(_code, [reading, *rows, *listed])), "")
+    of: dict[str, list[dict[str, Any]]] = {_code(entry) or main: [] for entry in listed}
+    for txn in rows:
+        of.setdefault(_code(txn) or main, []).append(txn)
+    entries = {_code(entry) or main: entry for entry in reversed(listed)}  # The first entry of a currency counts.
+    several = len(of) > 1
+    if several:
+        reading["currency"] = main
+        for txn in rows:
+            txn["currency"] = _code(txn) or main
+
+    for currency, of_currency in of.items():
+        entry = entries.get(currency, {"currency": currency})
+        in_header = currency == main or not several
+        ends = [entry.get("opening"), entry.get("closing")]
+        if in_header:
+            scalars = (reading.get("opening_balance"), reading.get("closing_balance"))
+            ends = [end if scalar is None else scalar for end, scalar in zip(ends, scalars, strict=True)]
+        printed = [_safe_parse_decimal(end) for end in ends]
+        if None in printed and (found := _balances_beside(of_currency, is_credit_card=is_credit_card)):
+            opening, closing, owed = found
+            if owed:
+                for txn in of_currency:
+                    if (balance := _safe_parse_decimal(txn.get("balance_after"))) is not None:
+                        txn["balance_after"] = str(-balance)
+            for side, (said, worked) in enumerate(zip(printed, (opening, closing), strict=True)):
+                if said is None:
+                    ends[side] = str(worked)
+                elif owed and abs(worked + said) < abs(worked - said):
+                    ends[side] = str(-said)  # Printed as owed, as the rows beside it are.
+            reading["balance_source"] = WORKED_OUT_BALANCES
+        entry["opening"], entry["closing"] = ends
+        if in_header:
+            reading["opening_balance"], reading["closing_balance"] = ends
+        if several and currency not in entries:
+            listed.append(entry)
+    if several:
+        reading["balances"] = listed
 
 
 def count_within_document_dedup_collapse(dedup_hashes: list[str]) -> int:
@@ -671,68 +797,17 @@ def split_multi_account_extraction(
 ) -> list[AccountExtractionSlice]:
     """Split a consolidated multi-account payload into 1..N normalized AccountExtractionSlice values."""
     accounts = extracted.get("accounts")
-    if isinstance(accounts, list):
-        sub_dicts = [dict(item) for item in accounts if isinstance(item, dict)]
-        if sub_dicts:
-            seen_keys: set[str] = {""}
-            slices: list[AccountExtractionSlice] = []
-            for idx, sub in enumerate(sub_dicts):
-                for inherited in ("institution", "period_start", "period_end"):
-                    if sub.get(inherited) is None and extracted.get(inherited) is not None:
-                        sub[inherited] = extracted[inherited]
-                last4 = sanitize_account_last4(sub.get("account_last4"))
-                ccy = str(sub.get("currency") or "").strip().upper() or None
-                key = _sub_account_key(idx, last4, ccy, seen_keys)
-                analysis = analyze_statement_balance_payload(sub, is_credit_card=is_credit_card)
-                slices.append(AccountExtractionSlice(payload=analysis.payload, sub_account_key=key, analysis=analysis))
-            return slices
-
-    try:
-        has_complete_multi_balances = bank_currency_balances(extracted) is not None
-    except (ValueError, InvalidOperation, TypeError):
-        has_complete_multi_balances = False
-    raw_txns = [t for t in (extracted.get("transactions") or []) if isinstance(t, dict)]
-    txn_ccys = list(dict.fromkeys(ccy for t in raw_txns if (ccy := str(t.get("currency") or "").strip().upper())))
-    if not has_complete_multi_balances and not extracted.get("positions") and len(txn_ccys) >= 2:
-        header_ccy = str(extracted.get("currency") or "").strip().upper() or None
-        primary_ccy = header_ccy if header_ccy in txn_ccys else txn_ccys[0]
-        ordered_ccys = [primary_ccy, *(ccy for ccy in txn_ccys if ccy != primary_ccy)]
-        raw_balances = extracted.get("balances")
-        partial_by_ccy: dict[str, dict[str, Any]] = {}
-        if isinstance(raw_balances, list):
-            for entry in raw_balances:
-                if isinstance(entry, dict):
-                    ccy = str(entry.get("currency") or "").strip().upper()
-                    if ccy and ccy not in partial_by_ccy:
-                        partial_by_ccy[ccy] = entry
-        seen_keys: set[str] = {""}
-        slices = []
-        base_fields = {
-            k: v
-            for k, v in extracted.items()
-            if k not in ("transactions", "balances", "opening_balance", "closing_balance")
-        }
-        for idx, ccy in enumerate(ordered_ccys):
-            sub = dict(base_fields)
-            sub["currency"] = ccy
-            sub["transactions"] = [
-                t for t in raw_txns if (str(t.get("currency") or "").strip().upper() or primary_ccy) == ccy
-            ]
-            partial = partial_by_ccy.get(ccy)
-            if partial is not None:
-                if partial.get("opening") is not None:
-                    sub["opening_balance"] = partial["opening"]
-                if partial.get("closing") is not None:
-                    sub["closing_balance"] = partial["closing"]
-            if idx == 0 and (header_ccy is None or header_ccy == ccy):
-                if sub.get("opening_balance") is None and extracted.get("opening_balance") is not None:
-                    sub["opening_balance"] = extracted["opening_balance"]
-                if sub.get("closing_balance") is None and extracted.get("closing_balance") is not None:
-                    sub["closing_balance"] = extracted["closing_balance"]
-            key = _sub_account_key(idx, sanitize_account_last4(sub.get("account_last4")), ccy, seen_keys)
-            analysis = analyze_statement_balance_payload(sub, is_credit_card=is_credit_card)
-            slices.append(AccountExtractionSlice(payload=analysis.payload, sub_account_key=key, analysis=analysis))
-        return slices
-
-    analysis = analyze_statement_balance_payload(extracted, is_credit_card=is_credit_card)
-    return [AccountExtractionSlice(payload=analysis.payload, sub_account_key="", analysis=analysis)]
+    subs = [dict(item) for item in accounts if isinstance(item, dict)] if isinstance(accounts, list) else []
+    seen_keys: set[str] = {""}
+    slices: list[AccountExtractionSlice] = []
+    for idx, sub in enumerate(subs or [extracted]):
+        for inherited in ("institution", "period_start", "period_end"):
+            if sub.get(inherited) is None and extracted.get(inherited) is not None:
+                sub[inherited] = extracted[inherited]
+        last4 = sanitize_account_last4(sub.get("account_last4"))
+        ccy = str(sub.get("currency") or "").strip().upper() or None
+        key = _sub_account_key(idx, last4, ccy, seen_keys)
+        work_out_balances(sub, is_credit_card=is_credit_card)
+        analysis = analyze_statement_balance_payload(sub, is_credit_card=is_credit_card)
+        slices.append(AccountExtractionSlice(payload=analysis.payload, sub_account_key=key, analysis=analysis))
+    return slices

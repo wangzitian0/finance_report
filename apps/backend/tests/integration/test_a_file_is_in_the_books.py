@@ -58,11 +58,14 @@ def upload(client: AsyncClient, monkeypatch, model_names_rows):
     model_names_rows({"PAY ACME": "SALARY", "GROCER": "GROCERIES", "CASH DIVIDEND": "INVESTMENT_INCOME"})
     shown: dict[str, Any] = {}
     refuse: list[str] = []
+    second: dict[str, Any] = {}
 
     def reply(content) -> str:
         text = content if isinstance(content, str) else " ".join(part for part in content if isinstance(part, str))
         if any(marker in text for marker in refuse):
             raise ModelCallFailed(ModelFailureKind.REJECTED, "the stand-in refuses")
+        if second and "Look for a missing row" in text:  # The model is told of a failed check and reads again.
+            return json.dumps(second)
         if "TRANSACTION ROWS EXTRACTION" in text:
             return json.dumps({**shown, "opening_balance": None, "closing_balance": None})
         if "HEADER & BALANCES CHECK ONLY" in text:
@@ -93,6 +96,7 @@ def upload(client: AsyncClient, monkeypatch, model_names_rows):
         return response.json()["id"]
 
     send.reads = reads
+    send.reads_again = second.update
     send.refuse = refuse
     send.sent = sent
     return send
@@ -220,6 +224,202 @@ async def test_a_currency_without_a_closing_counts_its_rows_and_the_other_keeps_
         if item["type"] == "ASSET"
     }
     assert by_currency == {"SGD": "1400.00", "USD": "70.00"}
+
+
+# A bank may print the balance beside each row and no opening or closing balance of its own.
+NO_OWN_BALANCE = {"opening_balance": None, "closing_balance": None}
+WORKED_OUT = "worked out from the balance beside its rows"
+
+
+def _beside(rows: list[dict], *balances: str | None) -> list[dict]:
+    """The rows with the balance that the file prints beside each of them."""
+    return [{**row, "balance_after": balance} for row, balance in zip(rows, balances, strict=True)]
+
+
+# March from 1000.00: two rows on the last day.
+TOPUP = _row("2026-03-09", "GROCER", "50.00", "OUT")
+THREE = [PAY, SHOP, TOPUP]
+
+
+@pytest.mark.parametrize("newest_first", [False, True], ids=["oldest-first", "newest-first"])
+async def test_a_csv_with_a_balance_beside_each_row_opens_at_what_the_rows_say(client, upload, newest_first):
+    lines = ["2026-03-05,PAY ACME,500.00,1500.00", "2026-03-09,GROCER,-100.00,1400.00"]
+    lines.append("2026-03-09,GROCER,-50.00,1350.00")
+    content = "\n".join(["Date,Description,Amount,Balance", *(lines[::-1] if newest_first else lines)])
+
+    statement = await _upload(client, "march.csv", content.encode(), "Harbour Bank")
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    assert WORKED_OUT in says and "prints no opening" not in says
+    assert "MISSING_BALANCES" not in (await _get(client, f"/statements/{statement}"))["issue_codes"]
+    assert await _assets(client) == "1350.00"
+    assert await _lines(client) == {"Income - Salary": "500.00", "Expense - Groceries": "150.00"}
+
+
+@pytest.mark.parametrize(
+    ("rows", "printed", "newest_first"),
+    [
+        (_beside(THREE, "1500.00", "1400.00", "1350.00"), {}, False),
+        (_beside(THREE, "1500.00", None, "1350.00"), {}, False),
+        (_beside(THREE, "1500.00", "1400.00", "1350.00"), {}, True),
+        # One balance for a day, beside its first row in the list.
+        (_beside(THREE, "1500.00", "1350.00", None), {}, False),
+        (_beside(THREE, "1500.00", "1400.00", "1350.00"), {"closing_balance": "1350.00"}, False),
+    ],
+    ids=["every-row", "last-row-of-a-day", "newest-first", "first-row-of-a-day", "only-the-opening-is-missing"],
+)
+async def test_a_pdf_with_a_balance_beside_its_rows_opens_at_what_the_rows_say(
+    client, upload, rows, printed, newest_first
+):
+    listed = rows[::-1] if newest_first else rows
+
+    statement = await upload(_file(listed, **{**NO_OWN_BALANCE, **printed}))
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    # One sentence and nothing else: the file leaves nothing open.
+    assert says == f"An opening or closing balance that this file does not print is {WORKED_OUT}."
+    detail = await _get(client, f"/statements/{statement}")
+    # The balance comes from the rows that it would check, so it is no proof of them.
+    assert detail["balance_validated"] is None
+    assert detail["confidence_score"] <= 59
+    assert await _assets(client) == "1350.00"
+    assert await _lines(client) == {"Income - Salary": "500.00", "Expense - Groceries": "150.00"}
+
+
+async def test_a_row_misread_beside_its_balance_shows_and_the_last_balance_holds(client, upload):
+    rows = _beside([PAY, MISREAD, TOPUP], "1500.00", "1400.00", "1350.00")
+
+    statement = await upload(_file(rows, **NO_OWN_BALANCE))
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    assert UNEXPLAINED in says and WORKED_OUT in says
+    assert (await _get(client, f"/statements/{statement}"))["balance_validated"] is False
+    assert (await _lines(client))[UNEXPLAINED] == "-1000.00"
+    assert await _assets(client) == "1350.00"
+
+
+@pytest.mark.known_invariant_gap(
+    "no_posted_entry: the journey posted no entry, so no invariant was exercised",
+    reason="The journey deletes its only file, so it ends with empty books",
+)
+async def test_two_currencies_with_balances_beside_their_rows_are_one_statement(client, db, upload):
+    db.add(
+        FxRate(
+            base_currency="USD",
+            quote_currency="SGD",
+            rate=Decimal("1.350000"),
+            rate_date=date(2026, 3, 1),
+            source="test",
+        )
+    )
+    await db.commit()
+    rows = [PAY, SHOP, _row("2026-03-12", "PAY ACME", "70.00", "IN", "USD")]
+    rows = _beside([*rows, _row("2026-03-14", "GROCER", "5.00", "OUT", "USD")], "1500.00", "1400.00", "90.00", "85.00")
+
+    rows[1]["currency"] = ""  # A row without a code is in the currency of the header.
+    statement = await upload(_file(rows, **NO_OWN_BALANCE))
+
+    assert [item["id"] for item in (await _get(client, "/statements"))["items"]] == [statement]
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    assert "lead to" not in says
+    by_currency = {
+        item["currency"]: item["balance"]
+        for item in (await _get(client, "/accounts?include_balance=true"))["items"]
+        if item["type"] == "ASSET"
+    }
+    assert by_currency == {"SGD": "1400.00", "USD": "85.00"}
+    assert await _assets(client) == "1514.75"  # 1400.00 SGD and 85.00 USD at 1.35
+
+    assert (await client.delete(f"/statements/{statement}")).status_code == 204
+    assert await _lines(client) == {}
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-12-31&currency=SGD")
+    assert [Decimal(sheet[f"total_{side}"]) for side in ("assets", "liabilities", "equity")] == [0, 0, 0]
+    flow = await _get(client, "/reports/cash-flow?start_date=2026-01-01&end_date=2026-12-31&currency=SGD")
+    assert Decimal(flow["summary"]["ending_cash"]) == 0
+
+
+async def test_one_currency_with_balances_beside_its_rows_keeps_them_when_the_other_prints_only_a_closing(
+    client, db, upload
+):
+    db.add(
+        FxRate(
+            base_currency="USD",
+            quote_currency="SGD",
+            rate=Decimal("1.350000"),
+            rate_date=date(2026, 3, 1),
+            source="test",
+        )
+    )
+    await db.commit()
+    rows = [PAY, SHOP, _row("2026-03-12", "PAY ACME", "70.00", "IN", "USD")]
+
+    await upload(_file(_beside(rows, None, None, "90.00"), opening_balance=None, closing_balance="1400.00"))
+
+    by_currency = {
+        item["currency"]: item["balance"]
+        for item in (await _get(client, "/accounts?include_balance=true"))["items"]
+        if item["type"] == "ASSET"
+    }
+    assert by_currency == {"SGD": "400.00", "USD": "90.00"}
+
+
+@pytest.mark.parametrize("closing", [None, "200.00"], ids=["prints-no-balance", "prints-what-is-owed-at-the-end"])
+async def test_a_card_whose_balance_beside_its_rows_is_what_is_owed_is_a_liability(client, upload, closing):
+    repaid = _row("2026-03-12", "PAYMENT RECEIVED", "150.00", "IN")
+    rows = _beside([SHOP, repaid, {**TOPUP, "date": "2026-03-15"}], "300.00", "150.00", "200.00")
+
+    statement = await upload(
+        _file(rows, institution="American Express", **{**NO_OWN_BALANCE, "closing_balance": closing})
+    )
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    assert WORKED_OUT in says and "lead to" not in says
+    # The running balances agree with the rows, and they are all that the score is made of.
+    assert (await _get(client, f"/statements/{statement}"))["confidence_score"] == 35
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-12-31&currency=SGD")
+    assert sheet["is_balanced"], sheet
+    assert (sheet["total_assets"], sheet["total_liabilities"]) == ("0.00", "200.00")
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        # One balance: two purchases of 100.00 and 50.00, and 350.00 owed after them.
+        (None, "350.00"),
+        # What can still be spent, which falls as the card is used.
+        ("4900.00", "4850.00"),
+        # A credit on the card, printed below zero.
+        ("-250.00", "-200.00"),
+    ],
+    ids=["one-balance", "available-balance", "wholly-in-credit"],
+)
+async def test_a_card_balance_that_the_books_cannot_take_as_owed_is_not_used(client, upload, beside):
+    rows = _beside([SHOP, {**TOPUP, "date": "2026-03-15"}], *beside)
+
+    statement = await upload(_file(rows, institution="American Express", **NO_OWN_BALANCE))
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    assert "prints no opening" in says and WORKED_OUT not in says
+    assert await _lines(client) == {"Expense - Groceries": "150.00"}
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-12-31&currency=SGD")
+    assert (sheet["total_assets"], sheet["total_liabilities"]) == ("0.00", "150.00")
+
+
+async def test_a_second_reading_without_the_printed_balances_does_not_replace_one_that_prints_them(client, upload):
+    upload.reads_again(_file(_beside([PAY, MISREAD], "1500.00", "400.00"), **NO_OWN_BALANCE))
+
+    statement = await upload(_file([PAY, MISREAD]))
+
+    status, says = await _page(client, statement)
+    assert status == "approved", says
+    assert "lead to 400.00, but it prints 1400.00" in says and WORKED_OUT not in says
+    assert await _assets(client) == "1400.00"  # The closing that the file prints.
 
 
 async def test_a_broker_file_with_one_closing_missing_is_booked(client, db, upload):
@@ -400,8 +600,14 @@ BROKER = {**_broker_file(MARCH, _holding("NVDA", "50", "6000.00")), "institution
         # A file that prints no balance is not an open point: its own page says so.
         (_file([PAY, SHOP], opening_balance=None, closing_balance=None), None),
         pytest.param(BROKER, None, marks=pytest.mark.no_ledger_journey(reason="A broker file books no entry")),
+        # A balance worked out from the rows proves nothing, and leaves nothing open when the rows add up.
+        (_file(_beside(THREE, "1500.00", "1400.00", "1350.00"), **NO_OWN_BALANCE), None),
+        (
+            _file(_beside([PAY, MISREAD, TOPUP], "1500.00", "1400.00", "1350.00"), **NO_OWN_BALANCE),
+            "march.pdf leaves SGD 1000.00 open: its rows do not lead to the printed closing.",
+        ),
     ],
-    ids=["adds-up", "does-not-add-up", "prints-no-balance", "broker-only"],
+    ids=["adds-up", "does-not-add-up", "prints-no-balance", "broker-only", "worked-out", "worked-out-and-breaks"],
 )
 async def test_the_box_of_the_reports_names_what_a_file_leaves_open(client, upload, payload, left_open):
     statement = await upload(payload)

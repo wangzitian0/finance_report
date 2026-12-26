@@ -275,8 +275,8 @@ async def test_extraction_3112_missing_printed_opening_never_self_validates_or_a
         account_id=uuid4(),
     )
     assert result.balance_validated is not True
-    assert result.balances == ()
-    assert "balances" in result.missing_required_facts
+    assert [(found.opening, found.closing) for found in result.balances] == [(Decimal("8799.88"), Decimal("6764.58"))]
+    assert "balances" not in result.missing_required_facts
     assert result.confidence <= Decimal("0.59")
 
 
