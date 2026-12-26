@@ -477,7 +477,7 @@ export function StatementCockpit({ filters }: { filters: ReportFilters }) {
   const rowsByStatement: Record<StatementId, DrillRow[]> = {
     balance: largestRows(
       [...(balanceSheet?.assets ?? []), ...(balanceSheet?.liabilities ?? [])].map((line) => ({
-        key: line.account_id,
+        key: `${line.account_id} ${line.name}`,
         accountId: line.account_id,
         name: reportAccountDisplayName(line.name),
         amount: String(line.amount),

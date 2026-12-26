@@ -11,18 +11,19 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.audit import DataProvenance
+from src.book import OUTSIDE_ACCOUNT_NAME
 from src.ledger import (
     NON_CASH_ASSET_CODES,
     AccountLike,
     AccountType,
     Direction,
-    account_service,
     aggregate_account_balances_sql,
     aggregate_net_income_buckets,
     distinct_active_ledger_currencies,
     list_account_source_types,
     list_foreign_currency_translation_lines,
     list_user_accounts,
+    suggest_account_nature,
 )
 from src.observability import ErrorIds, get_logger
 from src.platform import require_base_currency
@@ -34,6 +35,7 @@ from src.pricing import (
     get_average_rate,
     get_exchange_rate,
 )
+from src.reporting.base.nature_policy import ALLOCATION_CLASS_BY_NATURE
 from src.reporting.extension.reporting_calc import (
     ReportError,
     _combine_provenance,
@@ -108,6 +110,7 @@ def _build_account_lines(
     filter_type: AccountType,
     provenance_by_account: dict[UUID, DataProvenance | None] | None = None,
     native_balances: dict[UUID, Decimal] | None = None,
+    statement_account_ids: frozenset[UUID] = frozenset(),
 ) -> list[dict[str, Any]]:
     items = sorted(
         (
@@ -115,9 +118,10 @@ def _build_account_lines(
             for account in accounts
             if account.type == filter_type
             and not (
-                account.is_system
-                and account.code == account_service.UNEXPLAINED_GAP_EQUITY_CODE
-                and _quantize_money(balances.get(account.id, Decimal("0"))) == Decimal("0.00")
+                _made_by_program(account)
+                # Both amounts: a balance without an exchange rate converts to 0.00 and is not empty.
+                and not _quantize_money(balances.get(account.id, Decimal("0")))
+                and not _quantize_money((native_balances or {}).get(account.id, Decimal("0")))
             )
         ),
         key=lambda acc: acc.name.lower(),
@@ -136,7 +140,7 @@ def _build_account_lines(
                 if native_balances is not None
                 else {}
             ),
-            "allocation_asset_class": _ledger_allocation_asset_class(account),
+            "allocation_asset_class": _ledger_allocation_asset_class(account, account.id in statement_account_ids),
             "allocation_liquidity_class": _ledger_allocation_liquidity_class(account),
             "allocation_source_type": "ledger_account",
         }
@@ -148,15 +152,31 @@ def _line_total(lines: Sequence[dict[str, Any]]) -> Decimal:
     return _quantize_money(sum((Decimal(str(line["amount"])) for line in lines), Decimal("0")))
 
 
-def _ledger_allocation_asset_class(account: AccountLike) -> str:
+def _holds_securities(account: AccountLike) -> bool:
+    return (account.code or "").strip().upper() in NON_CASH_ASSET_CODES
+
+
+def _made_by_program(account: AccountLike) -> bool:
+    """Whether no person and no statement asked for this account. At 0.00 it has no line."""
+    return (
+        account.is_system
+        or _holds_securities(account)
+        or (account.type == AccountType.EQUITY and account.name == OUTSIDE_ACCOUNT_NAME)
+    )
+
+
+def _ledger_allocation_asset_class(account: AccountLike, has_statement: bool) -> str:
     if account.type == AccountType.LIABILITY:
         return "liability"
-    if account.type == AccountType.ASSET:
-        code = (getattr(account, "code", None) or "").strip().upper()
-        if code in NON_CASH_ASSET_CODES:
-            return "public_equity"
-        return "cash"
-    return "other"
+    if account.type != AccountType.ASSET:
+        return "other"
+    # What was said or suggested of the account, else the guess of the cash-flow statement.
+    nature = account.nature or suggest_account_nature(
+        account_type=account.type, name=account.name, code=account.code, custody_bound=has_statement
+    )
+    if nature is None:
+        return "public_equity" if _holds_securities(account) else "other"
+    return ALLOCATION_CLASS_BY_NATURE.get(nature, "other")
 
 
 def _ledger_allocation_liquidity_class(account: AccountLike) -> str:

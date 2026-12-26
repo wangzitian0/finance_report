@@ -2,7 +2,7 @@
 
 from src.book.base.categories import CATEGORIES, PLACING_CATEGORIES, Category
 from src.book.base.open_points import OpenPoint
-from src.book.base.postings import gap_months
+from src.book.base.postings import OUTSIDE_ACCOUNT_NAME, gap_months
 from src.book.base.resolution import payer
 from src.book.extension.accounts import settle_accounts
 from src.book.extension.open_points import list_open_points
@@ -21,6 +21,7 @@ from src.book.extension.words import (
 
 __all__ = [
     "CATEGORIES",
+    "OUTSIDE_ACCOUNT_NAME",
     "PLACING_CATEGORIES",
     "BookRow",
     "BookStats",

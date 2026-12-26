@@ -199,12 +199,13 @@ interface AccountNode extends ReportLine {
 }
 
 const buildTree = (lines: ReportLine[]): AccountNode[] => {
-  const nodes = new Map<string, AccountNode>();
-  lines.forEach((line) => nodes.set(line.account_id, { ...line, children: [] }));
+  const nodes = lines.map((line): AccountNode => ({ ...line, children: [] }));
+  // The market value of holdings is a line of its own beside the line of their account, with the same id.
+  const byAccount = new Map([...nodes].reverse().map((node) => [node.account_id, node]));
   const roots: AccountNode[] = [];
   nodes.forEach((node) => {
-    if (node.parent_id && nodes.has(node.parent_id)) nodes.get(node.parent_id)?.children.push(node);
-    else roots.push(node);
+    const parent = node.parent_id ? byAccount.get(node.parent_id) : undefined;
+    (parent?.children ?? roots).push(node);
   });
   const sortNodes = (items: AccountNode[]) => {
     items.sort((a, b) => a.name.localeCompare(b.name));
@@ -295,7 +296,7 @@ export function BalanceSheetPanel({ filters }: { filters: ReportFilters }) {
       isForeign && hasNativeAmount && !toDecimal(node.native_amount!).isZero() && toDecimal(node.amount).isZero();
     return (
       <div
-        key={node.account_id}
+        key={`${node.account_id} ${node.name}`}
         role="treeitem"
         aria-level={depth + 1}
         aria-selected={false}

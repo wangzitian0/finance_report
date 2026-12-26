@@ -269,6 +269,11 @@ export const BS_LINEAGE_ASSETS = () => makeBalanceSheet({
   as_of_date: "2026-02-01", total_assets: "43000.00", total_liabilities: "0.00", total_equity: "43000.00",
   assets: [bsRow("a-root", "Cash", "ASSET", "1000.00", { provenance: "manual", allocation_source_type: "ledger_account" }), bsRow("val-comp-1", "Valuation: CPF Ordinary Account (cpf balance)", "ASSET", "42000.00", { provenance: "manual", allocation_source_type: "manual_valuation" })],
 });
+/** Shares bought for 10,000.00 and worth 11,412.10: two lines of one account. */
+export const BS_SHARES = () => makeBalanceSheet({
+  as_of_date: "2026-02-01", total_assets: "11412.10", total_liabilities: "0.00", total_equity: "11412.10",
+  assets: [bsRow("shares", "Shares", "ASSET", "10000.00", { allocation_source_type: "ledger_account" }), bsRow("shares", "Shares market valuation adjustment", "ASSET", "1412.10", { allocation_source_type: "portfolio_market_adjustment" })],
+});
 export const BS_LINEAGE_RESP = {
   account_id: "a-root", account_name: "Cash", account_type: "ASSET", currency: "SGD", as_of_date: "2026-02-01", start_date: null, total: "1000.00",
   lines: [{ journal_line_id: u("8"), journal_entry_id: u("9"), entry_date: "2026-01-15", memo: "Opening deposit", direction: "DEBIT", original_amount: "1000.00", original_currency: "SGD", amount: "1000.00",
@@ -752,7 +757,7 @@ export function assertPkgSectionCardsScope(Cards: React.ComponentType<{ sections
   const v1 = render(React.createElement(Cards, { sections: { ...sec, cash_flow: { ...sec.cash_flow, cash_bridge: { opening_stock_adjustment: "100", reconciles: true }, proof_state: "unproven", proof_reasons: ["opening_coverage_starts_after_period"] } } as never }));
   expect(txt("Known Beginning Cash")).toBeInTheDocument(); expect(txt(/records start after the selected period begins/i)).toBeInTheDocument(); v1.unmount();
   const v2 = render(React.createElement(Cards, { sections: { ...sec, balance_sheet: bal } as never, includeRestricted: false }));
-  expect(txt("Liquid net worth").nextElementSibling).toHaveTextContent("SGD 20,361");
+  expect(txt("Liquid net worth").nextElementSibling).toHaveTextContent("SGD 20,361"); expect(txt("Opening Equity")).toBeInTheDocument(); noTxt("Total Equity");
   expect(tid("excluded-holdings-note")).toHaveTextContent("Excludes restricted and illiquid holdings:Real Estate SGD 550,000 (net of SGD 650,000 liabilities)Restricted Comp SGD 42,000"); v2.unmount();
   const noRows = { ...sec, balance_sheet: { ...bal, excluded_holdings: [] } } as never;
   const v3 = render(React.createElement(Cards, { sections: noRows, includeRestricted: false })); expect(screen.queryByTestId("excluded-holdings-note")).toBeNull(); v3.unmount();

@@ -15,7 +15,7 @@ from src.extraction import wait_for_parse_tasks
 from src.pricing.orm.market_data import FxRate, StockPrice
 from tests._support.fake_llm import install_fake_model
 from tests.integration.test_core_journeys_books import model_names_rows as model_names_rows
-from tests.integration.test_user_case_journeys import _get
+from tests.integration.test_user_case_journeys import _account, _bank_csv, _get, _say, _upload
 
 MARCH = ("2026-03-01", "2026-03-31")
 APRIL = ("2026-04-01", "2026-04-30")
@@ -322,3 +322,68 @@ async def test_a_renamed_securities_account_stays_the_brokers(client, upload, or
     assert await _total(client) == "26600.00"
     accounts = (await _get(client, "/accounts"))["items"]
     assert [of["name"] for of in accounts if of["code"] == "AUTO-ASSET"] == ["My shares"]
+
+
+@pytest.mark.uc("UC-32")
+async def test_an_account_that_the_program_made_has_no_line_at_zero(client, upload):
+    """The securities account, the money under way and the accounts outside are made by the program."""
+    await upload(_file(MARCH, _holding("VOO", "20", "10200.00"), opening="0.00", closing="0.00"))
+    await _account(client, "Cash tin", "ASSET")
+    await _account(client, "My own money", "EQUITY")
+    # An own transfer that arrives two days later: under way, and outside until the second file is there.
+    for name, opening, closing, day, out, into in [
+        ("DBS Current", "5000.00", "4000.00", "2026-03-08", "1000.00", ""),
+        ("DBS Savings", "0.00", "1000.00", "2026-03-10", "", "1000.00"),
+    ]:
+        bank = await _account(client, name, "ASSET")
+        export = _bank_csv("2026-03-01", "2026-03-31", opening, closing, [(day, "FAST TRANSFER", out, into)])
+        statement = await _upload(client, f"{name}.csv", export, "DBS", account_id=bank)
+        await _say(client, statement, "FAST TRANSFER", "TRANSFER")
+
+    sheet = await _get(client, "/reports/balance-sheet?as_of_date=2026-03-31&currency=SGD")
+
+    lines = {side: [(line["name"], line["amount"]) for line in sheet[side]] for side in ("assets", "equity")}
+    assert lines == {
+        "assets": [
+            ("Cash tin", "0.00"),
+            ("DBS Current", "4000.00"),
+            ("DBS Savings", "1000.00"),
+            ("Moomoo ••1582", "0.00"),  # the cash of the broker, which its statement prints
+            ("Moomoo market valuation adjustment", "10200.00"),
+        ],
+        "equity": [("My own money", "0.00"), ("Opening Balance Equity", "5000.00")],
+    }
+    assert (sheet["total_assets"], sheet["is_balanced"]) == ("15200.00", True)
+
+
+async def test_an_asset_account_is_in_the_allocation_row_of_what_it_holds(client):
+    """Cash is what was said to be cash, what a statement is of, or what reads as cash. A flat is none of these."""
+    accounts = {}
+    for name, nature in (
+        ("Condo at Tembusu", None),
+        ("Rented flat", "investment_property"),
+        ("Cash tin", None),
+        ("Everyday", None),
+    ):
+        body = {"name": name, "type": "ASSET", "currency": "SGD", "nature": nature}
+        created = await client.post("/accounts", json=body)
+        assert created.status_code == 201, created.text
+        accounts[name] = created.json()["id"]
+    # "Everyday" reads as nothing: its statement says that it is cash.
+    export = _bank_csv("2026-03-01", "2026-03-31", "1000.00", "1500.00", [("2026-03-05", "PAY", "", "500.00")])
+    await _upload(client, "everyday.csv", export, "DBS", account_id=accounts["Everyday"])
+    opening = {accounts["Condo at Tembusu"]: "450000", accounts["Rented flat"]: "200000", accounts["Cash tin"]: "300"}
+    opened = await client.post("/accounts/opening-balances", json={"entry_date": "2026-03-01", "balances": opening})
+    assert opened.status_code in (200, 201), opened.text
+
+    alloc = (await client.get("/reports/net-worth/allocation?as_of_date=2026-03-31&currency=SGD")).json()
+
+    rows = {
+        r["asset_class"]: (Decimal(r["value"]), {line["label"] for line in r["source_lines"]}) for r in alloc["rows"]
+    }
+    assert rows == {
+        "cash": (Decimal("1800.00"), {"Cash tin", "Everyday"}),
+        "other": (Decimal("450000.00"), {"Condo at Tembusu"}),
+        "real_estate": (Decimal("200000.00"), {"Rented flat"}),
+    }
+    assert Decimal(alloc["total_assets"]) == Decimal("651800.00")
