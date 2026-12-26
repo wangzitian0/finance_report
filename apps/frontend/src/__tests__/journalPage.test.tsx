@@ -1,4 +1,4 @@
-import { render as R, screen as S, waitFor as W } from "@testing-library/react";
+import { act, render as R, screen as S, waitFor as W } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect as E, it, vi } from "vitest";
 import JournalPage from "@/app/(main)/journal/page";
 import { apiOperation } from "@/lib/api";
@@ -51,6 +51,20 @@ describe("JournalPage", () => {
     E(S.getByText("March")).toBeInTheDocument();
     E(api.mock.calls[1][1]).toEqual({ query: { status_filter: undefined, offset: 1 } });
     E(S.queryByRole("button", { name: /older/ })).toBeNull();
+  });
+
+  it("an answer for the filter before does not replace the list of the chosen filter", async () => {
+    const [first] = X.journalSampleRes().items;
+    let late: (value: unknown) => void = () => undefined;
+    api
+      .mockReturnValueOnce(new Promise((resolve) => { late = resolve; }) as never)
+      .mockResolvedValueOnce({ items: [{ ...first, memo: "Voided rent" }], total: 1 });
+    R(<JournalPage />);
+    X.clkBtn("void");
+    await S.findByText("Voided rent");
+    await act(async () => late({ items: [{ ...first, memo: "Salary" }], total: 1 }));
+    E(S.getByText("Voided rent")).toBeInTheDocument();
+    E(S.queryByText("Salary")).toBeNull();
   });
 
   it("post/delete/void & cancel", async () => {

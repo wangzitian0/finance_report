@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AuditBackLink } from "@/components/ui/SmartBackLink";
 import JournalEntryForm from "@/components/journal/JournalEntryForm";
@@ -29,20 +29,24 @@ export default function JournalPage() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<JournalEntry | null>(null);
 
+  // Only the newest load may show its answer: one for the filter before it can arrive later.
+  const newestLoad = useRef(0);
   const fetchEntries = useCallback(async (offset = 0) => {
+    const load = ++newestLoad.current;
     if (!offset) setLoading(true);
     try {
       const data = await apiOperation("list_journal_entries_journal_entries_get", {
         query: { status_filter: activeFilter === "All" ? undefined : activeFilter, offset },
       });
+      if (load !== newestLoad.current) return;
       setEntries((shown) => (offset ? [...shown, ...data.items] : data.items));
       setTotal(data.total);
       setError(null);
       setActionError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load entries");
+      if (load === newestLoad.current) setError(err instanceof Error ? err.message : "Failed to load entries");
     } finally {
-      setLoading(false);
+      if (load === newestLoad.current) setLoading(false);
     }
   }, [activeFilter]);
 
