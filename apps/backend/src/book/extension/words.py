@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.book.base.categories import Category
-from src.book.base.resolution import Word, payer_of, word_on
+from src.book.base.resolution import Word, payer_of, speaks
 from src.book.extension.payers import subject
 from src.book.orm.tables import Judgement, Resolution
 from src.extraction import StatementRow, list_source_rows
@@ -65,25 +65,27 @@ async def read_book_rows(db: AsyncSession, user_id: UUID) -> list[BookRow]:
         select(Resolution.row_id, Resolution.event_id, Resolution.other_event_id).where(Resolution.user_id == user_id)
     )
     events = {row_id: (event_id, other) for row_id, event_id, other in found}
-    first: dict[UUID, StatementRow] = {}
+    alike: dict[UUID, list[StatementRow]] = defaultdict(list)
     for row in rows:
         if row.id in events:
-            first.setdefault(events[row.id][0], row)
+            alike[events[row.id][0]].append(row)
     said = {
         of.subject: Word(Category(of.category), of.by_person, of.reason)
         for of in await db.scalars(select(Judgement).where(Judgement.user_id == user_id))
     }
     payers = {(name, kind == "in"): word for kind, _, name, word in ((*of.partition(" "), w) for of, w in said.items())}
+    named = {event_id: speaks(each, payers) for event_id, each in alike.items()}
 
     def of(row: StatementRow) -> BookRow:
         event_id, other = events.get(row.id, (None, None))
-        name = subject((payer_of(row), row.money_in))
+        names, word = named[event_id] if event_id else speaks([row], payers)
+        name = subject((payer_of(names), row.money_in))
         own = said.get(f"event {event_id}")
-        word = own or word_on(row, payers)
+        word = own or word
         return BookRow(
             row,
             event_id,
-            first.get(other) if other else None,
+            alike[other][0] if other in alike else None,
             name,
             word.category if word else Category.TO_CONFIRM,
             word.reason if word else "",

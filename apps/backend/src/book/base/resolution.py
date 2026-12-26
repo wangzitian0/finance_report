@@ -79,6 +79,21 @@ def word_on(row: StatementRow, payers: Mapping[tuple[str, bool], Word]) -> Word 
     return next((word for word in ranked if word), None)
 
 
+def speaks(rows: Iterable[StatementRow], payers: Mapping[tuple[str, bool], Word]) -> tuple[StatementRow, Word | None]:
+    """The row that names the payer of a movement, and what that payer is.
+
+    Files word one movement differently. A wording that a person judged counts for all of them, then one that the model
+    could judge.
+    """
+
+    def rank(each: tuple[StatementRow, Word | None]) -> tuple:
+        row, word = each
+        known = word is not None and word.category is not Category.TO_CONFIRM
+        return not (word and word.by_person), not known, not row.picture, payer(row.text)
+
+    return min(((row, word_on(row, payers)) for row in rows), key=rank)
+
+
 def events_of(rows: Iterable[StatementRow]) -> list[Event]:
     """Rows of two statements that say the same of one account and day are one event. Two in one statement are two."""
     alike: dict[tuple, dict[UUID, list[StatementRow]]] = defaultdict(lambda: defaultdict(list))
@@ -113,8 +128,7 @@ def judge(events: Iterable[Event], payers: Mapping[tuple[str, bool], Word], said
     """What a person said of one event, else what the payer is."""
     for event in events:
         event.stated = event.id in said
-        row = next((row for row in event.rows if row.picture), event.first)
-        word = word_on(row, payers)
+        _, word = speaks(event.rows, payers)
         event.category = said.get(event.id) or (word.category if word else Category.TO_CONFIRM)
 
 
