@@ -7,7 +7,7 @@ import NatureSelect from "@/components/accounts/NatureSelect";
 import { Alert, Badge, Button } from "@/components/ui";
 import { DetailDialog } from "@/components/ui/Overlay";
 import { useToast } from "@/components/ui/Toast";
-import { type AccountNature, preselectedNature } from "@/lib/accountNature";
+import { type AccountNature, isUnclassified } from "@/lib/accountNature";
 import { apiOperation } from "@/lib/api";
 import { Account } from "@/lib/types";
 
@@ -16,7 +16,7 @@ const PAGE_SIZE = 500;
 const countOf = (count: number) => `${count} ${count === 1 ? "account" : "accounts"}`;
 
 /** Every account without a confirmed nature. The list is paged, so one page may not hold them all. */
-async function loadUnclassifiedAccounts(): Promise<Account[]> {
+async function loadUnconfirmedAccounts(): Promise<Account[]> {
   const found: Account[] = [];
   for (let offset = 0; ; offset += PAGE_SIZE) {
     const page = await apiOperation("list_accounts_accounts_get", { query: { limit: PAGE_SIZE, offset } });
@@ -25,13 +25,13 @@ async function loadUnclassifiedAccounts(): Promise<Account[]> {
   }
 }
 
-/** Says how many accounts nobody has classified, and confirms many of them at once. */
+/** Says how many accounts neither a person nor the program has classified, and confirms many of them at once. */
 export default function UnclassifiedAccounts() {
   const [isReviewing, setIsReviewing] = useState(false);
   const { data: accounts, isError, refetch } = useQuery({
     // Under "accounts", so that every change of an account refreshes this list too.
     queryKey: ["accounts", "unclassified"],
-    queryFn: loadUnclassifiedAccounts,
+    queryFn: loadUnconfirmedAccounts,
   });
 
   if (!accounts) {
@@ -45,19 +45,20 @@ export default function UnclassifiedAccounts() {
       </Alert>
     );
   }
-  if (accounts.length === 0 && !isReviewing) return null;
+  const count = accounts.filter(isUnclassified).length;
+  if (count === 0 && !isReviewing) return null;
 
   return (
     <>
-      {accounts.length > 0 && (
+      {count > 0 && (
         <Alert variant="info" className="mb-4">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="font-medium">{countOf(accounts.length)} {accounts.length === 1 ? "is" : "are"} unclassified.</p>
+              <p className="font-medium">{countOf(count)} {count === 1 ? "is" : "are"} unclassified.</p>
               <p className="text-sm">Say what each one is, for example a bank account, a credit card or a loan.</p>
             </div>
             <Button onClick={() => setIsReviewing(true)} className="shrink-0">
-              Review {countOf(accounts.length)}
+              Review {countOf(count)}
             </Button>
           </div>
         </Alert>
@@ -77,25 +78,29 @@ function ConfirmNaturesDialog({ accounts, onClose }: { accounts: Account[]; onCl
   const [isAsking, setIsAsking] = useState(false);
   const [answer, setAnswer] = useState<{ text: string; failed: boolean } | null>(null);
 
-  const choiceOf = (account: Account) => changed[account.id] ?? preselectedNature(account);
-  const chosen = accounts.flatMap((account) => {
+  // A choice that the person has made stays listed until it is saved, even when the AI answered in between.
+  const listed = accounts.filter((account) => isUnclassified(account) || changed[account.id] !== undefined);
+  const choiceOf = (account: Account) => changed[account.id] ?? "";
+  const chosen = listed.flatMap((account) => {
     const nature = choiceOf(account);
     return nature ? [{ id: account.id, nature }] : [];
   });
 
-  // An equity account has one choice, which is already suggested, so the model is not asked about it.
-  const canAsk = accounts.some((account) => account.type !== "EQUITY");
+  // An equity account has one choice, so the model is not asked about it.
+  const canAsk = listed.some((account) => account.type !== "EQUITY");
 
-  // The answers are stored as suggestions, so the refetched list pre-selects them. Only "Confirm" classifies.
+  // The answers are stored as suggestions, which the reports use, so an answered account leaves the list.
   const askModel = async () => {
     setIsAsking(true);
     setAnswer(null);
     try {
       const { suggested } = await apiOperation("suggest_account_natures_accounts_nature_suggestions_post");
       await queryClient.invalidateQueries({ queryKey: ["accounts"] });
-      const made = suggested === 1 ? "1 suggestion. Check it" : `${suggested} suggestions. Check them`;
+      const made = suggested === 1 ? "1 suggestion" : `${suggested} suggestions`;
       setAnswer({
-        text: suggested ? `The AI made ${made} before you confirm.` : "The AI could not tell what these accounts are.",
+        text: suggested
+          ? `The AI made ${made}. The reports use its answers, and you can change them at any time.`
+          : "The AI could not tell what these accounts are.",
         failed: false,
       });
     } catch (err) {
@@ -132,28 +137,28 @@ function ConfirmNaturesDialog({ accounts, onClose }: { accounts: Account[]; onCl
 
   return (
     <DetailDialog isOpen onClose={onClose} title="What are these accounts?" maxWidth="max-w-2xl">
-      {accounts.length === 0 ? (
+      {answer && (
+        <Alert variant={answer.failed ? "error" : "info"} className="mb-4">{answer.text}</Alert>
+      )}
+      {listed.length === 0 ? (
         <p className="text-sm text-muted">Every account is classified.</p>
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-muted">
-            Check each suggestion. Nothing is saved until you confirm. Accounts left at &quot;Not sure yet&quot; stay
-            unclassified.
+            Say what each one is. Nothing you choose is saved until you confirm. Accounts left at &quot;Not sure
+            yet&quot; stay unclassified.
           </p>
           {canAsk && (
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Button variant="secondary" onClick={askModel} disabled={isAsking || isSaving} className="shrink-0">
                 {isAsking ? "Asking the AI..." : "Suggest with AI"}
               </Button>
-              <span className="text-xs text-muted">Sends the names of these accounts to the AI provider.</span>
+              <span className="text-xs text-muted">Sends the names of your unconfirmed accounts to the AI provider.</span>
             </div>
-          )}
-          {answer && (
-            <Alert variant={answer.failed ? "error" : "info"}>{answer.text}</Alert>
           )}
           {summary && <Alert variant="error">{summary}</Alert>}
           <ul className="divide-y divide-[var(--border)]">
-            {accounts.map((account) => (
+            {listed.map((account) => (
               <li key={account.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <p className="break-words font-medium">{account.name}</p>
@@ -161,7 +166,6 @@ function ConfirmNaturesDialog({ accounts, onClose }: { accounts: Account[]; onCl
                     <Badge variant="muted">{account.type}</Badge>
                     <span>{account.currency}</span>
                     {!account.is_active && <span>Inactive</span>}
-                    {account.suggested_nature && <span>Suggested</span>}
                   </div>
                 </div>
                 <div className="w-full sm:w-72">
@@ -183,7 +187,7 @@ function ConfirmNaturesDialog({ accounts, onClose }: { accounts: Account[]; onCl
       )}
       <div className="flex gap-3 pt-4">
         <button type="button" onClick={onClose} className="btn-secondary flex-1">Close</button>
-        {accounts.length > 0 && (
+        {listed.length > 0 && (
           <Button onClick={confirmChosen} disabled={isSaving || isAsking || chosen.length === 0} className="flex-1">
             {isSaving ? "Saving..." : `Confirm ${countOf(chosen.length)}`}
           </Button>

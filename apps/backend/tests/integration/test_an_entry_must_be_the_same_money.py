@@ -130,6 +130,8 @@ async def test_an_entry_stands_for_a_row_only_on_the_same_account_the_same_way(
     is_the_same_money: bool,
 ) -> None:
     books = await _books(client)
+    # DBS is cash by its name, so the cash flow needs the other side: the person says that the card is a card.
+    await client.put(f"/accounts/{books['card']}", json={"nature": "credit_card"})
     await _manual_entry(client, books, entry)
 
     statement = await _upload_one_row(client, books[statement_account], out, into)

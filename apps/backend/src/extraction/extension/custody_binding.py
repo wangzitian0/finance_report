@@ -306,8 +306,8 @@ def custody_account_nature(account_type: AccountType) -> AccountNature:
     """What a statement's own account holds: debt on a credit card, or money.
 
     Which of the two a statement gets is a heuristic (``is_credit_card_statement``). Callers therefore pass it as
-    ``guessed``: it keeps them off an account that a person classified otherwise, and a new account only takes it
-    as a suggestion until a person confirms it (#3508).
+    ``guessed``: it keeps them off an account that a person classified otherwise, and a new account takes it only
+    as a suggestion, which the reports use until a person says otherwise (#3508).
     """
     return AccountNature.CREDIT_CARD if account_type is AccountType.LIABILITY else AccountNature.CASH
 

@@ -89,14 +89,8 @@ async def test_gxs_browser_upload_to_saved_package(
     assert all(booked[text] == count for text, count in Counter(t["description"] for t in source["transactions"]).items())
     checkpoint(record_property, "UC-21", "UC-26")
 
-    # The package is trusted once the owner has confirmed the statement's own account, for which "bank account" was
-    # only the suggestion of the statement (#3508). The accounts of the categories are classified already.
-    await page.goto(get_url("/settings?tab=accounts"))
-    await page.get_by_role("button", name="Review 1 account", exact=True).click()
-    natures = page.get_by_role("dialog", name="What are these accounts?", exact=True)
-    await natures.get_by_role("button", name="Confirm 1 account", exact=True).click()
-    await expect(natures).not_to_be_visible()
-
+    # The package is trusted without a word about the accounts: the file says that the statement's own account is
+    # a bank account (#3508). The accounts of the categories are classified already.
     statement = expected["statement"]
     await page.goto(get_url(f"/reports?tab=package&start={statement['period_start']}&end={statement['period_end']}"))
     await page.get_by_role("button", name="US-like", exact=True).click()

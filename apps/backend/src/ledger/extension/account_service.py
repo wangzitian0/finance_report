@@ -78,7 +78,7 @@ async def opening_balance_currencies(
 
 
 def _with_suggestion(account: Account) -> Account:
-    """Give a new account that nobody has classified the suggestion of code. It stays unclassified."""
+    """Give a new account that nobody has classified the suggestion of code."""
     if account.nature is None and account.suggested_nature is None:
         account.suggested_nature = suggest_account_nature(
             account_type=account.type, name=account.name, code=account.code
@@ -115,8 +115,8 @@ async def create_account(
 ) -> Account:
     """Create an account. The caller states the nature: what a person confirmed, what code knows, or ``None``.
 
-    ``guessed`` says that code only guessed ``nature``: the account takes it as a suggestion that waits for a
-    person, and stays unclassified.
+    ``guessed`` says that code only guessed ``nature``: the account takes it as a suggestion, so that it can be
+    told apart from a person's word.
     """
     _require_settable_nature(nature, account_data.type)
     if account_data.parent_id is not None:
@@ -278,7 +278,7 @@ async def get_or_create_unexplained_gap_equity_account(
 def _may_receive(nature: AccountNature | None, also_compatible: Sequence[AccountNature] = ()) -> list:
     """Filters that keep a lookup off an account whose confirmed nature conflicts with what it is about to post.
 
-    An unclassified account stays usable, and a lookup without a nature takes any account.
+    An account without a confirmed nature stays usable, and a lookup without a nature takes any account.
     """
     if nature is None:
         return []

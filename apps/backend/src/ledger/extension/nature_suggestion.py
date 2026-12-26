@@ -1,7 +1,7 @@
 """Ask the model for the nature of the accounts that nobody has classified (#3508).
 
 The prompt is generated from the nature table and the user's own accounts. An answer only becomes
-``Account.suggested_nature``: a person confirms it, and no report reads it before that.
+``Account.suggested_nature``: the reports use it until a person says otherwise.
 
 No transaction is open while the model answers. A call that fails, or a reply that is no JSON array, raises
 ``ModelCallFailed`` and stores nothing.

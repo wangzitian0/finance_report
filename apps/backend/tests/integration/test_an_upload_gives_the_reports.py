@@ -15,6 +15,7 @@ from tests.integration.test_user_case_journeys import (
     _bank_csv,
     _get,
     _money,
+    _post_entry,
     _say,
     _upload,
 )
@@ -37,8 +38,8 @@ async def _to_confirm(client: AsyncClient, statement: str) -> tuple[list[str], d
     shown = await _get(client, f"/statements/{statement}")
     assert shown["status"] == "approved"
     open_items = {item["code"]: item for item in (await _get(client, PACKAGE))["readiness"]["blockers"]}
-    # The account of the best guesses is the product's own: nobody is asked to classify it.
-    assert open_items["account_nature_unclassified"]["reason"].endswith(" right lines: DBS.")
+    # The file says what its account holds, and the account of the best guesses is the product's own.
+    assert "account_nature_unclassified" not in open_items
     rows = (await _get(client, f"/book/rows?statement_id={statement}"))["items"]
     return sorted(row["text"] for row in rows if row["to_confirm"]), open_items.get("transactions_to_confirm")
 
@@ -119,3 +120,29 @@ async def test_the_bills_of_a_new_card_are_of_one_card(client: AsyncClient, mode
     assert [account["type"] for account in accounts if account["id"] == card] == ["LIABILITY"]
     held = {name: amount for name, amount in (await _balances(client)).items() if name.startswith("Citi")}
     assert held == {"Citi": Decimal("200.00")}
+
+
+async def test_a_file_says_what_its_account_is(client: AsyncClient, model_names_rows) -> None:
+    """A person is asked what an account holds only when no file, name or model says it."""
+    model_names_rows(
+        {"SHOES": "SHOPPING", "SHOES REFUND": "REFUND", "PAY ACME": "SALARY"}
+        | dict.fromkeys(["HAWKER", "XK-4471"], "DINING")
+    )
+    await _upload(client, "card.csv", FIRST_BILL, "Citi")
+    await _upload(client, "dbs.csv", FILE, "DBS")
+
+    async def asked_about() -> str:
+        blockers = (await _get(client, PACKAGE))["readiness"]["blockers"]
+        return next((item["reason"] for item in blockers if item["code"] == "account_nature_unclassified"), "")
+
+    own = {item["name"]: item for item in (await _get(client, "/accounts"))["items"]}
+    assert [(own[name]["nature"], own[name]["suggested_nature"]) for name in ("DBS", "Citi")] == [
+        (None, "cash"),
+        (None, "credit_card"),
+    ]
+    assert await asked_about() == ""
+
+    condo = await _account(client, "Condo", "ASSET")
+    await _post_entry(client, "2026-03-10", condo, await _account(client, "My own money", "EQUITY"), "900.00")
+
+    assert (await asked_about()).endswith(" right lines: Condo.")

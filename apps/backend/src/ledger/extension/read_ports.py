@@ -45,7 +45,8 @@ def _to_account_view(row: Account) -> AccountView:
         code=getattr(row, "code", None),
         parent_id=getattr(row, "parent_id", None),
         description=getattr(row, "description", None),
-        nature=getattr(row, "nature", None),
+        # What a person said, else what the program knows (#3508).
+        nature=row.nature or row.suggested_nature,
     )
 
 

@@ -16,6 +16,7 @@ import { useConfirmDialog } from "@/hooks/useConfirmDialog";
 import { Alert, Badge, Button, EmptyState, IconButton, LoadingState, PageHeader } from "@/components/ui";
 import { formatCurrencyLocale } from "@/lib/audit/money";
 import { formatAccountCodeBadge } from "@/lib/statusLabels";
+import { isUnclassified } from "@/lib/accountNature";
 import { Account } from "@/lib/types";
 
 export function GeneralSettingsPanel() {
@@ -268,7 +269,7 @@ export function AccountsPanel() {
                         <span className="break-words font-medium">{account.name}</span>
                         {account.code && <span className="text-xs text-muted font-mono">{formatAccountCodeBadge(account.code)}</span>}
                         {!account.is_active && <Badge variant="muted">Inactive</Badge>}
-                        {!account.nature && <Badge variant="warning">Unclassified</Badge>}
+                        {isUnclassified(account) && <Badge variant="warning">Unclassified</Badge>}
                       </div>
                       {account.description && <p className="break-words text-xs text-muted sm:truncate">{account.description}</p>}
                     </div>

@@ -53,7 +53,7 @@ class Account(Base, UUIDMixin, UserOwnedMixin, TimestampMixin):
     nature: Mapped[AccountNature | None] = mapped_column(_NATURE_ENUM, nullable=True)
     """What the account holds, confirmed by a person or by the code that owns the account."""
     suggested_nature: Mapped[AccountNature | None] = mapped_column(_NATURE_ENUM, nullable=True)
-    """A guess that waits for a person. No report reads it."""
+    """The program's guess. The reports use it while ``nature`` is empty."""
 
     journal_lines: Mapped[list[JournalLine]] = relationship("JournalLine", back_populates="account")
     parent: Mapped[Account | None] = relationship("Account", remote_side="Account.id", back_populates="children")

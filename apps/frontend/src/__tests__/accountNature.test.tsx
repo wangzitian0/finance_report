@@ -1,4 +1,5 @@
-// #3508 slice 5: a person says what an account is. A suggestion is pre-selected, and only a click saves it.
+// #3508: the nature of an account is what a person said, else what the program knows. A person is asked only about
+// an account with neither, and only their change writes their word.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,7 +29,7 @@ const account = (overrides: Partial<Account>): Account => ({
 
 const SAVINGS = account({ id: "a1", name: "DBS Savings", suggested_nature: "cash" });
 const VISA = account({ id: "a2", name: "Visa", type: "LIABILITY" });
-const CAPITAL = account({ id: "a3", name: "Capital", type: "EQUITY", suggested_nature: "owner_equity" });
+const CONDO = account({ id: "a3", name: "Condo" });
 const SALARY = account({ id: "a4", name: "Salary", type: "INCOME", nature: "operating_income" });
 
 /** A server that stores the confirmed natures, so a refetch shows what was saved. */
@@ -49,7 +50,7 @@ function serveAccounts(
       return row;
     }
     if (operation === SUGGEST) {
-      // The server stores the answers of the model as suggestions; no account is classified by them.
+      // The server stores the answers of the model as suggestions; no account is confirmed by them.
       if (model instanceof Error) throw model;
       for (const [id, nature] of Object.entries(model)) stored.find((item) => item.id === id)!.suggested_nature = nature;
       return { asked: stored.filter((item) => !item.nature).length, suggested: Object.keys(model).length };
@@ -102,12 +103,11 @@ describe("the account form", () => {
     );
   });
 
-  it("shows the suggestion, and a save that did not take it confirms nothing", async () => {
+  it("shows the nature in effect, and a save that leaves it confirms nothing", async () => {
     api.mockResolvedValue(SAVINGS as never);
     open({ editAccount: SAVINGS });
 
-    expect(screen.getByLabelText(QUESTION)).toHaveValue("");
-    expect(screen.getByText(/Suggested: Bank account or cash/)).toBeInTheDocument();
+    expect(screen.getByLabelText(QUESTION)).toHaveValue("cash");
 
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() =>
@@ -119,26 +119,24 @@ describe("the account form", () => {
     expect(Object.keys((updates()[0][1] as { body: object }).body)).toHaveLength(3);
   });
 
-  it("confirms the suggestion when the person takes it and saves", async () => {
+  it("writes the person's answer over what the program knows", async () => {
     api.mockResolvedValue(SAVINGS as never);
     open({ editAccount: SAVINGS });
 
-    fireEvent.click(screen.getByRole("button", { name: "Use suggestion" }));
-    expect(screen.getByLabelText(QUESTION)).toHaveValue("cash");
-    expect(api).not.toHaveBeenCalled();
-
+    choose(QUESTION, "receivable");
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith(UPDATE, {
         path: { account_id: "a1" },
-        body: { name: "DBS Savings", code: null, is_active: true, nature: "cash" },
+        body: { name: "DBS Savings", code: null, is_active: true, nature: "receivable" },
       }),
     );
   });
 
   it.each([
     ["a confirmed nature that the person removes", account({ nature: "cash" }), "", { nature: null }],
-    ["a suggestion that the person turns down", SAVINGS, "", {}],
+    ["a guess that the person removes", SAVINGS, "", { nature: null }],
     ["a confirmed nature that stays", account({ nature: "cash", suggested_nature: "cash" }), "cash", {}],
   ])("sends only a change: %s", async (_case, editAccount, value, expected) => {
     api.mockResolvedValue(editAccount as never);
@@ -178,13 +176,13 @@ describe("unclassified accounts", () => {
     expect(screen.getByText("Checking for unclassified accounts…")).toBeInTheDocument();
 
     expect(await screen.findByText(/Couldn't check for unclassified accounts/)).toBeInTheDocument();
-    serveAccounts([SAVINGS]);
+    serveAccounts([VISA]);
     fireEvent.click(screen.getByRole("button", { name: "Retry account check" }));
     expect(await screen.findByText("1 account is unclassified.")).toBeInTheDocument();
   });
 
-  it("shows nothing when every account is classified", async () => {
-    serveAccounts([SALARY]);
+  it("shows nothing when every account is classified, by a person or by the program", async () => {
+    serveAccounts([SALARY, SAVINGS]);
     const { container } = render(<UnclassifiedAccounts />);
 
     await waitFor(() => expect(container).toBeEmptyDOMElement());
@@ -194,7 +192,7 @@ describe("unclassified accounts", () => {
   it("reads every page of the account list", async () => {
     api.mockImplementation((async (_operation: string, request: { query: { offset: number } }) =>
       request.query.offset === 0
-        ? { items: [SAVINGS], total: 501 }
+        ? { items: [CONDO], total: 501 }
         : { items: [VISA], total: 501 }) as never);
     render(<UnclassifiedAccounts />);
 
@@ -202,25 +200,22 @@ describe("unclassified accounts", () => {
     expect(api).toHaveBeenCalledWith(LIST, { query: { limit: 500, offset: 500 } });
   });
 
-  it("confirms nothing before the click, then confirms the chosen accounts together", async () => {
-    serveAccounts([SAVINGS, VISA, CAPITAL, SALARY]);
+  it("asks only about an account with neither, and confirms nothing before the click", async () => {
+    serveAccounts([SAVINGS, CONDO, VISA, SALARY]);
     render(<UnclassifiedAccounts />);
     await review();
 
-    expect(screen.getByLabelText("What is DBS Savings?")).toHaveValue("cash");
-    expect(screen.getByLabelText("What is Capital?")).toHaveValue("owner_equity");
+    expect(screen.getByLabelText("What is Condo?")).toHaveValue("");
     expect(screen.getByLabelText("What is Visa?")).toHaveValue("");
+    expect(screen.queryByLabelText("What is DBS Savings?")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("What is Salary?")).not.toBeInTheDocument();
     expect(updates()).toEqual([]);
 
-    choose("What is Capital?", "");
-    expect(screen.getByRole("button", { name: "Confirm 1 account" })).toBeEnabled();
     choose("What is Visa?", "credit_card");
-    fireEvent.click(screen.getByRole("button", { name: "Confirm 2 accounts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm 1 account" }));
 
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith("2 accounts confirmed", "success"));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("1 account confirmed", "success"));
     expect(updates().map(([, request]) => request)).toEqual([
-      { path: { account_id: "a1" }, body: { nature: "cash" } },
       { path: { account_id: "a2" }, body: { nature: "credit_card" } },
     ]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -228,18 +223,20 @@ describe("unclassified accounts", () => {
   });
 
   it("keeps what could not be saved, with the reason, and lets the person try again", async () => {
-    serveAccounts([SAVINGS, CAPITAL], { a3: "Account is locked" });
+    serveAccounts([CONDO, VISA], { a2: "Account is locked" });
     render(<UnclassifiedAccounts />);
     await review();
+    choose("What is Condo?", "property");
+    choose("What is Visa?", "credit_card");
     fireEvent.click(screen.getByRole("button", { name: "Confirm 2 accounts" }));
 
     expect(await screen.findByText("1 confirmed, 1 not saved. Check the errors and try again.")).toBeInTheDocument();
     expect(screen.getByText("Account is locked")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByLabelText("What is DBS Savings?")).not.toBeInTheDocument());
-    expect(screen.getByLabelText("What is Capital?")).toHaveValue("owner_equity");
+    await waitFor(() => expect(screen.queryByLabelText("What is Condo?")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("What is Visa?")).toHaveValue("credit_card");
     expect(showToast).not.toHaveBeenCalled();
 
-    serveAccounts([CAPITAL]);
+    serveAccounts([VISA]);
     fireEvent.click(screen.getByRole("button", { name: "Confirm 1 account" }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("1 account confirmed", "success"));
   });
@@ -253,28 +250,22 @@ describe("suggestions of the model", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Review / }));
   }
 
-  it("asks only on a click, pre-selects the answers and saves only what the person confirms", async () => {
-    serveAccounts([SAVINGS, VISA], {}, { a2: "loan" });
+  it("asks only on a click, and an account that the AI answered leaves the list", async () => {
+    serveAccounts([CONDO, VISA], {}, { a2: "loan" });
     await openDialog();
     expect(api.mock.calls.filter(([operation]) => String(operation) === SUGGEST)).toEqual([]);
 
     ask();
 
-    await waitFor(() => expect(screen.getByLabelText("What is Visa?")).toHaveValue("loan"));
-    expect(screen.getByText("The AI made 1 suggestion. Check it before you confirm.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByLabelText("What is Visa?")).not.toBeInTheDocument());
+    expect(
+      screen.getByText("The AI made 1 suggestion. The reports use its answers, and you can change them at any time."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("What is Condo?")).toHaveValue("");
     expect(updates()).toEqual([]);
-
-    choose("What is Visa?", "credit_card");
-    fireEvent.click(screen.getByRole("button", { name: "Confirm 2 accounts" }));
-
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith("2 accounts confirmed", "success"));
-    expect(updates().map(([, request]) => request)).toEqual([
-      { path: { account_id: "a1" }, body: { nature: "cash" } },
-      { path: { account_id: "a2" }, body: { nature: "credit_card" } },
-    ]);
   });
 
-  it("keeps a choice that the person made before the answer arrived", async () => {
+  it("keeps a choice that the person made before the answer arrived, and saves it", async () => {
     serveAccounts([VISA], {}, { a2: "loan" });
     await openDialog();
     choose("What is Visa?", "credit_card");
@@ -283,6 +274,11 @@ describe("suggestions of the model", () => {
 
     expect(await screen.findByText(/The AI made 1 suggestion/)).toBeInTheDocument();
     expect(screen.getByLabelText("What is Visa?")).toHaveValue("credit_card");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm 1 account" }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("1 account confirmed", "success"));
+    expect(updates().map(([, request]) => request)).toEqual([
+      { path: { account_id: "a2" }, body: { nature: "credit_card" } },
+    ]);
   });
 
   it("says that the model could not tell", async () => {
@@ -295,32 +291,34 @@ describe("suggestions of the model", () => {
   });
 
   it("shows why the model gave no answer and leaves the choices", async () => {
-    serveAccounts([SAVINGS], {}, new Error("Model call failed (timeout): slow"));
+    serveAccounts([VISA], {}, new Error("Model call failed (timeout): slow"));
     await openDialog();
+    choose("What is Visa?", "loan");
 
     ask();
 
     expect(await screen.findByText("Model call failed (timeout): slow")).toBeInTheDocument();
-    expect(screen.getByLabelText("What is DBS Savings?")).toHaveValue("cash");
+    expect(screen.getByLabelText("What is Visa?")).toHaveValue("loan");
     expect(screen.getByRole("button", { name: "Suggest with AI" })).toBeEnabled();
   });
 
   it("offers nothing to ask when only equity accounts are unclassified", async () => {
-    serveAccounts([CAPITAL]);
+    serveAccounts([account({ id: "a5", name: "Capital", type: "EQUITY" })]);
     await openDialog();
 
-    expect(screen.getByLabelText("What is Capital?")).toHaveValue("owner_equity");
+    expect(screen.getByLabelText("What is Capital?")).toHaveValue("");
     expect(screen.queryByRole("button", { name: "Suggest with AI" })).not.toBeInTheDocument();
   });
 });
 
 describe("the accounts tab", () => {
   it("marks the unclassified rows and offers to review them", async () => {
-    serveAccounts([SAVINGS, SALARY]);
+    serveAccounts([SAVINGS, VISA, SALARY]);
     render(<AccountsPanel />);
 
-    const row = await screen.findByTestId("account-row-a1");
+    const row = await screen.findByTestId("account-row-a2");
     expect(within(row).getByText("Unclassified")).toBeInTheDocument();
+    expect(within(screen.getByTestId("account-row-a1")).queryByText("Unclassified")).not.toBeInTheDocument();
     expect(within(screen.getByTestId("account-row-a4")).queryByText("Unclassified")).not.toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Review 1 account" })).toBeInTheDocument();
   });

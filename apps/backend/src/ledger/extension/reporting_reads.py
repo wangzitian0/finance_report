@@ -42,6 +42,10 @@ from src.ledger.orm.account import Account
 from src.ledger.orm.journal import JournalEntry, JournalLine, active_journal_entry_filter
 
 
+# Neither a person nor the program knows what the account holds: only then is a person asked.
+_NATURE_UNKNOWN = (Account.nature.is_(None), Account.suggested_nature.is_(None))
+
+
 def _as_decimal(value: Any) -> Decimal:
     if isinstance(value, Decimal):
         return value
@@ -130,7 +134,8 @@ async def list_user_accounts(
 async def list_unclassified_accounts_with_activity(
     db: AsyncSession, user_id: UUID, *, as_of_date: date
 ) -> list[AccountView]:
-    """Return the person's accounts without a nature that have active posted lines on or before ``as_of_date``."""
+    """Return the person's accounts whose nature nobody and nothing knows, with active posted lines on or before
+    ``as_of_date``."""
     has_activity = exists(
         select(JournalLine.id)
         .join(JournalEntry, JournalLine.journal_entry_id == JournalEntry.id)
@@ -143,7 +148,7 @@ async def list_unclassified_accounts_with_activity(
     )
     stmt = (
         select(Account)
-        .where(Account.user_id == user_id, Account.nature.is_(None), Account.is_system.is_(False), has_activity)
+        .where(Account.user_id == user_id, *_NATURE_UNKNOWN, Account.is_system.is_(False), has_activity)
         .order_by(Account.name, Account.id)
     )
     rows = (await db.execute(stmt)).scalars().all()
@@ -193,7 +198,7 @@ async def list_unclassified_accounts_that_move_money(
         select(Account)
         .where(
             Account.user_id == user_id,
-            Account.nature.is_(None),
+            *_NATURE_UNKNOWN,
             Account.is_system.is_(False),
             lines_of_the_account(JournalEntry.entry_date <= as_of_date),
             or_(Account.type.in_((AccountType.ASSET, AccountType.LIABILITY)), *unplaced),

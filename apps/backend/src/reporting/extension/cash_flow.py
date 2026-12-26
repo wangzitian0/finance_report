@@ -495,7 +495,7 @@ def _select_cash_account_ids(
 ) -> tuple[frozenset[UUID], frozenset[UUID]]:
     """Return effective cash account IDs (including system Processing) and exact selected IDs.
 
-    Cash is the approved custody selection and every asset account confirmed as cash, with or without a
+    Cash is the approved custody selection and every asset account whose nature is cash, with or without a
     statement. An account without a nature follows the code and name rule only when the user has no statement
     at all (``None``): statements that bind no cash account (an empty set) leave it out.
     """
