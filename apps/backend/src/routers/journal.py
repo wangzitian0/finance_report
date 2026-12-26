@@ -10,7 +10,6 @@ from src.ledger import (
     delete_draft_journal_entry,
     get_owned_journal_entry,
     list_journal_entries_page,
-    list_reversal_entry_ids,
     post_journal_entry,
     submit_manual_journal_entry,
     void_journal_entry,
@@ -25,10 +24,6 @@ from src.schemas import (
 
 router = APIRouter(prefix="/journal-entries", tags=["journal-entries"])
 logger = get_logger(__name__)
-
-
-def _response(entry: object, *, is_reversal: bool) -> JournalEntryResponse:
-    return JournalEntryResponse.model_validate(entry).model_copy(update={"is_reversal": is_reversal})
 
 
 @router.post("", response_model=JournalEntryResponse, status_code=status.HTTP_201_CREATED)
@@ -62,7 +57,7 @@ async def list_journal_entries(
     *,
     ctx: ReadCtx,
 ) -> JournalEntryListResponse:
-    """List journal entries with pagination and filters."""
+    """The entries that count, the newest first. A voided one is listed only under its status, its reversal never."""
     entries, total = await list_journal_entries_page(
         ctx.db,
         user_id=ctx.user_id,
@@ -73,8 +68,7 @@ async def list_journal_entries(
         offset=offset,
     )
 
-    reversals = await list_reversal_entry_ids(ctx.db, user_id=ctx.user_id, entry_ids=[e.id for e in entries])
-    items = [_response(e, is_reversal=e.id in reversals) for e in entries]
+    items = [JournalEntryResponse.model_validate(entry) for entry in entries]
     return JournalEntryListResponse(items=items, total=total)
 
 
@@ -86,8 +80,7 @@ async def get_journal_entry(
 ) -> JournalEntryResponse:
     """Return one journal entry by id with its lines."""
     entry = await get_owned_journal_entry(ctx.db, entry_id, ctx.user_id, include_lines=True)
-    reversals = await list_reversal_entry_ids(ctx.db, user_id=ctx.user_id, entry_ids=[entry.id])
-    return _response(entry, is_reversal=entry.id in reversals)
+    return JournalEntryResponse.model_validate(entry)
 
 
 @router.post("/{entry_id}/postings", response_model=JournalEntryResponse)
@@ -152,7 +145,7 @@ async def void_entry(
         reversal_entry_id=str(reversal_entry.id),
         reason_length=len(void_request.reason or ""),
     )
-    return _response(reversal_entry, is_reversal=True)
+    return JournalEntryResponse.model_validate(reversal_entry)
 
 
 @router.delete("/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.audit import STATEMENT_SOURCE_TYPES, JournalEntrySourceType
@@ -34,6 +34,7 @@ from src.old_tables import ClassificationStatus, TransactionClassification
 
 logger = get_logger(__name__)
 _Key = tuple[object, ...]
+_ASKED_BY_THE_OLD_PATH = ("Economic review required:", "Statement period overlaps")
 
 
 async def _void_old_entries(db: AsyncSession, user_id: UUID) -> int | None:
@@ -168,6 +169,10 @@ async def convert_old_books(session_maker: async_sessionmaker[AsyncSession]) -> 
 async def _book_waiting_files(session_maker: async_sessionmaker[AsyncSession]) -> None:
     """A file that waited for an approval goes into the books without anybody touching it."""
     async with session_maker() as db:
+        # Nobody approves a file any more, and two files may list the same days.
+        asks = or_(*(StatementSummary.validation_error.like(f"{old}%") for old in _ASKED_BY_THE_OLD_PATH))
+        await db.execute(update(StatementSummary).where(asks).values(validation_error=None))
+        await db.commit()
         waiting = (
             await db.execute(
                 select(StatementSummary.id, StatementSummary.user_id)

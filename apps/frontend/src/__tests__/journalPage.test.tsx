@@ -39,6 +39,20 @@ describe("JournalPage", () => {
   it("retry, empty, create, details, filter", () =>
     X.runJournalEmptyAndDetails(api, () => R(<JournalPage />)));
 
+  it("shows older entries below the ones on screen", async () => {
+    const [first] = X.journalSampleRes().items;
+    api
+      .mockResolvedValueOnce({ items: [{ ...first, id: "a", memo: "March" }], total: 2 })
+      .mockResolvedValueOnce({ items: [{ ...first, id: "b", memo: "January" }], total: 2 });
+    R(<JournalPage />);
+    await S.findByText("March");
+    X.clkBtn("Show older entries (1 more)");
+    await S.findByText("January");
+    E(S.getByText("March")).toBeInTheDocument();
+    E(api.mock.calls[1][1]).toEqual({ query: { status_filter: undefined, offset: 1 } });
+    E(S.queryByRole("button", { name: /older/ })).toBeNull();
+  });
+
   it("post/delete/void & cancel", async () => {
     const res = X.journalSampleRes();
     api

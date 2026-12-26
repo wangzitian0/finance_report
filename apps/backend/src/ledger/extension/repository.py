@@ -32,6 +32,7 @@ from src.ledger.orm.journal import (
     JournalEntryStatus,
     JournalLine,
     active_journal_entry_filter,
+    not_void_reversal_filter,
 )
 
 __all__ = [
@@ -423,10 +424,12 @@ async def list_journal_entries_page(
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[JournalEntry], int]:
-    """List paginated journal entries with eager-loaded lines for ``user_id``."""
+    """The entries of a user, the newest first. Without a filter: those that count. A voided one is under its status."""
     from src.platform import paginate
 
     query = select(JournalEntry).where(JournalEntry.user_id == user_id)
+    if status_filter is not JournalEntryStatus.VOID:
+        query = query.where(JournalEntry.status != JournalEntryStatus.VOID, not_void_reversal_filter(JournalEntry))
     if status_filter is not None:
         query = query.where(JournalEntry.status == status_filter)
     if start_date is not None:
@@ -440,5 +443,5 @@ async def list_journal_entries_page(
         limit=limit,
         offset=offset,
         options=[selectinload(JournalEntry.lines)],
-        order_by=[JournalEntry.entry_date.desc(), JournalEntry.created_at.desc()],
+        order_by=[JournalEntry.entry_date.desc(), JournalEntry.created_at.desc(), JournalEntry.id],
     )

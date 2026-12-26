@@ -80,18 +80,16 @@ async def test_a_reversal_entry_cannot_be_voided(client: AsyncClient, db, test_u
         entry = await db.get(JournalEntry, UUID(entry_id))
         entry.status = JournalEntryStatus.RECONCILED
         await db.commit()
-    assert (await client.get(f"/journal-entries/{entry_id}")).json()["is_reversal"] is False
     voided = await client.post(f"/journal-entries/{entry_id}/voidings", json={"reason": "Wrong posting"})
     reversal_id = voided.json()["id"]
-    assert voided.json()["is_reversal"] is True
 
     again = await client.post(f"/journal-entries/{reversal_id}/voidings", json={"reason": "Undo the void"})
 
     assert again.status_code == 400, again.text
     assert "reversal" in again.json()["detail"]
-    listed = (await client.get("/journal-entries")).json()
-    assert {item["id"]: item["is_reversal"] for item in listed["items"]} == {entry_id: False, reversal_id: True}
-    assert (await client.get(f"/journal-entries/{reversal_id}")).json()["is_reversal"] is True
+    # The list shows what counts. The voided entry is under its status, and its reversal is not a payment of its own.
+    for shown, ids in {"": [], "?status_filter=posted": [], "?status_filter=void": [entry_id]}.items():
+        assert [item["id"] for item in (await client.get(f"/journal-entries{shown}")).json()["items"]] == ids
     await db.rollback()
     assert await calculate_account_balance(db, bank_id, user_id) == Decimal("0.00")
 
